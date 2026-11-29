@@ -81,27 +81,7 @@ export fn output_content_type_size() u32 {
     return @as(u32, @intCast(OUTPUT_CONTENT_TYPE.len));
 }
 
-const CRC_TABLE = blk: {
-    @setEvalBranchQuota(10000);
-    var t: [256]u32 = undefined;
-    for (&t, 0..) |*e, n| {
-        var c: u32 = n;
-        var k: usize = 0;
-        while (k < 8) : (k += 1) {
-            c = if (c & 1 != 0) 0xEDB88320 ^ (c >> 1) else c >> 1;
-        }
-        e.* = c;
-    }
-    break :blk t;
-};
-
-fn crc32(bytes: []const u8) u32 {
-    var c: u32 = 0xFFFFFFFF;
-    for (bytes) |b| {
-        c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >> 8);
-    }
-    return c ^ 0xFFFFFFFF;
-}
+const crc32 = inflate.crc32;
 
 fn readU32BE(data: []const u8, off: usize) u32 {
     return std.mem.readInt(u32, data[off..][0..4], .big);

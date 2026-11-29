@@ -636,25 +636,7 @@ fn numberedPath(buffer: []u8, number: usize, extension: []const u8) ?[]const u8 
     return std.fmt.bufPrint(buffer, "image-{d:0>4}.{s}", .{ number, extension }) catch null;
 }
 
-const CRC_TABLE = blk: {
-    @setEvalBranchQuota(10000);
-    var table: [256]u32 = undefined;
-    for (&table, 0..) |*entry, value| {
-        var crc: u32 = @intCast(value);
-        var bit: usize = 0;
-        while (bit < 8) : (bit += 1) {
-            crc = if (crc & 1 != 0) 0xedb88320 ^ (crc >> 1) else crc >> 1;
-        }
-        entry.* = crc;
-    }
-    break :blk table;
-};
-
-fn crc32(bytes: []const u8) u32 {
-    var crc: u32 = 0xffffffff;
-    for (bytes) |byte| crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >> 8);
-    return crc ^ 0xffffffff;
-}
+const crc32 = inflate.crc32;
 
 fn writeU32BE(out: *Output, value: u32) void {
     var bytes: [4]u8 = undefined;

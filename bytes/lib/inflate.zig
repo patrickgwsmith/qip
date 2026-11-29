@@ -24,10 +24,18 @@ const CL_TABLE_SIZE: usize = 1 << CL_BITS;
 const CL_ORDER = [_]u8{ 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
 
 // Decode table entries: (code length << 12) | symbol. Length 0 marks an
-// invalid entry. One table per tree, rebuilt per dynamic block.
+// invalid entry. A table is indexed by its longest code's bits only, so a
+// dynamic block whose codes are at most 10 bits long builds 1,024 entries,
+// not 32,768. Rebuilt per dynamic block.
 var litlen_table: [TABLE_SIZE]u16 = undefined;
 var dist_table: [TABLE_SIZE]u16 = undefined;
 var cl_table: [CL_TABLE_SIZE]u16 = undefined;
+
+/// A decode table and the number of low bits that index it.
+const Table = struct {
+    entries: []const u16,
+    mask: u16,
+};
 
 const FIXED_LIT_LENGTHS = blk: {
     var lens: [288]u8 = undefined;
@@ -39,6 +47,23 @@ const FIXED_LIT_LENGTHS = blk: {
 
 const FIXED_DIST_LENGTHS = [_]u8{5} ** 32;
 
+// Fixed-Huffman blocks use the same two tables every time, so they are
+// built once at compile time.
+const FIXED_LITLEN_ENTRIES = blk: {
+    @setEvalBranchQuota(100_000);
+    var t: [1 << 9]u16 = undefined;
+    if (buildTable(&FIXED_LIT_LENGTHS, &t, 9, false) != 9) unreachable;
+    break :blk t;
+};
+const FIXED_DIST_ENTRIES = blk: {
+    @setEvalBranchQuota(100_000);
+    var t: [1 << 5]u16 = undefined;
+    if (buildTable(&FIXED_DIST_LENGTHS, &t, 5, false) != 5) unreachable;
+    break :blk t;
+};
+const FIXED_LITLEN = Table{ .entries = &FIXED_LITLEN_ENTRIES, .mask = (1 << 9) - 1 };
+const FIXED_DIST = Table{ .entries = &FIXED_DIST_ENTRIES, .mask = (1 << 5) - 1 };
+
 const BitReader = struct {
     input: []const u8,
     pos: usize,
@@ -49,7 +74,19 @@ const BitReader = struct {
         return .{ .input = input, .pos = start, .bitbuf = 0, .bitcnt = 0 };
     }
 
+    /// Fills the bit buffer to at least 56 bits, or with every remaining
+    /// input byte near the end of the input. Away from the end it loads 8
+    /// bytes at once: the bits above `bitcnt` then hold the next input bytes
+    /// in place, so ORing them in again on the next refill changes nothing.
     fn refill(self: *BitReader) void {
+        if (self.pos + 8 <= self.input.len) {
+            const word = std.mem.readInt(u64, self.input[self.pos..][0..8], .little);
+            self.bitbuf |= word << self.bitcnt;
+            const bytes = (63 - @as(usize, self.bitcnt)) >> 3;
+            self.pos += bytes;
+            self.bitcnt += @intCast(bytes * 8);
+            return;
+        }
         while (self.bitcnt < 56 and self.pos < self.input.len) {
             self.bitbuf |= @as(u64, self.input[self.pos]) << self.bitcnt;
             self.pos += 1;
@@ -67,9 +104,9 @@ const BitReader = struct {
         return v;
     }
 
-    fn decode(self: *BitReader, table: []const u16, mask: u16) ?u16 {
+    fn decode(self: *BitReader, table: Table) ?u16 {
         if (self.bitcnt < MAX_BITS) self.refill();
-        const e = table[@as(usize, @intCast(self.bitbuf)) & mask];
+        const e = table.entries[@as(usize, @truncate(self.bitbuf)) & table.mask];
         const n: u6 = @intCast(e >> 12);
         if (n == 0 or n > self.bitcnt) return null;
         self.bitbuf >>= @intCast(n);
@@ -106,31 +143,37 @@ fn reverseBits(code: u16, len: u8) u16 {
     return out_bits;
 }
 
-/// Builds an LSB-first lookup table for a canonical Huffman code. Rejects
+/// Builds an LSB-first lookup table for a canonical Huffman code and returns
+/// the number of index bits it uses, which is the longest code length.
+/// Only the first 1 << bits entries of `table` are written. Rejects
 /// over-subscribed sets; incomplete sets are allowed only when
 /// `allow_incomplete_single` and the set is a single length-1 code, mirroring
 /// zlib's rule for literal/length and distance trees.
-fn buildTable(lens: []const u8, table: []u16, table_bits: u5, allow_incomplete_single: bool) bool {
-    @memset(table, 0);
-
+fn buildTable(lens: []const u8, table: []u16, table_bits: u5, allow_incomplete_single: bool) ?u5 {
     var count: [MAX_BITS + 1]u16 = [_]u16{0} ** (MAX_BITS + 1);
     var max_len: u8 = 0;
     for (lens) |l| {
-        if (l > table_bits) return false;
+        if (l > table_bits) return null;
         count[l] += 1;
         if (l > max_len) max_len = l;
     }
     // An empty tree is valid for distance trees in blocks that use no
     // matches (zlib accepts these); decoding through it errors on use.
-    if (max_len == 0) return allow_incomplete_single;
+    if (max_len == 0) {
+        if (!allow_incomplete_single) return null;
+        table[0] = 0;
+        return 0;
+    }
+    const used = @as(usize, 1) << @intCast(max_len);
+    @memset(table[0..used], 0);
 
     var left: i32 = 1;
     var bits: u8 = 1;
     while (bits <= MAX_BITS) : (bits += 1) {
         left = (left << 1) - @as(i32, count[bits]);
-        if (left < 0) return false;
+        if (left < 0) return null;
     }
-    if (left > 0 and (!allow_incomplete_single or max_len != 1)) return false;
+    if (left > 0 and (!allow_incomplete_single or max_len != 1)) return null;
 
     // Unused symbols get no code. Counting them would offset every start
     // code and overflow `next` once two or more symbols are unused.
@@ -150,12 +193,16 @@ fn buildTable(lens: []const u8, table: []u16, table_bits: u5, allow_incomplete_s
         const entry: u16 = (@as(u16, l) << 12) | @as(u16, @intCast(sym));
         var idx: usize = reverseBits(c, l);
         const step = @as(usize, 1) << @intCast(l);
-        while (idx < (@as(usize, 1) << table_bits)) : (idx += step) {
+        while (idx < used) : (idx += step) {
             table[idx] = entry;
         }
     }
 
-    return true;
+    return @intCast(max_len);
+}
+
+fn tableOf(entries: []const u16, bits: u5) Table {
+    return .{ .entries = entries, .mask = @intCast((@as(u32, 1) << bits) - 1) };
 }
 
 fn inflateBlocks(br: *BitReader, writer: anytype) bool {
@@ -175,14 +222,10 @@ fn inflateBlocks(br: *BitReader, writer: anytype) bool {
                 if (!writer.writeStored(br.input[pos..][0..len])) return false;
                 br.seekTo(pos + len);
             },
-            1, 2 => {
-                if (btype == 1) {
-                    if (!buildTable(&FIXED_LIT_LENGTHS, &litlen_table, MAX_BITS, false)) return false;
-                    if (!buildTable(&FIXED_DIST_LENGTHS, &dist_table, MAX_BITS, false)) return false;
-                } else {
-                    if (!readDynamicTables(br)) return false;
-                }
-                if (!inflateHuffmanBlock(br, writer)) return false;
+            1 => if (!inflateHuffmanBlock(br, writer, FIXED_LITLEN, FIXED_DIST)) return false,
+            2 => {
+                const tables = readDynamicTables(br) orelse return false;
+                if (!inflateHuffmanBlock(br, writer, tables.litlen, tables.dist)) return false;
             },
             else => return false,
         }
@@ -191,24 +234,29 @@ fn inflateBlocks(br: *BitReader, writer: anytype) bool {
     }
 }
 
-fn readDynamicTables(br: *BitReader) bool {
-    const hlit: usize = @as(usize, br.getBits(5) orelse return false) + 257;
-    const hdist: usize = @as(usize, br.getBits(5) orelse return false) + 1;
-    const hclen: usize = @as(usize, br.getBits(4) orelse return false) + 4;
-    if (hlit > 286 or hdist > 30) return false;
+const DynamicTables = struct {
+    litlen: Table,
+    dist: Table,
+};
+
+fn readDynamicTables(br: *BitReader) ?DynamicTables {
+    const hlit: usize = @as(usize, br.getBits(5) orelse return null) + 257;
+    const hdist: usize = @as(usize, br.getBits(5) orelse return null) + 1;
+    const hclen: usize = @as(usize, br.getBits(4) orelse return null) + 4;
+    if (hlit > 286 or hdist > 30) return null;
 
     var cl_lens: [19]u8 = [_]u8{0} ** 19;
     var i: usize = 0;
     while (i < hclen) : (i += 1) {
-        cl_lens[CL_ORDER[i]] = @intCast(br.getBits(3) orelse return false);
+        cl_lens[CL_ORDER[i]] = @intCast(br.getBits(3) orelse return null);
     }
-    if (!buildTable(&cl_lens, &cl_table, CL_BITS, false)) return false;
+    const cl = tableOf(&cl_table, buildTable(&cl_lens, &cl_table, CL_BITS, false) orelse return null);
 
     var lens: [286 + 30]u8 = undefined;
     const total = hlit + hdist;
     i = 0;
     while (i < total) {
-        const sym = br.decode(&cl_table, CL_TABLE_SIZE - 1) orelse return false;
+        const sym = br.decode(cl) orelse return null;
         if (sym < 16) {
             lens[i] = @intCast(sym);
             i += 1;
@@ -217,30 +265,42 @@ fn readDynamicTables(br: *BitReader) bool {
         var repeat: usize = 0;
         var value: u8 = 0;
         if (sym == 16) {
-            if (i == 0) return false;
+            if (i == 0) return null;
             value = lens[i - 1];
-            repeat = 3 + @as(usize, br.getBits(2) orelse return false);
+            repeat = 3 + @as(usize, br.getBits(2) orelse return null);
         } else if (sym == 17) {
-            repeat = 3 + @as(usize, br.getBits(3) orelse return false);
+            repeat = 3 + @as(usize, br.getBits(3) orelse return null);
         } else {
-            repeat = 11 + @as(usize, br.getBits(7) orelse return false);
+            repeat = 11 + @as(usize, br.getBits(7) orelse return null);
         }
-        if (i + repeat > total) return false;
+        if (i + repeat > total) return null;
         @memset(lens[i..][0..repeat], value);
         i += repeat;
     }
 
     // A literal/length tree without an end-of-block code can never terminate.
-    if (lens[256] == 0) return false;
+    if (lens[256] == 0) return null;
 
-    if (!buildTable(lens[0..hlit], &litlen_table, MAX_BITS, true)) return false;
-    if (!buildTable(lens[hlit..total], &dist_table, MAX_BITS, true)) return false;
-    return true;
+    const litlen_bits = buildTable(lens[0..hlit], &litlen_table, MAX_BITS, true) orelse return null;
+    const dist_bits = buildTable(lens[hlit..total], &dist_table, MAX_BITS, true) orelse return null;
+    return .{ .litlen = tableOf(&litlen_table, litlen_bits), .dist = tableOf(&dist_table, dist_bits) };
 }
 
-fn inflateHuffmanBlock(br: *BitReader, writer: anytype) bool {
+fn inflateHuffmanBlock(br_ptr: *BitReader, writer_ptr: anytype, litlen: Table, dist: Table) bool {
+    // Work on local copies so the bit buffer and output position can stay
+    // in registers; through pointers, every output byte store would force
+    // them to be reloaded.
+    var br_local = br_ptr.*;
+    defer br_ptr.* = br_local;
+    const br = &br_local;
+    var writer_local = writer_ptr.*;
+    defer writer_ptr.* = writer_local;
+    const writer = &writer_local;
+
     while (true) {
-        const sym = br.decode(&litlen_table, TABLE_SIZE - 1) orelse return false;
+        // One refill covers a whole match: at most 15 + 5 + 15 + 13 bits.
+        if (br.bitcnt < 48) br.refill();
+        const sym = br.decode(litlen) orelse return false;
 
         if (sym < 256) {
             if (!writer.writeLiteral(@intCast(sym))) return false;
@@ -253,11 +313,31 @@ fn inflateHuffmanBlock(br: *BitReader, writer: anytype) bool {
         const length: usize = @as(usize, deflate.LENGTH_BASE[len_idx]) +
             @as(usize, br.getBits(@intCast(deflate.LENGTH_EXTRA[len_idx])) orelse return false);
 
-        const dist_sym = br.decode(&dist_table, TABLE_SIZE - 1) orelse return false;
+        const dist_sym = br.decode(dist) orelse return false;
         if (dist_sym > 29) return false;
         const distance: usize = @as(usize, deflate.DIST_BASE[dist_sym]) +
             @as(usize, br.getBits(@intCast(deflate.DIST_EXTRA[dist_sym])) orelse return false);
         if (!writer.writeMatch(length, distance)) return false;
+    }
+}
+
+/// Copies a `length`-byte match from `distance` bytes back to `buf[dst..]`.
+/// The caller has checked both ranges. An overlapping match repeats its
+/// last `distance` bytes, so it is copied in non-overlapping chunks that
+/// double in size, each a whole number of repeats.
+fn copyMatch(buf: []u8, dst: usize, distance: usize, length: usize) void {
+    const src = dst - distance;
+    if (distance >= length) {
+        @memcpy(buf[dst..][0..length], buf[src..][0..length]);
+    } else if (distance == 1) {
+        @memset(buf[dst..][0..length], buf[src]);
+    } else {
+        var copied: usize = 0;
+        while (copied < length) {
+            const n = @min(length - copied, distance + copied);
+            @memcpy(buf[dst + copied ..][0..n], buf[src..][0..n]);
+            copied += n;
+        }
     }
 }
 
@@ -281,17 +361,8 @@ const ContiguousWriter = struct {
 
     fn writeMatch(self: *ContiguousWriter, length: usize, distance: usize) bool {
         if (distance > self.out_i or self.out_i + length > self.output.len) return false;
-        const src_start = self.out_i - distance;
-        if (distance >= length) {
-            @memcpy(self.output[self.out_i..][0..length], self.output[src_start..][0..length]);
-            self.out_i += length;
-        } else {
-            var k: usize = 0;
-            while (k < length) : (k += 1) {
-                self.output[self.out_i] = self.output[src_start + k];
-                self.out_i += 1;
-            }
-        }
+        copyMatch(self.output, self.out_i, distance, length);
+        self.out_i += length;
         return true;
     }
 };
@@ -365,17 +436,8 @@ fn BatchWriter(comptime Context: type, comptime consume: fn (*Context, []u8) boo
             const initial_room = self.batch_bytes - self.newBytes();
             if (length <= initial_room) {
                 if (distance > self.out_i or self.out_i + length > self.work.len) return false;
-                const src_start = self.out_i - distance;
-                if (distance >= length) {
-                    @memcpy(self.work[self.out_i..][0..length], self.work[src_start..][0..length]);
-                    self.out_i += length;
-                } else {
-                    var k: usize = 0;
-                    while (k < length) : (k += 1) {
-                        self.work[self.out_i] = self.work[src_start + k];
-                        self.out_i += 1;
-                    }
-                }
+                copyMatch(self.work, self.out_i, distance, length);
+                self.out_i += length;
                 self.total += length;
                 return self.newBytes() != self.batch_bytes or self.flush();
             }
@@ -385,17 +447,8 @@ fn BatchWriter(comptime Context: type, comptime consume: fn (*Context, []u8) boo
                 const room = self.batch_bytes - self.newBytes();
                 const count = @min(room, remaining);
                 if (distance > self.out_i or self.out_i + count > self.work.len) return false;
-                const src_start = self.out_i - distance;
-                if (distance >= count) {
-                    @memcpy(self.work[self.out_i..][0..count], self.work[src_start..][0..count]);
-                    self.out_i += count;
-                } else {
-                    var k: usize = 0;
-                    while (k < count) : (k += 1) {
-                        self.work[self.out_i] = self.work[src_start + k];
-                        self.out_i += 1;
-                    }
-                }
+                copyMatch(self.work, self.out_i, distance, count);
+                self.out_i += count;
                 self.total += count;
                 remaining -= count;
                 if (self.newBytes() == self.batch_bytes and !self.flush()) return false;
@@ -431,6 +484,39 @@ pub fn inflateZlib(input: []const u8, output: []u8) ?usize {
     return out_len;
 }
 
+// Slicing-by-8 tables for the CRC-32 used by gzip, ZIP and PNG (the reflected 0xedb88320
+// polynomial). std.hash.Crc32 reads one byte per table lookup; this reads
+// eight bytes per step and is several times faster.
+const CRC_TABLES = blk: {
+    @setEvalBranchQuota(100_000);
+    var t: [8][256]u32 = undefined;
+    for (0..256) |i| {
+        var c: u32 = i;
+        for (0..8) |_| c = if (c & 1 != 0) (c >> 1) ^ 0xedb88320 else c >> 1;
+        t[0][i] = c;
+    }
+    for (1..8) |k| {
+        for (0..256) |i| t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 0xff];
+    }
+    break :blk t;
+};
+
+/// Returns the CRC-32 of `data` (gzip, ZIP and PNG all use this one), the
+/// same value as std.hash.Crc32.
+pub fn crc32(data: []const u8) u32 {
+    const t = &CRC_TABLES;
+    var c: u32 = 0xffff_ffff;
+    var i: usize = 0;
+    while (i + 8 <= data.len) : (i += 8) {
+        const lo = std.mem.readInt(u32, data[i..][0..4], .little) ^ c;
+        const hi = std.mem.readInt(u32, data[i + 4 ..][0..4], .little);
+        c = t[7][lo & 0xff] ^ t[6][(lo >> 8) & 0xff] ^ t[5][(lo >> 16) & 0xff] ^ t[4][lo >> 24] ^
+            t[3][hi & 0xff] ^ t[2][(hi >> 8) & 0xff] ^ t[1][(hi >> 16) & 0xff] ^ t[0][hi >> 24];
+    }
+    while (i < data.len) : (i += 1) c = t[0][(c ^ data[i]) & 0xff] ^ (c >> 8);
+    return ~c;
+}
+
 pub const RawResult = struct {
     length: usize,
     crc32: u32,
@@ -447,7 +533,7 @@ pub fn inflateRawExact(input: []const u8, output: []u8) ?RawResult {
     if (br.alignToByte() != input.len) return null;
     return .{
         .length = writer.out_i,
-        .crc32 = std.hash.Crc32.hash(output[0..writer.out_i]),
+        .crc32 = crc32(output[0..writer.out_i]),
     };
 }
 
@@ -502,4 +588,15 @@ pub fn inflateZlibBatches(
     const stored = std.mem.readInt(u32, input[trailer..][0..4], .big);
     if (writer.adler.adler != stored) return null;
     return writer.total;
+}
+
+test "crc32 matches std.hash.Crc32 at every alignment and tail length" {
+    var data: [300]u8 = undefined;
+    for (&data, 0..) |*b, i| b.* = @truncate(i *% 151 +% (i >> 3));
+    for (0..9) |start| {
+        var end = start;
+        while (end <= data.len) : (end += 1) {
+            try std.testing.expectEqual(std.hash.Crc32.hash(data[start..end]), crc32(data[start..end]));
+        }
+    }
 }

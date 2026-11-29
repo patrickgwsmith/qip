@@ -6,7 +6,8 @@
 //!
 //! Each member compresses on its own with the shared engine in
 //! lib/deflate.zig, so a reader can start at any member. A member uses a
-//! single stored block when DEFLATE would not make it smaller.
+//! single stored block when DEFLATE would not make it smaller. The match
+//! search uses deflate.FAST_OPTIONS, limits close to zlib's level 6.
 
 const std = @import("std");
 const deflate = @import("lib/deflate.zig");
@@ -69,7 +70,7 @@ fn writeMember(start: usize, data: []const u8) usize {
     const stored_size = STORED_HEADER_SIZE + data.len;
 
     var payload_size = stored_size;
-    if (deflate.compressRawBlocksWithOptions(data, payload, token_buf[0..data.len], .{})) |raw_size| {
+    if (deflate.compressRawBlocksWithOptions(data, payload, token_buf[0..data.len], deflate.FAST_OPTIONS)) |raw_size| {
         payload_size = raw_size;
     }
     if (payload_size >= stored_size) payload_size = writeStoredBlock(payload, data);

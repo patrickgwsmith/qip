@@ -1364,7 +1364,7 @@ fn unorm8(value: f32) u8 {
 fn writeChunk(buf: []u8, at: usize, kind: *const [4]u8, data_len: usize) usize {
     std.mem.writeInt(u32, buf[at..][0..4], @intCast(data_len), .big);
     @memcpy(buf[at + 4 ..][0..4], kind);
-    const crc = std.hash.Crc32.hash(buf[at + 4 .. at + 8 + data_len]);
+    const crc = deflate.crc32(buf[at + 4 .. at + 8 + data_len]);
     std.mem.writeInt(u32, buf[at + 8 + data_len ..][0..4], crc, .big);
     return at + 12 + data_len;
 }

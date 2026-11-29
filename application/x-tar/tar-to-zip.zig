@@ -360,7 +360,7 @@ fn addZipEntry(
     }
 
     if (compressed_size > std.math.maxInt(u32)) return error.Zip32Limit;
-    const crc = std.hash.Crc32.hash(body);
+    const crc = deflate.crc32(body);
     const name_len: u16 = @intCast(name.len);
     const size_u32: u32 = @intCast(body.len);
     const compressed_u32: u32 = @intCast(compressed_size);
@@ -555,5 +555,5 @@ export fn render(input_size_u32: u32) packed struct(u64) {
 }
 
 test "CRC-32 matches the ZIP check value" {
-    try std.testing.expectEqual(@as(u32, 0xcbf43926), std.hash.Crc32.hash("123456789"));
+    try std.testing.expectEqual(@as(u32, 0xcbf43926), deflate.crc32("123456789"));
 }

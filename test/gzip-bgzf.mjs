@@ -107,6 +107,30 @@ test("gzip-decompress reads Node gzip at every level and concatenated members", 
   assert.ok(gzipDecompress.run(joined).equals(Buffer.concat(inputs)));
 });
 
+test("gzip-decompress reads fixed-Huffman blocks, overlapping matches, and every stream end", () => {
+  // Runs with periods 1 to 9 give overlapping matches of every short
+  // distance; the random filler keeps the matches from merging.
+  const rand = prng(11);
+  const parts = [];
+  for (let i = 0; i < 400; i++) {
+    const period = 1 + (i % 9);
+    const unit = Buffer.from(Array.from({ length: period }, () => Math.floor(rand() * 256)));
+    parts.push(Buffer.alloc(period + Math.floor(rand() * 300), unit), randomBytes(1 + Math.floor(rand() * 20), i));
+  }
+  const runs = Buffer.concat(parts);
+  for (const strategy of [zlib.constants.Z_DEFAULT_STRATEGY, zlib.constants.Z_FIXED]) {
+    assert.ok(gzipDecompress.run(zlib.gzipSync(runs, { strategy })).equals(runs), `strategy ${strategy}`);
+  }
+  // Short inputs end the DEFLATE stream at many byte and bit offsets, so the
+  // bit reader's end-of-input refill is exercised as well as its 8-byte one.
+  const text = sampleInputs().text;
+  for (let length = 0; length < 300; length += 7) {
+    const input = text.subarray(0, length);
+    assert.ok(gzipDecompress.run(zlib.gzipSync(input, { strategy: zlib.constants.Z_FIXED })).equals(input), `fixed ${length}`);
+    assert.ok(gzipDecompress.run(gzipCompress.run(input)).equals(input), `ours ${length}`);
+  }
+});
+
 test("gzip-decompress reads FNAME headers from the gzip command", () => {
   const input = Buffer.from("named member\n");
   const gz = execFileSync("gzip", ["-c", "-N"], { input });

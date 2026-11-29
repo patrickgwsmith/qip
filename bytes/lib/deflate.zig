@@ -8,6 +8,10 @@
 
 const std = @import("std");
 
+/// The CRC-32 used by gzip, ZIP and PNG (the fast one from inflate.zig), for
+/// encoders that only import this file.
+pub const crc32 = @import("inflate.zig").crc32;
+
 const WINDOW_SIZE: usize = 32 * 1024;
 const HASH_BITS = 15;
 const HASH_SIZE: usize = 1 << HASH_BITS;
@@ -32,6 +36,26 @@ pub const CompressionOptions = struct {
     /// Maximum number of hash-chain candidates examined for each match.
     /// Shallower searches trade compression ratio for throughput.
     max_chain: usize = DEFAULT_MAX_CHAIN,
+    /// A match at least this long ends the hash-chain search early, as
+    /// zlib's nice_length does. MAX_MATCH searches the whole chain.
+    nice_len: usize = MAX_MATCH,
+    /// A match at least this long is taken without looking for a longer one
+    /// at the next byte, as zlib's max_lazy does. MAX_MATCH always looks.
+    max_lazy: usize = MAX_MATCH,
+    /// When the match being deferred is at least this long, the look at the
+    /// next byte searches a quarter of `max_chain`, as zlib's good_length
+    /// does. MAX_MATCH always searches the full chain.
+    good_len: usize = MAX_MATCH,
+};
+
+/// Search limits close to zlib's level 6, for components whose output is
+/// not pinned elsewhere. They are several times faster than the defaults on
+/// text, for a slightly larger output.
+pub const FAST_OPTIONS = CompressionOptions{
+    .max_chain = 128,
+    .nice_len = 128,
+    .max_lazy = 16,
+    .good_len = 8,
 };
 
 const TOKEN_MATCH_FLAG: u32 = 0x8000_0000;
@@ -235,16 +259,40 @@ fn matchLen(input: []const u8, a: usize, b: usize, max: usize) usize {
     return len;
 }
 
-fn findMatch(input: []const u8, pos: usize, max_chain: usize) Match {
-    if (pos + MIN_MATCH > input.len) {
-        return .{ .len = 0, .dist = 0 };
-    }
+fn readU16(input: []const u8, pos: usize) u16 {
+    return std.mem.readInt(u16, input[pos..][0..2], .little);
+}
+
+fn readU32(input: []const u8, pos: usize) u32 {
+    return std.mem.readInt(u32, input[pos..][0..4], .little);
+}
+
+fn findMatch(input: []const u8, pos: usize, max_chain: usize, nice_len: usize) Match {
+    return findMatchLongerThan(input, pos, max_chain, nice_len, 0);
+}
+
+/// Returns the longest match at `pos` (the first one in chain order when
+/// several tie, or the first at least `nice_len` long), or no match when
+/// none is longer than `floor`. When a match
+/// longer than `floor` exists, the result is the same as `floor` = 0, because
+/// candidates are visited and counted against `max_chain` in the same order;
+/// a floor only lets the walk reject short candidates sooner.
+fn findMatchLongerThan(input: []const u8, pos: usize, max_chain: usize, nice_len: usize, floor: usize) Match {
+    const none = Match{ .len = 0, .dist = 0 };
+    if (pos + MIN_MATCH > input.len) return none;
+
+    const max_len = @min(MAX_MATCH, input.len - pos);
+    if (floor >= max_len) return none;
 
     const h = hash3(input, pos);
     var cand = head[h];
     var best_len: usize = 0;
     var best_dist: usize = 0;
-    const max_len = @min(MAX_MATCH, input.len - pos);
+    // A candidate can only win if it agrees with `pos` on bytes 0..need
+    // inclusive, where need is the last byte of a match one longer than
+    // both the current best and the floor (and at least MIN_MATCH long).
+    var need: usize = @max(floor, MIN_MATCH - 1);
+    if (need >= max_len) return none;
 
     var steps: usize = 0;
     while (cand >= 0 and steps < max_chain) : (steps += 1) {
@@ -252,14 +300,22 @@ fn findMatch(input: []const u8, pos: usize, max_chain: usize) Match {
         const dist = pos - cand_pos;
         if (dist == 0 or dist > WINDOW_SIZE) break;
 
-        // A longer match than best_len must agree at its last byte; probing
-        // it first skips most non-improving candidates without a full scan.
-        if (best_len == 0 or input[cand_pos + best_len] == input[pos + best_len]) {
+        // Probe the end of the needed prefix first, then its start, so most
+        // candidates that cannot improve on the best are skipped without a
+        // full scan. These probes never reject a candidate that would win.
+        const plausible = if (need >= 3)
+            readU32(input, cand_pos + need - 3) == readU32(input, pos + need - 3) and
+                readU32(input, cand_pos) == readU32(input, pos)
+        else
+            input[cand_pos + 2] == input[pos + 2] and readU16(input, cand_pos) == readU16(input, pos);
+
+        if (plausible) {
             const len = matchLen(input, cand_pos, pos, max_len);
-            if (len >= MIN_MATCH and len > best_len) {
+            if (len > need) {
                 best_len = len;
                 best_dist = dist;
-                if (len == max_len) break;
+                if (len == max_len or len >= nice_len) break;
+                need = len;
             }
         }
 
@@ -502,14 +558,15 @@ fn tokenizeAndCount(
     var carried = Match{ .len = 0, .dist = 0 };
     var carried_valid = false;
     while (pos < input.len) {
-        const m = if (carried_valid) carried else findMatch(input, pos, options.max_chain);
+        const m = if (carried_valid) carried else findMatch(input, pos, options.max_chain, options.nice_len);
         carried_valid = false;
 
         var used_lookahead = false;
-        if (m.len >= MIN_MATCH and m.len < MAX_MATCH and pos + 1 < input.len) {
+        if (m.len >= MIN_MATCH and m.len < MAX_MATCH and m.len < options.max_lazy and pos + 1 < input.len) {
             used_lookahead = true;
             insertPosition(input, pos);
-            const next = findMatch(input, pos + 1, options.max_chain);
+            const lazy_chain = if (m.len >= options.good_len) @max(options.max_chain >> 2, 1) else options.max_chain;
+            const next = findMatchLongerThan(input, pos + 1, lazy_chain, options.nice_len, m.len + LAZY_MATCH_BONUS);
             if (next.len > m.len + LAZY_MATCH_BONUS) {
                 // The deferred match is exactly what the next iteration's
                 // findMatch would return; carry it instead of recomputing.
@@ -892,7 +949,7 @@ fn likelyIncompressible(input: []const u8, options: CompressionOptions) bool {
     var matched_bytes: usize = 0;
     var pos: usize = 0;
     while (pos < sample.len) {
-        const match = findMatch(sample, pos, sample_chain);
+        const match = findMatch(sample, pos, sample_chain, options.nice_len);
         if (match.len >= MIN_MATCH) {
             matched_bytes += match.len;
             const end = pos + match.len;
@@ -989,7 +1046,7 @@ fn emitFixedBlock(
 
     var pos: usize = 0;
     while (pos < input.len) {
-        const match = findMatch(input, pos, options.max_chain);
+        const match = findMatch(input, pos, options.max_chain, options.nice_len);
         if (match.len >= MIN_MATCH) {
             const length = encodeLength(match.len);
             const length_code = fixedLiteralCode(length.symbol);

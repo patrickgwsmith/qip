@@ -151,7 +151,7 @@ fn parseExtras(bytes: []const u8, raw_name: []const u8, central: bool) Error!Ext
             0x7075 => {
                 if (seen_unicode or value.len < 5 or value[0] != 1) return error.InvalidZip;
                 seen_unicode = true;
-                if (std.mem.readInt(u32, value[1..5], .little) != std.hash.Crc32.hash(raw_name)) return error.InvalidZip;
+                if (std.mem.readInt(u32, value[1..5], .little) != inflate.crc32(raw_name)) return error.InvalidZip;
                 if (value.len == 5 or !std.unicode.utf8ValidateSlice(value[5..])) return error.InvalidZip;
                 result.unicode_path = value[5..];
             },
@@ -539,7 +539,7 @@ pub fn extractPayload(input: []const u8, entry: Entry, output: []u8) Error!void 
     const compressed = input[entry.data_offset..][0..entry.compressed_size];
     if (entry.method == METHOD_STORE) {
         @memcpy(output, compressed);
-        if (std.hash.Crc32.hash(output) != entry.crc32) return error.InvalidZip;
+        if (inflate.crc32(output) != entry.crc32) return error.InvalidZip;
     } else {
         const result = inflate.inflateRawExact(compressed, output) orelse return error.InvalidZip;
         if (result.length != entry.uncompressed_size or result.crc32 != entry.crc32) return error.InvalidZip;

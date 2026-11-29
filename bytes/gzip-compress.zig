@@ -1,7 +1,8 @@
 //! gzip (RFC 1952) compression: one member with MTIME 0 and no file name,
 //! so the same input always gives the same bytes. The DEFLATE payload uses
 //! the shared engine in lib/deflate.zig in 1 MiB batches; each batch is a
-//! stored, fixed-Huffman, or dynamic-Huffman block.
+//! stored, fixed-Huffman, or dynamic-Huffman block. The match search uses
+//! deflate.FAST_OPTIONS, limits close to zlib's level 6.
 
 const std = @import("std");
 const deflate = @import("lib/deflate.zig");
@@ -61,7 +62,7 @@ fn renderImpl(input_size_in: u32) u32 {
 
     gzip.writeHeader(&output_buf);
     const payload = output_buf[gzip.HEADER_SIZE .. OUTPUT_CAP - gzip.TRAILER_SIZE];
-    const raw_size = deflate.compressRawBlocksWithOptions(input, payload, &token_buf, .{}) orelse @trap();
+    const raw_size = deflate.compressRawBlocksWithOptions(input, payload, &token_buf, deflate.FAST_OPTIONS) orelse @trap();
     const trailer = gzip.HEADER_SIZE + raw_size;
     gzip.writeTrailer(output_buf[trailer..], input);
     return @as(u32, @intCast(trailer + gzip.TRAILER_SIZE));

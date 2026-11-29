@@ -59,9 +59,12 @@ pub fn writeBgzfHeader(out: []u8, block_size: usize) void {
     std.mem.writeInt(u16, out[16..18], @intCast(block_size - 1), .little);
 }
 
+/// Returns the gzip CRC-32 of `data`, the same value as std.hash.Crc32.
+pub const crc32 = inflate.crc32;
+
 /// Writes the CRC-32 and ISIZE trailer for `data`.
 pub fn writeTrailer(out: []u8, data: []const u8) void {
-    std.mem.writeInt(u32, out[0..4], std.hash.Crc32.hash(data), .little);
+    std.mem.writeInt(u32, out[0..4], crc32(data), .little);
     std.mem.writeInt(u32, out[4..8], @truncate(data.len), .little);
 }
 
@@ -123,7 +126,7 @@ pub fn inflateMember(input: []const u8, output: []u8) ?Member {
 
     const crc = std.mem.readInt(u32, input[trailer..][0..4], .little);
     const stored_size = std.mem.readInt(u32, input[trailer + 4 ..][0..4], .little);
-    if (std.hash.Crc32.hash(output[0..raw.length]) != crc) return null;
+    if (crc32(output[0..raw.length]) != crc) return null;
     if (@as(u32, @truncate(raw.length)) != stored_size) return null;
 
     return .{ .consumed = trailer + TRAILER_SIZE, .length = raw.length, .extra = header.extra };

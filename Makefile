@@ -678,7 +678,7 @@ application/warc/warc-extract-broken-links.wasm: ZIG_WASM_MAX_MEMORY = 335544320
 application/warc/warc-check-broken-module-imports.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 application/warc/warc-to-static-tar-no-trailing-slash.wasm: ZIG_WASM_MAX_MEMORY = 335544320
 application/x-tar/tar-to-zip.wasm: ZIG_WASM_MAX_MEMORY = 402653184
-application/x-tar/tar-to-zip.wasm: application/x-tar/tar-to-zip.zig bytes/lib/deflate.zig
+application/x-tar/tar-to-zip.wasm: application/x-tar/tar-to-zip.zig bytes/lib/deflate.zig bytes/lib/inflate.zig
 	$(ZIG_ENV) zig build-exe -target wasm32-freestanding -O ReleaseFast -fstrip -fno-entry -rdynamic --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep deflate -Mroot=$< -Mdeflate=bytes/lib/deflate.zig -femit-bin=$@
 application/x-tar/recipes-tar-to-csv.wasm: ZIG_WASM_MAX_MEMORY = 150994944
 application/x-tar/tar-to-sha256sums.wasm: ZIG_WASM_MAX_MEMORY = 184549376
@@ -723,7 +723,7 @@ application/warc/warc-add-open-graph-image-meta.wasm: ZIG_WASM_MAX_MEMORY = 6710
 application/warc/warc-add-custom-element-scripts.wasm: ZIG_WASM_MAX_MEMORY = 671088640
 application/warc/warc-text-uri-list-to-redirect.wasm: ZIG_WASM_MAX_MEMORY = 671088640
 application/warc/warc-add-open-graph-image-inter-png.wasm: ZIG_WASM_MAX_MEMORY = 671088640
-application/warc/warc-add-open-graph-image-inter-png.wasm: application/warc/warc-add-open-graph-image-inter-png.zig application/warc/lib/warc.zig bytes/lib/deflate.zig text/lib/inter_display_latin_packed_paths.zig text/lib/inter_display_bold_latin_packed_paths.zig
+application/warc/warc-add-open-graph-image-inter-png.wasm: application/warc/warc-add-open-graph-image-inter-png.zig application/warc/lib/warc.zig bytes/lib/deflate.zig bytes/lib/inflate.zig text/lib/inter_display_latin_packed_paths.zig text/lib/inter_display_bold_latin_packed_paths.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep deflate --dep inter_regular --dep inter_bold -Mroot=$< -Mdeflate=bytes/lib/deflate.zig -Minter_regular=text/lib/inter_display_latin_packed_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_packed_paths.zig -femit-bin=$@
 application/warc/warc-add-open-graph-image-meta.wasm application/warc/warc-add-custom-element-scripts.wasm application/warc/warc-extract-broken-links.wasm application/warc/warc-text-uri-list-to-redirect.wasm: application/warc/lib/warc.zig
 recipes/application/warc/15-add-html-data-path.wasm: ZIG_WASM_MAX_MEMORY = 671088640
@@ -1177,8 +1177,8 @@ text/bcp47-must-be-well-formed.wasm: text/lib/bcp47.zig
 text/bcp47-must-be-valid.wasm: text/lib/bcp47.zig text/lib/bcp47-registry.zig
 
 bytes/zlib-compress-dynamic-huffman-opt.wasm: bytes/lib/deflate.zig
-image/bmp/bmp-to-png.wasm: image/bmp/lib/deflate.zig
-image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm: image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.zig image/bmp/bmp-to-png.zig image/bmp/lib/deflate.zig image/lib/ktx2-rgba8-srgb.zig image/lib/ktx2-bgra8-srgb.zig
+image/bmp/bmp-to-png.wasm: image/bmp/lib/deflate.zig image/bmp/lib/inflate.zig
+image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm: image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.zig image/bmp/bmp-to-png.zig image/bmp/lib/deflate.zig image/bmp/lib/inflate.zig image/lib/ktx2-rgba8-srgb.zig image/lib/ktx2-bgra8-srgb.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep png_encoder_impl -Mroot=$< --dep ktx2_rgba8_srgb --dep ktx2_bgra8_srgb -Mpng_encoder_impl=image/bmp/bmp-to-png.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_bgra8_srgb=image/lib/ktx2-bgra8-srgb.zig -femit-bin=$@
 bytes/zlib-decompress.wasm: bytes/lib/inflate.zig bytes/lib/deflate.zig
 bytes/gzip-compress.wasm bytes/bgzf-compress.wasm: bytes/lib/gzip.zig bytes/lib/inflate.zig bytes/lib/deflate.zig
@@ -1267,7 +1267,7 @@ recipes/text/html/65-add-wasm-anchor-type.wasm: recipes/text/markdown/65-add-was
 
 recipes/application/warc/10-add-open-graph-image-inter-png.wasm: ZIG_WASM_MAX_MEMORY = 671088640
 recipes/application/warc/10-add-open-graph-image-inter-png.wasm: ZIG_WASM_FLAGS += -mcpu=generic+simd128
-recipes/application/warc/10-add-open-graph-image-inter-png.wasm: recipes/application/warc/10-add-open-graph-image-inter-png.zig application/warc/warc-add-open-graph-image-inter-png.zig application/warc/lib/warc.zig bytes/lib/deflate.zig text/lib/inter_display_latin_packed_paths.zig text/lib/inter_display_bold_latin_packed_paths.zig
+recipes/application/warc/10-add-open-graph-image-inter-png.wasm: recipes/application/warc/10-add-open-graph-image-inter-png.zig application/warc/warc-add-open-graph-image-inter-png.zig application/warc/lib/warc.zig bytes/lib/deflate.zig bytes/lib/inflate.zig text/lib/inter_display_latin_packed_paths.zig text/lib/inter_display_bold_latin_packed_paths.zig
 	@mkdir -p $(dir $@)
 	rm -f $@
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep og_image -Mroot=$< --dep deflate --dep inter_regular --dep inter_bold -Mog_image=application/warc/warc-add-open-graph-image-inter-png.zig -Mdeflate=bytes/lib/deflate.zig -Minter_regular=text/lib/inter_display_latin_packed_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_packed_paths.zig -femit-bin=$@
