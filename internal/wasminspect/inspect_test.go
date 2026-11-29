@@ -925,3 +925,116 @@ func strconvI(v int) string {
 	}
 	return string(buf)
 }
+
+// withGlobalNames appends a custom name section naming globals in order.
+func withGlobalNames(module []byte, names ...string) []byte {
+	sub := encodeU32(uint32(len(names)))
+	for i, name := range names {
+		sub = append(sub, encodeU32(uint32(i))...)
+		sub = append(sub, encodeU32(uint32(len(name)))...)
+		sub = append(sub, name...)
+	}
+	payload := append(encodeU32(4), "name"...)
+	payload = append(payload, 0x07)
+	payload = append(payload, encodeU32(uint32(len(sub)))...)
+	payload = append(payload, sub...)
+	module = append(module, 0x00)
+	module = append(module, encodeU32(uint32(len(payload)))...)
+	return append(module, payload...)
+}
+
+var stackPointerGlobal = testGlobal{ValueType: 0x7f, Mutable: true, InitExpr: []byte{0x41, 0x80, 0x80, 0x40}}
+
+func memoryResumableModule(cfg testModuleConfig) testModuleConfig {
+	cfg.Memories = []testMemory{{MinPages: 1, HasMax: true, MaxPages: 1}}
+	cfg.Exports = append(cfg.Exports, testExport{Name: "memory", Kind: 0x02, Index: 0})
+	if cfg.FunctionBodies == nil {
+		// global.get 0; i32.const 16; i32.sub; global.set 0; global.get 0; i32.const 16; i32.add; global.set 0
+		cfg.FunctionBodies = [][]byte{{0x23, 0x00, 0x41, 0x10, 0x6b, 0x24, 0x00, 0x23, 0x00, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0b}}
+	}
+	return cfg
+}
+
+func memoryResumableReasons(t *testing.T, module []byte) []string {
+	t.Helper()
+	analysis, err := AnalyzeModule(module)
+	if err != nil {
+		t.Fatalf("AnalyzeModule: %v", err)
+	}
+	return EvaluateMemoryResumable(analysis)
+}
+
+func assertMemoryResumable(t *testing.T, module []byte, want ...string) {
+	t.Helper()
+	got := memoryResumableReasons(t, module)
+	if strings.Join(got, "; ") != strings.Join(want, "; ") {
+		t.Fatalf("reasons = %q, want %q", got, want)
+	}
+}
+
+func TestMemoryResumableAcceptsUnnamedStackPointer(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(memoryResumableModule(testModuleConfig{
+		Globals: []testGlobal{stackPointerGlobal},
+	})))
+}
+
+func TestMemoryResumableAcceptsNamedStackPointerAndConstants(t *testing.T) {
+	module := buildTestModule(memoryResumableModule(testModuleConfig{
+		Globals: []testGlobal{
+			stackPointerGlobal,
+			{ValueType: 0x7f, InitExpr: []byte{0x41, 0x00}},
+		},
+		Exports: []testExport{{Name: "input_ptr_global", Kind: 0x03, Index: 1}},
+	}))
+	assertMemoryResumable(t, withGlobalNames(module, "__stack_pointer", "input_buffer"))
+}
+
+func TestMemoryResumableRejectsImports(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(memoryResumableModule(testModuleConfig{
+		ImportFuncCount: 1,
+		FunctionBodies:  [][]byte{{0x10, 0x00, 0x0b}},
+	})), "imports 1 items")
+}
+
+func TestMemoryResumableRejectsUnexportedMemory(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(testModuleConfig{
+		Memories:       []testMemory{{MinPages: 1, HasMax: true, MaxPages: 1}},
+		FunctionBodies: [][]byte{{0x0b}},
+	}), "memory[0] is not exported")
+}
+
+func TestMemoryResumableRejectsSecondMutableGlobal(t *testing.T) {
+	cfg := memoryResumableModule(testModuleConfig{
+		Globals: []testGlobal{stackPointerGlobal, stackPointerGlobal},
+	})
+	assertMemoryResumable(t, buildTestModule(cfg),
+		"mutable global 0 is not the stack pointer",
+		"mutable global 1 is not the stack pointer")
+	assertMemoryResumable(t, withGlobalNames(buildTestModule(cfg), "__stack_pointer", "frame_count"),
+		"mutable global 1 (frame_count) is not the stack pointer")
+}
+
+func TestMemoryResumableRejectsExportedMutableGlobal(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(memoryResumableModule(testModuleConfig{
+		Globals: []testGlobal{stackPointerGlobal},
+		Exports: []testExport{{Name: "sp", Kind: 0x03, Index: 0}},
+	})), "exports mutable global 0")
+}
+
+func TestMemoryResumableAllowsReadOnlyTable(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(memoryResumableModule(testModuleConfig{
+		WithTable:      true,
+		FunctionBodies: [][]byte{{0x41, 0x00, 0x25, 0x00, 0x1a, 0x0b}}, // table.get 0; drop
+	})))
+}
+
+func TestMemoryResumableRejectsTableWritesAndSegmentDrops(t *testing.T) {
+	assertMemoryResumable(t, buildTestModule(memoryResumableModule(testModuleConfig{
+		WithTable: true,
+		FunctionBodies: [][]byte{{
+			0x41, 0x00, 0xd0, 0x70, 0x26, 0x00, // table.set 0 (ref.null func)
+			0xfc, 0x09, 0x00, // data.drop 0
+			0x0b,
+		}},
+	})), "writes tables (1 instructions)", "drops data or element segments (1 instructions)")
+}

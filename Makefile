@@ -1,4 +1,4 @@
-.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
+.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
 
 default: qip compliance components recipes
 
@@ -554,6 +554,10 @@ application/wasm/wasm-bounded-loops.wasm: application/wasm/wasm-bounded-loops.zi
 
 application/wasm/wasm-bounded-output.wasm: ZIG_WASM_MAX_MEMORY = 20971520
 application/wasm/wasm-bounded-output.wasm: application/wasm/wasm-bounded-output.zig application/wasm/lib/wasm-reader.zig
+	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
+
+application/wasm/wasm-memory-resumable.wasm: ZIG_WASM_MAX_MEMORY = 12582912
+application/wasm/wasm-memory-resumable.wasm: application/wasm/wasm-memory-resumable.zig application/wasm/lib/wasm-reader.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
 application/wasm/wasm-counts.wasm: ZIG_WASM_MAX_MEMORY = 12582912
@@ -1583,6 +1587,9 @@ test-svg-rasterizers: image/svg+xml/svg-rasterize-skia-with-fonts-to-ktx2-r8g8b8
 
 test-wasm-bounded-output: application/wasm/wasm-bounded-output.wasm
 	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_reader -Mroot=application/wasm/wasm-bounded-output.zig -Mwasm_reader=application/wasm/lib/wasm-reader.zig
+
+test-wasm-memory-resumable: application/wasm/wasm-memory-resumable.wasm
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) application/wasm/wasm-memory-resumable.zig
 
 fuzz-zlib: bytes/zlib-compress.wasm bytes/zlib-compress-fixed-huffman.wasm bytes/zlib-compress-dynamic-huffman.wasm bytes/zlib-compress-dynamic-huffman-opt.wasm bytes/zlib-decompress.wasm
 	node tools/fuzz-zlib.mjs 20000

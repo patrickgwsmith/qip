@@ -32,6 +32,7 @@ type scoreResult struct {
 	DefinedFuncBase  int
 	Instantiation    wasminspect.InstantiationMetrics
 	LoopFailures     []wasminspect.LoopBoundFailure
+	NotResumable     []string
 }
 
 const (
@@ -148,6 +149,7 @@ func scoreModule(path string, wasm []byte) (scoreResult, error) {
 		DefinedFuncBase:  analysis.ImportedFuncCount,
 		Instantiation:    analysis.Instantiation,
 		LoopFailures:     analysis.LoopBoundFailures,
+		NotResumable:     wasminspect.EvaluateMemoryResumable(analysis),
 	}, nil
 }
 
@@ -263,6 +265,14 @@ func printScoreDetails(out io.Writer, results []scoreResult) {
 			_, _ = fmt.Fprintln(out, "  fixed_bound_loops: WARN")
 			for _, failure := range result.LoopFailures {
 				_, _ = fmt.Fprintf(out, "    - function %d loop %d: %s\n", failure.Function, failure.Loop, failure.Reason)
+			}
+		}
+		if len(result.NotResumable) == 0 {
+			_, _ = fmt.Fprintln(out, "  memory_resumable: YES")
+		} else {
+			_, _ = fmt.Fprintln(out, "  memory_resumable: NO")
+			for _, reason := range result.NotResumable {
+				_, _ = fmt.Fprintf(out, "    - %s\n", reason)
 			}
 		}
 	}

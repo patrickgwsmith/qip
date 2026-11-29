@@ -26,6 +26,13 @@ const boundedLoops = fileURLToPath(
 const boundedOutput = fileURLToPath(
   new URL("../application/wasm/wasm-bounded-output.wasm", import.meta.url),
 );
+const memoryResumable = fileURLToPath(
+  new URL("../application/wasm/wasm-memory-resumable.wasm", import.meta.url),
+);
+const gifPlayer = fileURLToPath(new URL("../gui/gif-player.wasm", import.meta.url));
+const rgbaContrast = fileURLToPath(
+  new URL("../components/rgba/contrast.wasm", import.meta.url),
+);
 const wasmCounts = fileURLToPath(
   new URL("../application/wasm/wasm-counts.wasm", import.meta.url),
 );
@@ -56,6 +63,9 @@ async function ensurePrerequisites(t) {
     await access(readInputContentType, constants.R_OK);
     await access(boundedLoops, constants.R_OK);
     await access(boundedOutput, constants.R_OK);
+    await access(memoryResumable, constants.R_OK);
+    await access(gifPlayer, constants.R_OK);
+    await access(rgbaContrast, constants.R_OK);
     await access(wasmCounts, constants.R_OK);
     await access(wasmRenderCyclomaticComplexity, constants.R_OK);
     await access(nontrappingDivides, constants.R_OK);
@@ -702,6 +712,22 @@ test("bounded output rejects a dynamic result without a proof epilogue", async (
   await ensurePrerequisites(t);
 
   const result = await runQip(["run", "-i", helloNaive, "--", boundedOutput]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr.toString("utf8"), /rejected input/);
+});
+
+test("memory-resumable accepts a GUI component and passes its bytes through", async (t) => {
+  await ensurePrerequisites(t);
+
+  const result = await runQip(["run", "-i", gifPlayer, "--", memoryResumable]);
+  assert.equal(result.code, 0, result.stderr.toString("utf8"));
+  assert.deepEqual(result.stdout, await readFile(gifPlayer));
+});
+
+test("memory-resumable rejects a filter that keeps settings in mutable globals", async (t) => {
+  await ensurePrerequisites(t);
+
+  const result = await runQip(["run", "-i", rgbaContrast, "--", memoryResumable]);
   assert.notEqual(result.code, 0);
   assert.match(result.stderr.toString("utf8"), /rejected input/);
 });

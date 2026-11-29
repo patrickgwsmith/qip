@@ -35,6 +35,7 @@ use valid Wasm features that the strict tier rejects.
 | Strict Wasm profile | Only with `wasm-strict-profile.wasm` in the pipeline | No |
 | Prove loop bounds | Only with `wasm-bounded-loops.wasm` in the pipeline | No |
 | Prove render output size | Only with `wasm-bounded-output.wasm` in the pipeline | No |
+| Prove all state is in exported memory | Only with `wasm-memory-resumable.wasm` in the pipeline | No |
 | Require straight-line Compliance oracles | No | Only with `--straight-line-oracles` |
 
 `qip dry run` prepares and validates a pipeline, but it does not read input or
@@ -195,6 +196,35 @@ This checker proves only the returned byte count. It does not prove that the
 component wrote useful bytes, wrote inside its output buffer, or returned a
 valid output pointer. Normal QIP contract checks and component tests cover
 those conditions. A module without this proof can still be correct.
+
+<h3 id="memory-resumable">Memory-Resumable Components</h3>
+
+`wasm-memory-resumable.wasm` checks that a module keeps everything that lasts
+between exported calls in its exported linear memory. A host can then save
+that memory and write it into a fresh instance of the same module to carry on,
+for example to sync a GUI or TUI component.
+
+```bash
+npx qipdo qip.dev -i component.wasm -- \
+  application/wasm/wasm-memory-resumable.wasm
+```
+
+The module passes when it:
+
+- imports nothing;
+- exports every memory it defines;
+- has no mutable global except the stack pointer, and exports no mutable
+  global. The stack pointer is the global named `__stack_pointer`, or, in a
+  build without names, the only mutable global when it is an i32 or i64;
+- never writes a table or drops a data or element segment. Tables that are
+  only read are fine, because a fresh instance rebuilds them the same way.
+
+Zig and LLVM restore the stack pointer before each exported function returns,
+so a snapshot between calls can skip it. A snapshot taken after a trap may
+still hold a lowered stack pointer. Values that only mean something to the
+current host, such as clock readings, pass the check but resume correctly
+only if the host keeps their meaning. `qip score` reports the same rule as
+`memory_resumable`.
 
 ## Cost Of The Strict Profile Check
 

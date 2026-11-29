@@ -34,12 +34,19 @@ type functionMetrics struct {
 	LocalOps         int
 	MemoryOps        int
 	TableOps         int
+	// TableWrites counts table.set, table.init, table.copy, table.grow and
+	// table.fill. SegmentDrops counts data.drop and elem.drop. Both change
+	// instance state that lives outside linear memory.
+	TableWrites  int
+	SegmentDrops int
 }
 
 type globalInitMetrics struct {
 	InstructionTotal int
 	SimpleConst      bool
 	HasGlobalGet     bool
+	ValType          byte
+	Mutable          bool
 }
 
 type instantiationMetrics struct {
@@ -84,6 +91,9 @@ type wasmAnalysis struct {
 	CallEdges         []map[int]struct{}
 	ImportedFuncCount int
 	ImportedGlobals   int
+	ImportCount       int
+	TableCount        int
+	GlobalNames       map[uint32]string
 	FuncMetrics       []functionMetrics
 	GlobalMetrics     []globalInitMetrics
 	Instantiation     instantiationMetrics
@@ -91,7 +101,9 @@ type wasmAnalysis struct {
 }
 
 type importCounts struct {
+	Total        int
 	Funcs        int
+	Tables       int
 	Globals      int
 	MemoryLimits []memoryLimit
 }
@@ -943,6 +955,87 @@ func EvaluateQIPContractChecks(analysis Analysis) ([]ContractCheck, bool) {
 	)
 }
 
+// EvaluateMemoryResumable reports why a module is not memory-resumable: a
+// module is memory-resumable when everything that persists between exported
+// calls lives in its exported linear memory. A host can then snapshot that
+// memory and later write it into a fresh instance of the same module to
+// resume it. It returns nil when the module qualifies.
+//
+// The module must:
+//   - import nothing, so no state is held by the host;
+//   - export every memory it defines, so the host can read and write it;
+//   - have no mutable globals except the stack pointer, which LLVM restores
+//     before each exported function returns. It is the global named
+//     __stack_pointer, or, without a name section, a lone unexported
+//     mutable i32 or i64;
+//   - export no mutable globals;
+//   - never write a table or drop a data or element segment.
+//
+// A snapshot taken after a trap may hold a lowered stack pointer, and values
+// relative to the host (such as clock readings) only resume faithfully if
+// the host's meaning for them carries over too.
+func EvaluateMemoryResumable(analysis Analysis) []string {
+	reasons := make([]string, 0)
+	if analysis.ImportCount > 0 {
+		reasons = append(reasons, fmt.Sprintf("imports %d items", analysis.ImportCount))
+	}
+
+	exportedMemories := map[uint32]bool{}
+	exportedGlobals := map[uint32]bool{}
+	for _, exp := range analysis.Exports {
+		switch exp.kind {
+		case 0x02:
+			exportedMemories[exp.index] = true
+		case 0x03:
+			exportedGlobals[exp.index] = true
+		}
+	}
+	for i := range analysis.MemoryLimits {
+		if !exportedMemories[uint32(i)] {
+			reasons = append(reasons, fmt.Sprintf("memory[%d] is not exported", i))
+		}
+	}
+
+	importedGlobals := uint32(analysis.ImportedGlobals)
+	mutable := make([]uint32, 0, 1)
+	for i, g := range analysis.GlobalMetrics {
+		if g.Mutable {
+			mutable = append(mutable, importedGlobals+uint32(i))
+		}
+	}
+	for _, idx := range mutable {
+		g := analysis.GlobalMetrics[idx-importedGlobals]
+		name, named := analysis.GlobalNames[idx]
+		switch {
+		case exportedGlobals[idx]:
+			reasons = append(reasons, fmt.Sprintf("exports mutable global %d", idx))
+		case named && name == "__stack_pointer":
+		case !named && len(mutable) == 1 && (g.ValType == 0x7f || g.ValType == 0x7e):
+		case named:
+			reasons = append(reasons, fmt.Sprintf("mutable global %d (%s) is not the stack pointer", idx, name))
+		default:
+			reasons = append(reasons, fmt.Sprintf("mutable global %d is not the stack pointer", idx))
+		}
+	}
+
+	tableWrites, segmentDrops := 0, 0
+	for _, fm := range analysis.FuncMetrics {
+		tableWrites += fm.TableWrites
+		segmentDrops += fm.SegmentDrops
+	}
+	if tableWrites > 0 {
+		reasons = append(reasons, fmt.Sprintf("writes tables (%d instructions)", tableWrites))
+	}
+	if segmentDrops > 0 {
+		reasons = append(reasons, fmt.Sprintf("drops data or element segments (%d instructions)", segmentDrops))
+	}
+
+	if len(reasons) == 0 {
+		return nil
+	}
+	return reasons
+}
+
 func evaluateContractChecks(
 	exports map[string]wasmExport,
 	importedFuncCount int,
@@ -1181,7 +1274,13 @@ func analyzeWASMModule(wasm []byte) (wasmAnalysis, error) {
 
 		switch sectionID {
 		case 0:
-			// custom section
+			names, err := parseGlobalNames(payload)
+			if err != nil {
+				return wasmAnalysis{}, fmt.Errorf("parse name section: %w", err)
+			}
+			if names != nil {
+				analysis.GlobalNames = names
+			}
 		case 1:
 			if err := parseTypeSection(payload); err != nil {
 				return wasmAnalysis{}, fmt.Errorf("parse type section: %w", err)
@@ -1203,11 +1302,12 @@ func analyzeWASMModule(wasm []byte) (wasmAnalysis, error) {
 			}
 			functionTypeIdx = idxs
 		case 4:
-			min, err := parseTableSection(payload)
+			min, count, err := parseTableSection(payload)
 			if err != nil {
 				return wasmAnalysis{}, fmt.Errorf("parse table section: %w", err)
 			}
 			analysis.Instantiation.TableMinElements = min
+			analysis.TableCount = count
 		case 5:
 			memories, err := parseMemorySection(payload)
 			if err != nil {
@@ -1265,6 +1365,8 @@ func analyzeWASMModule(wasm []byte) (wasmAnalysis, error) {
 
 	analysis.ImportedFuncCount = imports.Funcs
 	analysis.ImportedGlobals = imports.Globals
+	analysis.ImportCount = imports.Total
+	analysis.TableCount += imports.Tables
 
 	if len(functionTypeIdx) != 0 && analysis.CallEdges == nil {
 		return wasmAnalysis{}, errors.New("invalid wasm: function section without code section")
@@ -1330,7 +1432,7 @@ func parseImportSection(payload []byte) (importCounts, error) {
 	if err != nil {
 		return importCounts{}, err
 	}
-	counts := importCounts{}
+	counts := importCounts{Total: int(n)}
 	for i := 0; i < int(n); i++ {
 		if _, err := r.readName(); err != nil {
 			return importCounts{}, err
@@ -1352,6 +1454,7 @@ func parseImportSection(payload []byte) (importCounts, error) {
 			if err := skipTableType(r); err != nil {
 				return importCounts{}, err
 			}
+			counts.Tables++
 		case 0x02: // memory
 			limit, err := parseLimits(r)
 			if err != nil {
@@ -1409,13 +1512,20 @@ func parseGlobalSection(payload []byte) ([]globalInitMetrics, error) {
 	}
 	globals := make([]globalInitMetrics, 0, n)
 	for i := 0; i < int(n); i++ {
-		if err := skipGlobalType(r); err != nil {
+		valType, err := r.readByte()
+		if err != nil {
+			return nil, err
+		}
+		mut, err := r.readByte()
+		if err != nil {
 			return nil, err
 		}
 		gm, err := parseGlobalInitExpr(r)
 		if err != nil {
 			return nil, err
 		}
+		gm.ValType = valType
+		gm.Mutable = mut == 0x01
 		globals = append(globals, gm)
 	}
 	if r.remaining() != 0 {
@@ -1484,27 +1594,74 @@ func parseMemorySection(payload []byte) ([]memoryLimit, error) {
 	return memories, nil
 }
 
-func parseTableSection(payload []byte) (uint64, error) {
+func parseTableSection(payload []byte) (uint64, int, error) {
 	r := newWasmReader(payload)
 	n, err := r.readVarU32()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var minElems uint64
 	for i := 0; i < int(n); i++ {
 		if _, err := r.readByte(); err != nil { // reftype
-			return 0, err
+			return 0, 0, err
 		}
 		min, err := parseLimitsMin(r)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		minElems += min
 	}
 	if r.remaining() != 0 {
-		return 0, errors.New("trailing bytes in table section")
+		return 0, 0, errors.New("trailing bytes in table section")
 	}
-	return minElems, nil
+	return minElems, int(n), nil
+}
+
+// parseGlobalNames reads global names (subsection 7) from a custom "name"
+// section. It returns nil for any other custom section. A malformed name
+// section is ignored, as engines do, since it never affects execution.
+func parseGlobalNames(payload []byte) (map[uint32]string, error) {
+	r := newWasmReader(payload)
+	sectionName, err := r.readName()
+	if err != nil || sectionName != "name" {
+		return nil, nil
+	}
+	for r.remaining() > 0 {
+		id, err := r.readByte()
+		if err != nil {
+			return nil, nil
+		}
+		size, err := r.readVarU32()
+		if err != nil {
+			return nil, nil
+		}
+		sub, err := r.readN(int(size))
+		if err != nil {
+			return nil, nil
+		}
+		if id != 7 {
+			continue
+		}
+		sr := newWasmReader(sub)
+		n, err := sr.readVarU32()
+		if err != nil {
+			return nil, nil
+		}
+		names := make(map[uint32]string, n)
+		for i := 0; i < int(n); i++ {
+			idx, err := sr.readVarU32()
+			if err != nil {
+				return nil, nil
+			}
+			name, err := sr.readName()
+			if err != nil {
+				return nil, nil
+			}
+			names[idx] = name
+		}
+		return names, nil
+	}
+	return nil, nil
 }
 
 func parseDataSection(payload []byte) (int, uint64, error) {
@@ -2256,8 +2413,11 @@ func parseFunctionBody(
 			switch op {
 			case 0x23:
 				// global.get is the expected shape for qip contract accessor functions.
-			case 0x25, 0x26:
+			case 0x25:
 				fm.TableOps++
+			case 0x26:
+				fm.TableOps++
+				fm.TableWrites++
 			default:
 				fm.LocalOps++
 			}
@@ -2336,10 +2496,17 @@ func parseFunctionBody(
 				return functionMetrics{}, nil, err
 			}
 		case 0xfc:
-			if err := readFCImmediate(r); err != nil {
+			sub, err := readFCOp(r)
+			if err != nil {
 				return functionMetrics{}, nil, err
 			}
 			fm.MemoryOps++
+			switch sub {
+			case 9, 13: // data.drop, elem.drop
+				fm.SegmentDrops++
+			case 12, 14, 15, 17: // table.init, table.copy, table.grow, table.fill
+				fm.TableWrites++
+			}
 		case 0xfd:
 			if err := readFDImmediate(r); err != nil {
 				return functionMetrics{}, nil, err
@@ -2480,10 +2647,21 @@ func readMemArg(r *wasmReader) error {
 }
 
 func readFCImmediate(r *wasmReader) error {
+	_, err := readFCOp(r)
+	return err
+}
+
+// readFCOp reads a 0xfc-prefixed instruction's sub-opcode and immediates,
+// returning the sub-opcode.
+func readFCOp(r *wasmReader) (uint32, error) {
 	sub, err := r.readVarU32()
 	if err != nil {
-		return err
+		return 0, err
 	}
+	return sub, readFCImmediates(r, sub)
+}
+
+func readFCImmediates(r *wasmReader, sub uint32) error {
 	switch sub {
 	case 8: // memory.init
 		if _, err := r.readVarU32(); err != nil {
