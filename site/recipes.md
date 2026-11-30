@@ -286,10 +286,10 @@ function contentRecipeCSV(recipe) {
   const rows = recipe.map((component) => [
     component.path,
     component.inputEncoding,
-    component.inputMime,
+    component.inputContentType,
     component.inputCapacity,
     component.outputEncoding,
-    component.outputMime,
+    component.outputContentType,
     component.outputCapacity,
   ].map(csvField).join(","));
   return `${CATALOG_HEADER}\n${rows.join("\n")}\n`;
@@ -308,7 +308,10 @@ async function browserJavaScriptFor(recipe) {
   if (input.length > inputCapacity) throw new RangeError(`Content Recipe CSV is too large: ${input.length} > ${inputCapacity}`);
   new Uint8Array(exports.memory.buffer, exports.input_ptr(), input.length).set(input);
   const result = BigInt.asUintN(64, exports.render(input.length));
-  if ((result >> 63n) !== 0n) throw new Error("generator rejected recipe");
+  if ((result >> 63n) !== 0n) {
+    const offset = Math.floor(Number(result & 0xffff_ffffn) / exports.failure_modes_per_input_offset());
+    throw new Error(`The JavaScript generator rejected this recipe at CSV offset ${offset}.`);
+  }
   const outputLength = Number(result & 0xffff_ffffn);
   const outputPointer = Number((result >> 32n) & 0x7fff_ffffn);
   return textDecoder.decode(new Uint8Array(exports.memory.buffer, outputPointer, outputLength));

@@ -188,7 +188,8 @@ Related tool: [Mermaid to Unicode box art](/mermaid).
 
 ## CSV (`text/csv`)
 
-- [`content-recipe-to-browser-javascript.wasm`](/text/csv/content-recipe-to-browser-javascript.wasm) turns a component-recipe CSV row into browser JavaScript. It returns `text/javascript`.
+- [`content-recipe-to-browser-javascript.wasm`](/text/csv/content-recipe-to-browser-javascript.wasm) turns a recipe CSV, one catalog row per component, into a browser ES module whose `render` runs the pipeline. It checks the recipe with the [recipe rules](/docs/recipes) first and rejects an invalid one. It returns `text/javascript`.
+- [`content-recipe-to-python.wasm`](/text/csv/content-recipe-to-python.wasm) turns the same recipe CSV into a Python script whose `render` runs the pipeline with Wasmtime, loading components from qip.dev. Run as a program, the script pipes stdin to stdout. It returns `text/x-python`.
 
 Related tool: [component recipe finder](/recipes).
 

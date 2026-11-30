@@ -1,13 +1,34 @@
-const std = @import("std");
+// Turns a Content Recipe CSV, one row per component in pipeline order, into an ES
+// module that runs the recipe in a browser. lib/content-recipe.zig describes the CSV
+// columns and validates the recipe with the algorithm in docs/recipes.md, the same one
+// qip and qipx apply; content-recipe-to-python.zig shares it.
+//
+// The generated module exports a synchronous `render(input)`. It takes a string when
+// the first step reads UTF-8, a Uint8Array when it reads bytes, and nothing for a
+// generator, and returns a string or a Uint8Array to match the last step's output. Its
+// errors use the host messages from docs/recipes.md. Each step is compiled and
+// instantiated once when the module loads; a step that traps is replaced on the next
+// call with a fresh instance of the already compiled module, so render never awaits.
+// The module also exports the recipe's inputContentType and outputContentType, or null
+// where they are unspecified.
+//
+// A malformed or invalid recipe is a recoverable rejection. The failure detail is
+// input_offset * FAILURE_MODES + mode, with the modes in lib/content-recipe.zig.
 
-const INPUT_CAP: usize = 64 * 1024;
-const OUTPUT_CAP: usize = 512 * 1024;
-const MAX_ROWS: usize = 128;
-const MAX_ROW_BYTES: usize = 4096;
+const std = @import("std");
+const recipe = @import("lib/content-recipe.zig");
+
+const INPUT_CAP = recipe.INPUT_CAP;
+// Every input byte appears at most three times in the output (a path escaped to two
+// bytes, a content type once in a comment), and each row adds a bounded amount, so a
+// full input stays far below this capacity. It is also above the largest failure
+// detail, INPUT_CAP * FAILURE_MODES, so render's final size guard holds on both paths.
+const OUTPUT_CAP: usize = 896 * 1024;
+const FAILURE_MODES = recipe.FAILURE_MODES;
+const HEADER = recipe.HEADER;
 
 const INPUT_CONTENT_TYPE = "text/csv";
 const OUTPUT_CONTENT_TYPE = "text/javascript";
-const HEADER = "path,input_encoding,input_mime,input_capacity_bytes,output_encoding,output_mime,output_capacity_bytes";
 
 var input_buf: [INPUT_CAP]u8 = undefined;
 var output_buf: [OUTPUT_CAP]u8 = undefined;
@@ -40,334 +61,129 @@ export fn output_content_type_size() u32 {
     return OUTPUT_CONTENT_TYPE.len;
 }
 
-const ConvertError = error{
-    InvalidCSV,
-    InvalidHeader,
-    InvalidPath,
-    InvalidEncoding,
-    InvalidMIME,
-    InvalidCapacity,
-    EmptyRecipe,
-    TooManyRows,
-    RowTooLarge,
-    DisconnectedRecipe,
-    OutputOverflow,
-};
+export fn failure_modes_per_input_offset() u32 {
+    return FAILURE_MODES;
+}
 
-const Encoding = enum {
-    utf8,
-    bytes,
+const Output = recipe.Output;
 
-    fn parse(value: []const u8) ConvertError!Encoding {
-        if (std.mem.eql(u8, value, "utf8")) return .utf8;
-        if (std.mem.eql(u8, value, "bytes")) return .bytes;
-        return ConvertError.InvalidEncoding;
-    }
+fn appendContentTypeOrNull(out: *Output, value: ?[]const u8) void {
+    if (value) |text| out.appendQuoted(text) else out.append("null");
+}
 
-    fn label(self: Encoding) []const u8 {
-        return switch (self) {
-            .utf8 => "utf8",
-            .bytes => "bytes",
-        };
-    }
+const StepWriter = struct {
+    out: *Output,
 
-    fn inputCapacityExport(self: Encoding) []const u8 {
-        return switch (self) {
-            .utf8 => "input_utf8_cap",
-            .bytes => "input_bytes_cap",
-        };
+    pub fn step(self: StepWriter, index: usize, row: recipe.Row) void {
+        const out = self.out;
+        out.append("  // ");
+        out.appendStepSummary(index, row);
+        out.append("\n  { path: ");
+        out.appendQuoted(row.path);
+        out.append(", input: ");
+        if (row.input) |input| out.appendQuoted(input.encoding.inputCapacityExport()) else out.append("null");
+        out.append(", output: ");
+        out.appendQuoted(row.output_encoding.outputCapacityExport());
+        out.append(" },\n");
     }
 };
 
-const Row = struct {
-    path: []const u8,
-    input_encoding: Encoding,
-    input_mime: []const u8,
-    input_capacity: u32,
-    output_encoding: Encoding,
-    output_mime: []const u8,
-    output_capacity: u32,
-};
+const RUN_STEP =
+    \\function runStep(index, input) {
+    \\  const step = steps[index];
+    \\  const label = `step ${index + 1} ${step.path}`;
+    \\  const { exports } = (instances[index] ??= new WebAssembly.Instance(modules[index]));
+    \\  if (step.input !== null) {
+    \\    const inputCapacity = exports[step.input]() >>> 0;
+    \\    if (input.length > inputCapacity) {
+    \\      throw new RangeError(`${label} input is too large (${input.length} bytes > ${inputCapacity} bytes input capacity)`);
+    \\    }
+    \\    new Uint8Array(exports.memory.buffer, exports.input_ptr() >>> 0, input.length).set(input);
+    \\  }
+    \\  let result;
+    \\  try {
+    \\    result = BigInt.asUintN(64, exports.render(input.length));
+    \\  } catch (error) {
+    \\    instances[index] = undefined; // A trapped instance is discarded and replaced on the next call.
+    \\    throw new Error(`${label} trapped: ${error.message}`, { cause: error });
+    \\  }
+    \\  const low = Number(result & 0xffff_ffffn);
+    \\  if (result >> 63n) {
+    \\    const modes = (exports.failure_modes_per_input_offset?.() ?? 0) >>> 0;
+    \\    const offset = modes === 0 ? "" : ` at input offset ${Math.floor(low / modes)}`;
+    \\    const mode = modes === 0 || low % modes === 0 ? "" : ` with mode ${low % modes}`;
+    \\    throw new Error(`${label} rejected input${offset}${mode}`);
+    \\  }
+    \\  const pointer = Number((result >> 32n) & 0x7fff_ffffn);
+    \\  if (low > exports[step.output]() >>> 0 || pointer + low > exports.memory.buffer.byteLength) {
+    \\    instances[index] = undefined;
+    \\    throw new RangeError(`${label} returned an invalid output length`);
+    \\  }
+    \\  return new Uint8Array(exports.memory.buffer, pointer, low).slice();
+    \\}
+    \\
+    \\
+;
 
-const CSVReader = struct {
-    input: []const u8,
-    pos: usize = 0,
-
-    fn nextRow(self: *CSVReader, storage: *[MAX_ROW_BYTES]u8, fields: *[7][]const u8) ConvertError!bool {
-        if (self.pos == self.input.len) return false;
-
-        var storage_pos: usize = 0;
-        var field_index: usize = 0;
-        while (field_index < fields.len) : (field_index += 1) {
-            const field_start = storage_pos;
-            if (self.pos >= self.input.len) return ConvertError.InvalidCSV;
-
-            if (self.input[self.pos] == '"') {
-                self.pos += 1;
-                var closed = false;
-                while (self.pos < self.input.len) {
-                    const byte = self.input[self.pos];
-                    if (byte == '\r' or byte == '\n') return ConvertError.InvalidCSV;
-                    if (byte == '"') {
-                        if (self.pos + 1 < self.input.len and self.input[self.pos + 1] == '"') {
-                            try appendFieldByte(storage, &storage_pos, '"');
-                            self.pos += 2;
-                            continue;
-                        }
-                        self.pos += 1;
-                        closed = true;
-                        break;
-                    }
-                    try appendFieldByte(storage, &storage_pos, byte);
-                    self.pos += 1;
-                }
-                if (!closed) return ConvertError.InvalidCSV;
-            } else {
-                while (self.pos < self.input.len) {
-                    const byte = self.input[self.pos];
-                    if (byte == ',' or byte == '\n') break;
-                    if (byte == '\r' or byte == '"') return ConvertError.InvalidCSV;
-                    try appendFieldByte(storage, &storage_pos, byte);
-                    self.pos += 1;
-                }
-            }
-
-            fields[field_index] = storage[field_start..storage_pos];
-            const expected_delimiter: u8 = if (field_index + 1 == fields.len) '\n' else ',';
-            if (self.pos >= self.input.len or self.input[self.pos] != expected_delimiter) {
-                return ConvertError.InvalidCSV;
-            }
-            self.pos += 1;
-        }
-        return true;
-    }
-};
-
-fn appendFieldByte(storage: *[MAX_ROW_BYTES]u8, pos: *usize, byte: u8) ConvertError!void {
-    if (pos.* >= storage.len) return ConvertError.RowTooLarge;
-    storage[pos.*] = byte;
-    pos.* += 1;
-}
-
-const Output = struct {
-    bytes: []u8,
-    pos: usize = 0,
-
-    fn append(self: *Output, value: []const u8) ConvertError!void {
-        if (value.len > self.bytes.len - self.pos) return ConvertError.OutputOverflow;
-        @memcpy(self.bytes[self.pos..][0..value.len], value);
-        self.pos += value.len;
-    }
-
-    fn appendJSString(self: *Output, value: []const u8) ConvertError!void {
-        try self.append("\"");
-        for (value) |byte| {
-            switch (byte) {
-                '"' => try self.append("\\\""),
-                '\\' => try self.append("\\\\"),
-                else => try self.append(&.{byte}),
-            }
-        }
-        try self.append("\"");
-    }
-
-    fn appendU32(self: *Output, value: u32) ConvertError!void {
-        var buffer: [10]u8 = undefined;
-        var start = buffer.len;
-        var remaining = value;
-        while (remaining >= 10) {
-            start -= 1;
-            buffer[start] = @intCast('0' + remaining % 10);
-            remaining /= 10;
-        }
-        start -= 1;
-        buffer[start] = @intCast('0' + remaining);
-        try self.append(buffer[start..]);
-    }
-};
-
-fn validPath(path: []const u8) bool {
-    if (path.len == 0) return false;
-    for (path) |byte| {
-        if (byte < 0x20 or byte == 0x7f) return false;
-    }
-    return true;
-}
-
-fn validMIME(value: []const u8) bool {
-    var slash_count: usize = 0;
-    var side_len: usize = 0;
-    for (value) |byte| {
-        if (byte == '/') {
-            if (side_len == 0 or slash_count != 0) return false;
-            slash_count += 1;
-            side_len = 0;
-            continue;
-        }
-        const valid = (byte >= 'a' and byte <= 'z') or
-            (byte >= '0' and byte <= '9') or
-            std.mem.indexOfScalar(u8, "!#$&^_.+-", byte) != null;
-        if (!valid) return false;
-        side_len += 1;
-    }
-    return slash_count == 1 and side_len > 0;
-}
-
-fn parseCapacity(value: []const u8) ConvertError!u32 {
-    if (value.len == 0 or (value.len > 1 and value[0] == '0')) return ConvertError.InvalidCapacity;
-    var result: u32 = 0;
-    for (value) |byte| {
-        if (byte < '0' or byte > '9') return ConvertError.InvalidCapacity;
-        const digit: u32 = byte - '0';
-        if (result > (std.math.maxInt(u32) - digit) / 10) return ConvertError.InvalidCapacity;
-        result = result * 10 + digit;
-    }
-    return result;
-}
-
-fn parseRow(fields: *const [7][]const u8) ConvertError!Row {
-    if (!validPath(fields[0])) return ConvertError.InvalidPath;
-    if (!validMIME(fields[2]) or !validMIME(fields[5])) return ConvertError.InvalidMIME;
-    return .{
-        .path = fields[0],
-        .input_encoding = try Encoding.parse(fields[1]),
-        .input_mime = fields[2],
-        .input_capacity = try parseCapacity(fields[3]),
-        .output_encoding = try Encoding.parse(fields[4]),
-        .output_mime = fields[5],
-        .output_capacity = try parseCapacity(fields[6]),
-    };
-}
-
-fn encodingAccepted(actual: Encoding, expected: Encoding) bool {
-    return actual == expected or (actual == .utf8 and expected == .bytes);
-}
-
-fn appendStep(out: *Output, row: Row) ConvertError!void {
-    try out.append("  // ");
-    try out.append(row.input_mime);
-    try out.append(" (");
-    try out.append(row.input_encoding.label());
-    try out.append(", ");
-    try out.appendU32(row.input_capacity);
-    try out.append(" bytes) -> ");
-    try out.append(row.output_mime);
-    try out.append(" (");
-    try out.append(row.output_encoding.label());
-    try out.append(", ");
-    try out.appendU32(row.output_capacity);
-    try out.append(" bytes)\n  WebAssembly.instantiateStreaming(fetch(");
-    try out.appendJSString(row.path);
-    try out.append(")),\n");
-}
-
-fn convert(input: []const u8, output: []u8) ConvertError!usize {
-    var reader = CSVReader{ .input = input };
-    var storage: [MAX_ROW_BYTES]u8 = undefined;
-    var fields: [7][]const u8 = undefined;
-    if (!try reader.nextRow(&storage, &fields)) return ConvertError.InvalidHeader;
-    if (!std.mem.eql(u8, fields[0], "path") or
-        !std.mem.eql(u8, fields[1], "input_encoding") or
-        !std.mem.eql(u8, fields[2], "input_mime") or
-        !std.mem.eql(u8, fields[3], "input_capacity_bytes") or
-        !std.mem.eql(u8, fields[4], "output_encoding") or
-        !std.mem.eql(u8, fields[5], "output_mime") or
-        !std.mem.eql(u8, fields[6], "output_capacity_bytes"))
-    {
-        return ConvertError.InvalidHeader;
-    }
-
+pub fn convert(input: []const u8, output: []u8, failure: *recipe.Failure) recipe.ConvertError!usize {
     var out = Output{ .bytes = output };
-    try out.append(
-        \\const textEncoder = new TextEncoder();
-        \\const textDecoder = new TextDecoder("utf-8", { fatal: true });
-        \\const components = await Promise.all([
+    out.append(
+        \\// Runs a QIP Content recipe. Generated by content-recipe-to-browser-javascript.wasm.
+        \\const steps = [
+        \\
+    );
+    const summary = try recipe.validate(input, failure, StepWriter{ .out = &out });
+    const first_input = summary.first_input;
+    const output_encoding = summary.output_encoding;
+
+    out.append(
+        \\];
+        \\const modules = await Promise.all(steps.map((step) => WebAssembly.compileStreaming(fetch(step.path))));
+        \\const instances = modules.map((module) => new WebAssembly.Instance(module));
+        \\
+    );
+    if (first_input == .utf8) out.append("const textEncoder = new TextEncoder();\n");
+    if (output_encoding == .utf8) out.append("const textDecoder = new TextDecoder(\"utf-8\", { fatal: true });\n");
+    out.append("\nexport const inputContentType = ");
+    appendContentTypeOrNull(&out, summary.input_type.get());
+    out.append(";\nexport const outputContentType = ");
+    appendContentTypeOrNull(&out, summary.output_type.get());
+    out.append(";\n\n");
+    out.append(RUN_STEP);
+
+    out.append("// const output = render(");
+    out.append(if (first_input) |encoding| switch (encoding) {
+        .utf8 => "text",
+        .bytes => "bytes",
+    } else "");
+    out.append(if (output_encoding == .utf8) "); // a string\n" else "); // a Uint8Array\n");
+    if (first_input) |encoding| switch (encoding) {
+        .utf8 => out.append(
+            \\export function render(text) {
+            \\  if (typeof text !== "string") throw new TypeError("render expects a string");
+            \\  if (text.isWellFormed?.() === false) {
+            \\    throw new TypeError(`step 1 ${steps[0].path} expected UTF-8 input, got a string with an unpaired surrogate`);
+            \\  }
+            \\  let bytes = textEncoder.encode(text);
+            \\
+        ),
+        .bytes => out.append(
+            \\export function render(bytes) {
+            \\  if (!(bytes instanceof Uint8Array)) throw new TypeError("render expects a Uint8Array");
+            \\
+        ),
+    } else out.append(
+        \\export function render() {
+        \\  let bytes = new Uint8Array(0);
         \\
     );
 
-    var input_encodings: [MAX_ROWS]Encoding = undefined;
-    var row_count: usize = 0;
-    var first_encoding: Encoding = undefined;
-    var final_encoding: Encoding = undefined;
-    var previous_output_encoding: Encoding = undefined;
-    var previous_output_mime: [255]u8 = undefined;
-    var previous_output_mime_len: usize = 0;
-
-    while (try reader.nextRow(&storage, &fields)) {
-        if (row_count >= MAX_ROWS) return ConvertError.TooManyRows;
-        const row = try parseRow(&fields);
-        if (row_count == 0) {
-            first_encoding = row.input_encoding;
-        } else {
-            if (!encodingAccepted(previous_output_encoding, row.input_encoding) or
-                !std.mem.eql(u8, previous_output_mime[0..previous_output_mime_len], row.input_mime))
-            {
-                return ConvertError.DisconnectedRecipe;
-            }
-        }
-        if (row.output_mime.len > previous_output_mime.len) return ConvertError.InvalidMIME;
-        @memcpy(previous_output_mime[0..row.output_mime.len], row.output_mime);
-        previous_output_mime_len = row.output_mime.len;
-        previous_output_encoding = row.output_encoding;
-        final_encoding = row.output_encoding;
-        input_encodings[row_count] = row.input_encoding;
-        row_count += 1;
-        try appendStep(&out, row);
-    }
-    if (row_count == 0) return ConvertError.EmptyRecipe;
-
-    try out.append(
-        \\]);
-        \\
-        \\function runComponent(instance, input, inputCapacityExport) {
-        \\  const exports = instance.exports;
-        \\  const inputCapacity = exports[inputCapacityExport]();
-        \\  if (input.length > inputCapacity) {
-        \\    throw new RangeError(`Component input is too large: ${input.length} > ${inputCapacity}`);
-        \\  }
-        \\  new Uint8Array(exports.memory.buffer, exports.input_ptr(), input.length).set(input);
-        \\  const result = exports.render(input.length);
-        \\  if (typeof result !== "bigint") throw new TypeError("Component render must return i64");
-        \\  const bits = BigInt.asUintN(64, result);
-        \\  if ((bits & (1n << 63n)) !== 0n) throw new Error("Component rejected input");
-        \\  const outputLength = Number(bits & 0xffff_ffffn);
-        \\  const outputPointer = Number((bits >> 32n) & 0x7fff_ffffn);
-        \\  return new Uint8Array(exports.memory.buffer, outputPointer, outputLength).slice();
-        \\}
-        \\
-        \\export function render(value) {
+    out.append(
+        \\  for (let index = 0; index < steps.length; index += 1) bytes = runStep(index, bytes);
         \\
     );
-
-    if (first_encoding == .utf8) {
-        try out.append(
-            \\  if (typeof value !== "string") throw new TypeError("Recipe input must be a string");
-            \\  let bytes = textEncoder.encode(value);
-            \\
-        );
-    } else {
-        try out.append(
-            \\  if (!(value instanceof Uint8Array)) throw new TypeError("Recipe input must be Uint8Array");
-            \\  let bytes = value;
-            \\
-        );
-    }
-
-    var index: usize = 0;
-    while (index < row_count) : (index += 1) {
-        try out.append("  bytes = runComponent(components[");
-        try out.appendU32(@intCast(index));
-        try out.append("].instance, bytes, ");
-        try out.appendJSString(input_encodings[index].inputCapacityExport());
-        try out.append(");\n");
-    }
-
-    if (final_encoding == .utf8) {
-        try out.append("  return textDecoder.decode(bytes);\n");
-    } else {
-        try out.append("  return bytes;\n");
-    }
-    try out.append(
+    out.append(if (output_encoding == .utf8) "  return textDecoder.decode(bytes);\n" else "  return bytes;\n");
+    out.append(
         \\}
         \\
         \\export default render;
@@ -376,22 +192,51 @@ fn convert(input: []const u8, output: []u8) ConvertError!usize {
     return out.pos;
 }
 
-fn renderImpl(input_size_u32: u32) u32 {
-    const input_size: usize = input_size_u32;
-    if (input_size > INPUT_CAP) @trap();
-    return @intCast(convert(input_buf[0..input_size], &output_buf) catch @trap());
-}
 
-export fn render(input_size_u32: u32) packed struct(u64) {
-    output_size: u32,
+const RenderResult = packed struct(u64) {
+    output_size_or_failure: u32,
     output_ptr: u31,
     failed: u1,
-} {
-    return .{
-        .output_size = renderImpl(input_size_u32),
-        .output_ptr = @intCast(@intFromPtr(&output_buf)),
-        .failed = 0,
+};
+
+const RenderOutcome = struct {
+    output_size_or_failure: u32,
+    output_ptr: usize,
+    failed: u1,
+};
+
+fn renderOutcome(input_size: u32) RenderOutcome {
+    if (input_size > INPUT_CAP) @trap();
+    var failure = recipe.Failure{};
+    const size = convert(input_buf[0..input_size], &output_buf, &failure) catch return .{
+        .output_size_or_failure = failure.detail(),
+        .output_ptr = 0,
+        .failed = 1,
     };
+    return .{ .output_size_or_failure = @intCast(size), .output_ptr = @intFromPtr(&output_buf), .failed = 0 };
+}
+
+export fn render(input_size: u32) RenderResult {
+    // A final guard on the returned size is the proof wasm-bounded-output.wasm
+    // recognizes. OUTPUT_CAP is above every failure detail, so it holds on both paths.
+    const outcome = @call(.never_inline, renderOutcome, .{input_size});
+    const output_size_or_failure = outcome.output_size_or_failure;
+    if (output_size_or_failure > OUTPUT_CAP) @trap();
+    return .{
+        .output_size_or_failure = output_size_or_failure,
+        .output_ptr = if (outcome.failed == 1) 0 else @intCast(outcome.output_ptr),
+        .failed = outcome.failed,
+    };
+}
+
+fn expectGenerated(csv: []const u8, output: []u8) ![]const u8 {
+    var failure = recipe.Failure{};
+    const size = try convert(csv, output, &failure);
+    return output[0..size];
+}
+
+fn contains(haystack: []const u8, needle: []const u8) bool {
+    return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
 test "generates a direct browser JavaScript recipe" {
@@ -400,38 +245,38 @@ test "generates a direct browser JavaScript recipe" {
         "/markdown.wasm,utf8,text/markdown,1024,utf8,text/html,2048\n" ++
         "/html.wasm,utf8,text/html,2048,bytes,application/octet-stream,4096\n";
     var output: [8192]u8 = undefined;
-    const size = try convert(csv, &output);
-    const javascript = output[0..size];
-    try std.testing.expect(std.mem.indexOf(u8, javascript, "WebAssembly.instantiateStreaming(fetch(\"/markdown.wasm\"))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, javascript, "components[1].instance") != null);
-    try std.testing.expect(std.mem.indexOf(u8, javascript, "textEncoder.encode(value)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, javascript, "return bytes;") != null);
+    const javascript = try expectGenerated(csv, &output);
+    try std.testing.expect(contains(javascript, "  // 1. text/markdown (UTF-8, up to 1024 bytes) -> text/html (UTF-8, up to 2048 bytes)\n"));
+    try std.testing.expect(contains(javascript, "{ path: \"/markdown.wasm\", input: \"input_utf8_cap\", output: \"output_utf8_cap\" }"));
+    try std.testing.expect(contains(javascript, "textEncoder.encode(text)"));
+    try std.testing.expect(contains(javascript, "export const inputContentType = \"text/markdown\";"));
+    try std.testing.expect(contains(javascript, "export const outputContentType = \"application/octet-stream\";"));
+    try std.testing.expect(contains(javascript, "return bytes;"));
+    try std.testing.expect(!contains(javascript, "textDecoder"));
 }
 
 test "supports canonical quoted CSV fields" {
     const csv =
         HEADER ++ "\n" ++
-        "\"/components/a,b.wasm\",bytes,application/wasm,100,utf8,text/javascript,200\n";
+        "\"/components/a,b\"\"c.wasm\",bytes,application/wasm,100,utf8,text/javascript,200\n";
     var output: [4096]u8 = undefined;
-    const size = try convert(csv, &output);
-    try std.testing.expect(std.mem.indexOf(u8, output[0..size], "fetch(\"/components/a,b.wasm\")") != null);
+    const javascript = try expectGenerated(csv, &output);
+    try std.testing.expect(contains(javascript, "path: \"/components/a,b\\\"c.wasm\""));
+    try std.testing.expect(contains(javascript, "bytes instanceof Uint8Array"));
 }
 
-test "rejects disconnected rows" {
+test "starts with an inputless generator" {
     const csv =
         HEADER ++ "\n" ++
-        "/one.wasm,utf8,text/markdown,10,utf8,text/html,20\n" ++
-        "/two.wasm,utf8,text/plain,20,utf8,text/html,30\n";
-    var output: [4096]u8 = undefined;
-    try std.testing.expectError(ConvertError.DisconnectedRecipe, convert(csv, &output));
+        "/gen.wasm,,,,utf8,image/svg+xml,100\n" ++
+        "/svg.wasm,utf8,image/svg+xml,100,utf8,text/uri-list,200\n";
+    var output: [8192]u8 = undefined;
+    const javascript = try expectGenerated(csv, &output);
+    try std.testing.expect(contains(javascript, "export function render() {"));
+    try std.testing.expect(contains(javascript, "input: null"));
+    try std.testing.expect(contains(javascript, "export const inputContentType = null;"));
 }
 
-test "requires the canonical header and final newline" {
-    var output: [4096]u8 = undefined;
-    try std.testing.expectError(ConvertError.InvalidCSV, convert("path,input\n", &output));
-    try std.testing.expectError(ConvertError.InvalidCSV, convert(
-        HEADER ++ "\n" ++
-            "/one.wasm,bytes,application/wasm,10,utf8,text/javascript,20",
-        &output,
-    ));
+test "every rejection detail fits under the output capacity" {
+    try std.testing.expect(@as(u64, INPUT_CAP) * FAILURE_MODES + FAILURE_MODES <= OUTPUT_CAP);
 }

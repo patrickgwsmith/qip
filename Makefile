@@ -589,6 +589,8 @@ application/wasm/wasm-to-js.wasm: application/wasm/wasm-to-js.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
 text/csv/content-recipe-to-browser-javascript.wasm: ZIG_WASM_MAX_MEMORY = 2097152
+text/csv/content-recipe-to-python.wasm: ZIG_WASM_MAX_MEMORY = 2097152
+text/csv/content-recipe-to-browser-javascript.wasm text/csv/content-recipe-to-python.wasm: text/csv/lib/content-recipe.zig
 
 font/ttf/ttf-to-svg-paths-csv.wasm font/ttf/ttf-to-svg-path-defs.wasm: font/ttf/lib/ttf.zig font/ttf/lib/path-output.zig
 
@@ -1569,6 +1571,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/jp2-bmp.mjs
 	node --test test/recipe-book-tar.mjs
 	node --test test/content-recipe-browser-javascript.mjs
+	node --test test/content-recipe-python.mjs
 	node --test test/qip-router-node.mjs
 	node --test test/tar-to-zip.mjs
 	node --test test/tar-to-sha256sums.mjs
