@@ -76,7 +76,10 @@ in the [router specification](https://qip.dev/docs/router-spec#content-filters).
 The development server listens on `127.0.0.1:4000` by default. Existing
 content files are read for each request. A browser hard refresh reloads the
 route table and recipe modules, so newly added files and changed recipes take
-effect without restarting the process.
+effect without restarting the process. Sending the process `SIGHUP`
+(`kill -HUP <pid>`, printed at startup) does the same reload, which suits file
+watchers and editor hooks. If a reload fails, the server keeps serving the
+previous routes and recipes.
 
 ## JavaScript API
 

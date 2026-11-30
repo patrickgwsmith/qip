@@ -1611,6 +1611,30 @@ function isDirectory(arg) {
   }
 }
 
+// Returns a SIGHUP listener that reloads the router like the Go dev server
+// does. Signals that arrive during a reload run one more reload afterwards,
+// so the last change is always picked up. A failed reload keeps the previous
+// generation, so the server keeps serving.
+function reloadOnSignal(router) {
+  let running = false;
+  let pending = false;
+  return async () => {
+    pending = true;
+    if (running) return;
+    running = true;
+    while (pending) {
+      pending = false;
+      try {
+        await router.reload();
+        console.log("qip-router: reloaded after SIGHUP");
+      } catch (error) {
+        console.error(`qip-router: reload after SIGHUP failed, still serving the previous routes: ${error.message ?? error}`);
+      }
+    }
+    running = false;
+  };
+}
+
 export async function main(argv = process.argv.slice(2)) {
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") {
     console.log(usage());
@@ -1622,6 +1646,10 @@ export async function main(argv = process.argv.slice(2)) {
     const server = await router.listen({ hostname: options.hostname, port: options.port });
     const address = server.address();
     console.log(`qip-router: serving ${router.contentRoot} at http://${address.address}:${address.port}`);
+    if (process.platform !== "win32") {
+      process.on("SIGHUP", reloadOnSignal(router));
+      console.log(`qip-router: send SIGHUP to reload routes, recipes, components, and elements: kill -HUP ${process.pid}`);
+    }
     return;
   }
   if (command === "warc") {

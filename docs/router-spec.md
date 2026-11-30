@@ -421,7 +421,7 @@ npx qip-router list -C ./site
 npx qip-router warc -C ./site -o site.warc
 ```
 
-`npx qip-router dev [-C <content_dir>] ...` must serve the same route resolution pipeline used by the other subcommands. Existing files are read for each request. A browser hard reload refreshes the route table and recipe modules, so newly added files and changed recipes take effect without restarting the process. The Go router, `qip router dev`, also reloads when a recipe module changes, which it checks on each request, and when it receives `SIGHUP`. Running `qip router dev` again on the same port sends `SIGHUP` to the existing server instead of starting a second one. If a reload fails, the router keeps serving the previous route table and recipes.
+`npx qip-router dev [-C <content_dir>] ...` must serve the same route resolution pipeline used by the other subcommands. Existing files are read for each request. A browser hard reload refreshes the route table and recipe modules, so newly added files and changed recipes take effect without restarting the process. Both routers also reload when they receive `SIGHUP`. The Go router, `qip router dev`, additionally reloads when a recipe module changes, which it checks on each request. Running `qip router dev` again on the same port sends `SIGHUP` to the existing server instead of starting a second one. If a reload fails, the router keeps serving the previous route table and recipes.
 
 `get [-C <content_dir>] <path> ...` must resolve one path through the dev-route pipeline and write the response body.
 
