@@ -83,9 +83,7 @@ build took 3.85--4.03 seconds. The output is byte-identical between those
 builds and to native libwebp 1.6.0 with the same configuration.
 
 The Go CLI's wazero interpreter/JIT path is substantially slower for this
-calculation-heavy component; `qip run` needs a `--timeout-ms` of about three
-minutes. The timeout is a host policy rather than a component memory or
-image-size limit.
+calculation-heavy component; a 12 MP `qip run` takes about three minutes.
 
 A 5000x5000 opaque photograph with the defaults took about 8.0 seconds under
 Node and peaked at 212.60 MB of simultaneously live arena allocations.

@@ -94,7 +94,7 @@ func TestDevHandlerServesURIListRedirect(t *testing.T) {
 	}
 	defer state.close(context.Background())
 	stateSlot := newRouterServerStateSlot(state)
-	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions(), RouterServerTimeouts{})
+	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions())
 
 	resp, err := qinternal.ServeInProcessHTTP(handler, http.MethodGet, "/how-it-works", nil)
 	if err != nil {
@@ -126,7 +126,7 @@ func TestDevHandlerServesURIListAsContentWithoutRedirectRecipe(t *testing.T) {
 		recipeChains: map[string]*qinternal.Pipeline{},
 	}
 	stateSlot := newRouterServerStateSlot(state)
-	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions(), RouterServerTimeouts{})
+	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions())
 
 	resp, err := qinternal.ServeInProcessHTTP(handler, http.MethodGet, "/old", nil)
 	if err != nil {
@@ -161,7 +161,7 @@ func TestDevHandlerDoesNotAddETagToHTML(t *testing.T) {
 		recipeChains: map[string]*qinternal.Pipeline{},
 	}
 	stateSlot := newRouterServerStateSlot(state)
-	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions(), RouterServerTimeouts{})
+	handler := newRouterRequestHandler("test", stateSlot, nil, nil, qinternal.DefaultRouteOptions())
 
 	resp, err := qinternal.ServeInProcessHTTP(handler, http.MethodGet, "/page.html", nil)
 	if err != nil {

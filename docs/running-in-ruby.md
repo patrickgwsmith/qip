@@ -152,17 +152,26 @@ go install github.com/royalicing/qip@latest
 
 This separate example runs `./component.wasm`, reads stdin, and writes stdout.
 A failed host call raises an error. It allows 64 MiB of Wasm linear memory and
-one second of component execution:
+kills the subprocess after five seconds, since `qip` has no execution timeout of
+its own:
 
 ```ruby
-system(
+require "timeout"
+
+pid = Process.spawn(
   "qip", "run",
   "--max-memory", "67108864",
-  "--timeout-ms", "1000",
   "--capacities-must-fit",
-  "./component.wasm",
-  exception: true
+  "./component.wasm"
 )
+begin
+  _, status = Timeout.timeout(5) { Process.wait2(pid) }
+rescue Timeout::Error
+  Process.kill("KILL", pid)
+  Process.wait(pid)
+  raise "QIP host timed out"
+end
+raise "QIP host failed: #{status.exitstatus}" unless status.success?
 ```
 
 The host uses the module's declared content types; this example does not
@@ -172,7 +181,7 @@ not the whole host process. See [Hard limits](/docs/hard-limits) for the checks
 and their limits. Hosting untrusted Wasm in process requires these validation
 and resource controls before using the direct call flow.
 
-The execution timeout does not limit compilation or subprocess startup.
+The deadline covers the whole subprocess, including compilation and startup.
 
 ## When to use something else
 

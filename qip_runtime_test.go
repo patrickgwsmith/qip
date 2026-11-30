@@ -33,7 +33,7 @@ func TestResolveComponentInvocationsOwnsUniformValues(t *testing.T) {
 
 func TestApplyModuleUniformsMatchesSetterByKeyBeforeSuffix(t *testing.T) {
 	ctx := context.Background()
-	r := wasmruntime.NewRunToCompletion(ctx)
+	r := wasmruntime.New(ctx)
 	defer r.Close(ctx)
 	instantiate := func(path string) api.Module {
 		t.Helper()

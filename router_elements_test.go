@@ -89,7 +89,7 @@ func TestResolveElementAssetResponseServesJavaScript(t *testing.T) {
 		}},
 		recipeChains: map[string]*qinternal.Pipeline{},
 	}
-	response, ok, err := resolveElementAssetResponse(context.Background(), state, "/elements/test-box.js", 1, RouterServerTimeouts{})
+	response, ok, err := resolveElementAssetResponse(context.Background(), state, "/elements/test-box.js", 1)
 	if err != nil || !ok {
 		t.Fatalf("resolveElementAssetResponse: ok=%v err=%v", ok, err)
 	}

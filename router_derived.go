@@ -32,13 +32,13 @@ type devDerivedRouteSet struct {
 	logf      func(string, ...any)
 }
 
-func discoverDevDerivedRoutes(ctx context.Context, state *RouterServerState, timeouts RouterServerTimeouts) (*devDerivedRouteSet, error) {
+func discoverDevDerivedRoutes(ctx context.Context, state *RouterServerState) (*devDerivedRouteSet, error) {
 	pipeline := state.recipeChains[applicationWARCRecipeMIME]
 	if pipeline == nil {
 		return nil, nil
 	}
 
-	home, ok, err := resolveRouterBaseResponse(ctx, state, "/", 0, timeouts)
+	home, ok, err := resolveRouterBaseResponse(ctx, state, "/", 0)
 	if err != nil {
 		return nil, fmt.Errorf("resolve route-discovery homepage: %w", err)
 	}
@@ -49,8 +49,7 @@ func discoverDevDerivedRoutes(ctx context.Context, state *RouterServerState, tim
 	if err != nil {
 		return nil, fmt.Errorf("build route-discovery WARC: %w", err)
 	}
-	execCtx, cancel := withExecutionTimeout(ctx, timeouts.applicationWARC)
-	defer cancel()
+	execCtx := ctx
 	transformed, err := processApplicationWARCArchive(execCtx, pipeline, probe, 0)
 	if err != nil {
 		return nil, fmt.Errorf("run route-discovery WARC: %w", err)
@@ -89,7 +88,7 @@ func discoverDevDerivedRoutes(ctx context.Context, state *RouterServerState, tim
 		logf:      log.Printf,
 	}
 	derived.build = func(ctx context.Context) (map[string]qinternal.InProcessHTTPResponse, error) {
-		return buildDevDerivedRoutes(ctx, state, timeouts, derived.logf)
+		return buildDevDerivedRoutes(ctx, state, derived.logf)
 	}
 	return derived, nil
 }
@@ -239,7 +238,6 @@ func (routes *devDerivedRouteSet) close() {
 func buildDevDerivedRoutes(
 	ctx context.Context,
 	state *RouterServerState,
-	timeouts RouterServerTimeouts,
 	logf func(string, ...any),
 ) (map[string]qinternal.InProcessHTTPResponse, error) {
 	paths := listRouterArchivePaths(state)
@@ -259,7 +257,7 @@ func buildDevDerivedRoutes(
 	var archive bytes.Buffer
 	inputPaths := make(map[string]struct{}, len(paths))
 	for _, requestPath := range paths {
-		response, ok, err := resolveRouterArchiveBaseResponse(renderCtx, state, requestPath, timeouts)
+		response, ok, err := resolveRouterArchiveBaseResponse(renderCtx, state, requestPath)
 		if err != nil {
 			return nil, fmt.Errorf("resolve full-site route %q: %w", requestPath, err)
 		}
@@ -287,8 +285,7 @@ func buildDevDerivedRoutes(
 	}
 
 	pipeline := state.recipeChains[applicationWARCRecipeMIME]
-	execCtx, cancel := withExecutionTimeout(ctx, scaleRouteWARCTransformTimeout(timeouts.applicationWARC, len(paths)))
-	defer cancel()
+	execCtx := ctx
 	traceRecorder := &routeTraceRecorder{}
 	execCtx = qinternal.WithPipelineTrace(execCtx, traceRecorder.Record)
 	transformStart := time.Now()
@@ -400,7 +397,7 @@ func listRouterArchivePaths(state *RouterServerState) []string {
 	return paths
 }
 
-func resolveRouterArchiveBaseResponse(ctx context.Context, state *RouterServerState, requestPath string, timeouts RouterServerTimeouts) (qinternal.InProcessHTTPResponse, bool, error) {
+func resolveRouterArchiveBaseResponse(ctx context.Context, state *RouterServerState, requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
 	if response, ok := resolveRecipeSourceResponse(requestPath, state); ok {
 		return qinternal.InProcessHTTPResponse{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}, true, nil
 	}
@@ -412,9 +409,9 @@ func resolveRouterArchiveBaseResponse(ctx context.Context, state *RouterServerSt
 		}, true, nil
 	}
 	if _, ok := state.elementAssets[requestPath]; ok {
-		return resolveElementAssetResponse(ctx, state, requestPath, 0, timeouts)
+		return resolveElementAssetResponse(ctx, state, requestPath, 0)
 	}
-	return resolveRouterBaseResponse(ctx, state, requestPath, 0, timeouts)
+	return resolveRouterBaseResponse(ctx, state, requestPath, 0)
 }
 
 func extractWARCResponsesByPath(warc []byte, expectedHost string) (map[string]qinternal.InProcessHTTPResponse, error) {

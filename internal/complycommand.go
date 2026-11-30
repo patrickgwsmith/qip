@@ -378,7 +378,7 @@ func readComplyModulePath(path string, hosts []ComponentHost, validate func([]by
 
 func validateComplianceOracleContract(body []byte, label string) error {
 	ctx := context.Background()
-	r := wasmruntime.NewRunToCompletion(ctx)
+	r := wasmruntime.New(ctx)
 	defer r.Close(ctx)
 	compiled, err := r.CompileModule(ctx, body)
 	if err != nil {
@@ -429,7 +429,7 @@ func validateComplianceOracleContract(body []byte, label string) error {
 
 func validateBaseContract(label string, implWasm []byte) (baseValidationResult, error) {
 	ctx := context.Background()
-	r := wasmruntime.NewRunToCompletion(ctx)
+	r := wasmruntime.New(ctx)
 	defer r.Close(ctx)
 
 	compiled, err := r.CompileModule(ctx, implWasm)
@@ -520,7 +520,7 @@ func getExportedI32(ctx context.Context, mod api.Module, name string) (int32, bo
 		}
 		res, err := fn.Call(ctx)
 		if err != nil {
-			return 0, true, wasmruntime.HumanizeExecutionError(ctx, err)
+			return 0, true, err
 		}
 		if len(res) != 1 {
 			return 0, true, fmt.Errorf("%s() returned %d values, want 1", name, len(res))

@@ -3,7 +3,8 @@
 #
 # Each case renders a generated adversarial input through the GFM component
 # (the superset build of text/markdown/lib/commonmark.zig) under a
-# hard `qip run --timeout-ms` budget. A trap or timeout fails the suite. This
+# hard time budget. qip has no execution timeout, so the budget kills the
+# `qip run` process from outside. A trap or timeout fails the suite. This
 # is the regression fence for inline/block parser performance work — in
 # particular the planned delimiter-stack rewrite (see the TODO block in
 # text/markdown/lib/commonmark.zig).
@@ -68,7 +69,12 @@ run_case() {
     name="$1"
     budget_ms="$2"
     start=$(date +%s)
-    if ! "$QIP_BIN" run --timeout-ms "$budget_ms" -i "$WORK_DIR/$name.md" "$WASM" > /dev/null 2>&1; then
+    if ! python3 -I -c 'import subprocess, sys
+try:
+    code = subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=int(sys.argv[1]) / 1000).returncode
+except subprocess.TimeoutExpired:
+    code = 1
+sys.exit(code)' "$budget_ms" "$QIP_BIN" run -i "$WORK_DIR/$name.md" "$WASM"; then
         echo "FAIL $name: trap or over ${budget_ms}ms budget"
         status=1
         return

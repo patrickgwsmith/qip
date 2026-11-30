@@ -148,14 +148,15 @@ go install github.com/royalicing/qip@latest
 
 This separate example runs `./component.wasm`, reads stdin, and writes stdout.
 A failed host call raises an error. It allows 64 MiB of Wasm linear memory and
-one second of component execution, with a five-second limit on the subprocess:
+kills the subprocess after five seconds, since `qip` has no execution timeout of
+its own:
 
 ```csharp
 using System.Diagnostics;
 
 var start = new ProcessStartInfo("qip") { UseShellExecute = false };
 foreach (var argument in new[] {
-    "run", "--max-memory", "67108864", "--timeout-ms", "1000",
+    "run", "--max-memory", "67108864",
     "--capacities-must-fit", "./component.wasm"
 })
     start.ArgumentList.Add(argument);

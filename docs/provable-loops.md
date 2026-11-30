@@ -231,4 +231,4 @@ Pick the budget from the input shape — bytes processed, nodes allocated, pixel
 
 ## When not to bother
 
-The verifier is a strict tier, not a universal requirement. Modules with irregular control flow, such as parsers with backtracking, simulations, and interpreters, may work better with `--timeout-ms` or future deterministic fuel metering. If `wasm-bounded-loops.wasm` rejects a module, prove the loop, add a budget, or run it in a less strict tier.
+The verifier is a strict tier, not a universal requirement. Modules with irregular control flow, such as parsers with backtracking, simulations, and interpreters, may work better in a subprocess with a deadline, or with future deterministic fuel metering. qip itself has no execution timeout. If `wasm-bounded-loops.wasm` rejects a module, prove the loop, add a budget, or run it in a less strict tier.

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	qinternal "github.com/royalicing/qip/internal"
-	"github.com/royalicing/qip/internal/wasmruntime"
 	"github.com/tetratelabs/wazero/api"
 )
 
@@ -112,7 +111,7 @@ func applyModuleUniforms(ctx context.Context, mod api.Module, uniforms map[strin
 		}
 
 		if _, err := fn.Call(ctx, args[0]); err != nil {
-			return fmt.Errorf("Error running %s(%s): %w", fnName, value, wasmruntime.HumanizeExecutionError(ctx, err))
+			return fmt.Errorf("Error running %s(%s): %w", fnName, value, err)
 		}
 	}
 	return nil

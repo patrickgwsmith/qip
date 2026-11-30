@@ -6,10 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	qinternal "github.com/royalicing/qip/internal"
-	"github.com/royalicing/qip/internal/wasmruntime"
 	"github.com/tetratelabs/wazero"
 )
 
@@ -178,8 +176,7 @@ func executeDryRun(baseCtx context.Context, config runCommandConfig, out io.Writ
 	if err != nil {
 		return err
 	}
-	execCtx, cancel := wasmruntime.WithExecutionTimeout(baseCtx, time.Duration(config.timeoutMS)*time.Millisecond)
-	defer cancel()
+	execCtx := baseCtx
 
 	prepared, err := prepareRunPipelineFromInvocations(execCtx, config.componentInvocations, config.opts, "")
 	if err != nil {
@@ -271,8 +268,7 @@ func executeHostedDryRun(baseCtx context.Context, config runCommandConfig, out i
 		return nil
 	}
 
-	execCtx, cancel := wasmruntime.WithExecutionTimeout(baseCtx, time.Duration(config.timeoutMS)*time.Millisecond)
-	defer cancel()
+	execCtx := baseCtx
 	components := make([]ResolvedComponent, len(observations))
 	for i, observation := range observations {
 		components[i] = ResolvedComponent{Name: observation.invocation.Source, WASM: observation.body, UniformValues: observation.invocation.UniformValues}

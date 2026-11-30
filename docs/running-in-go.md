@@ -186,7 +186,7 @@ The checks above catch invalid input, rejection, traps, and invalid output range
 
 ## Cancellation, concurrency, and reuse
 
-`WithCloseOnContextDone(true)` adds checks that stop WebAssembly when the context passed to `Function.Call` is canceled or reaches its deadline. These checks add some execution overhead. The trusted example uses `context.Background()`, so it has no deadline. Use `context.WithTimeout` when a call must stop after a fixed time.
+`WithCloseOnContextDone(true)` adds checks that stop WebAssembly when the context passed to `Function.Call` is canceled or reaches its deadline. These checks add some execution overhead. The trusted example uses `context.Background()`, so it has no deadline. Use `context.WithTimeout` when a call must stop after a fixed time. The `qip` CLI does not enable it: the checks slowed tight loops 6–8×, so `qip` runs every call to completion.
 
 A canceled call closes its module instance. Create a new instance before rendering again.
 
@@ -200,7 +200,8 @@ Core Wasm validation does not establish the QIP contract. For a module whose
 exports and behavior you do not trust, use the `qip` CLI from Go. The host
 checks the component contract before rendering and validates the returned
 output range and capacity. It rejects memory growth by default. Set a memory
-limit and an execution timeout explicitly.
+limit explicitly. `qip` has no execution timeout, so bound the subprocess
+instead.
 
 Install the Go QIP CLI and put `$(go env GOPATH)/bin` on `PATH`:
 
@@ -208,9 +209,8 @@ Install the Go QIP CLI and put `$(go env GOPATH)/bin` on `PATH`:
 go install github.com/royalicing/qip@latest
 ```
 
-This separate `main.go` runs a local `component.wasm` with a 64 MiB linear-memory limit and a
-one-second execution timeout. The Go context limits the whole subprocess to
-five seconds:
+This separate `main.go` runs a local `component.wasm` with a 64 MiB linear-memory limit. The Go
+context kills the whole subprocess after five seconds:
 
 ```go
 package main
@@ -229,7 +229,6 @@ func main() {
 
 	cmd := exec.CommandContext(ctx, "qip", "run",
 		"--max-memory", "67108864",
-		"--timeout-ms", "1000",
 		"--capacities-must-fit",
 		"./component.wasm",
 	)
@@ -243,7 +242,7 @@ func main() {
 ```
 
 This uses the module's declared content types; it does not assume the result
-is HTML. Contract checks and timeouts do not prove that the module performs
+is HTML. Contract checks and deadlines do not prove that the module performs
 the intended transform. The memory limit covers Wasm linear memory, not the
 whole subprocess. See [Hard limits](/docs/hard-limits) for the checks and their
 limits. An application that must host untrusted Wasm in process needs these

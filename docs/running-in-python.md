@@ -149,13 +149,14 @@ go install github.com/royalicing/qip@latest
 
 This separate example runs `./component.wasm`, reads stdin, and writes stdout.
 A failed host call raises an error. It allows 64 MiB of Wasm linear memory and
-one second of component execution, with a five-second limit on the subprocess:
+kills the subprocess after five seconds, since `qip` has no execution timeout of
+its own:
 
 ```python
 import subprocess
 
 subprocess.run(
-    ["qip", "run", "--max-memory", "67108864", "--timeout-ms", "1000",
+    ["qip", "run", "--max-memory", "67108864",
      "--capacities-must-fit", "./component.wasm"],
     check=True,
     timeout=5,

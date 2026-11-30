@@ -14,7 +14,7 @@ separate controls for host access, memory, and execution time.
 | --- | --- | --- |
 | Host access | Data and services a component can use | No WASI. The host provides only imports required by the selected contract. |
 | Linear memory | Declared Wasm memory size and growth | Always reject `memory.grow`. An optional byte cap checks declared memory limits. |
-| Execution time | Time for one executed CLI stage | `--timeout-ms` stops a stage that exceeds its time limit. |
+| Execution time | Whether a stage finishes | No runtime limit. Stages run to completion; prove termination with `wasm-bounded-loops.wasm`, or limit the whole `qip` process from outside. |
 
 ABI capacity checks stop host copies outside the advertised input and output
 buffers. They do not give a module a total memory budget or prove that its
@@ -53,14 +53,14 @@ as input, pass the bytes through on success, and reject them when their rule
 fails. Use `wasm-counts.wasm` when you need factual CSV metrics rather than a
 pass/fail check.
 
-## Run With A Memory And Time Policy
+## Run With A Memory Policy
 
-Use these flags on commands that execute components:
+Use this flag on commands that execute components:
 
 ```bash
-qip run --timeout-ms 1000 --max-memory 67108864 text/trim.wasm
-qip bench -i input.txt --timeout-ms 1000 --max-memory 67108864 text/trim.wasm
-qip image -i in.png -o out.png --timeout-ms 1000 --max-memory 8388608 components/rgba/invert.wasm
+qip run --max-memory 67108864 text/trim.wasm
+qip bench -i input.txt --max-memory 67108864 text/trim.wasm
+qip image -i in.png -o out.png --max-memory 8388608 components/rgba/invert.wasm
 ```
 
 - `--max-memory <bytes>` rejects a module when a declared memory minimum or
@@ -69,8 +69,12 @@ qip image -i in.png -o out.png --timeout-ms 1000 --max-memory 8388608 components
 - `memory.grow` is always rejected, and no flag allows it. Equal initial and
   maximum memory sizes do not change this rule. Allocator code can contain
   `memory.grow` even when every call to it will fail.
-- `--timeout-ms <ms>` limits one executed CLI stage. It limits execution time,
-  not allocation.
+- There is no execution timeout. Every Wasm call runs to completion, so a
+  module that never terminates hangs the command, including `qip router` and
+  `qip dev`. Neither the Go nor the Node.js host can interrupt a synchronous
+  Wasm call, and wazero's interrupt checks slowed tight loops 6–8×. To bound
+  execution, prove loops with `wasm-bounded-loops.wasm`, or run `qip` as a
+  subprocess and kill it after a deadline.
 
 The declared-memory cap is not a cap for the complete pipeline. QIP checks each
 component separately. `qip dry run` reports the sum of ABI buffer capacities,
@@ -142,7 +146,7 @@ can reject recursion.
 
 `wasm-bounded-loops.wasm` is a separate component. It proves a fixed bound for
 every Wasm loop that has a backedge. Keeping it separate lets a host use the
-structural profile with a runtime time limit or another execution meter.
+structural profile with another execution meter, such as a process deadline.
 
 The checker examines the final Wasm binary, not source code. It needs one local
 counter with only recognized monotonic updates in the loop and an exit test in
@@ -160,7 +164,8 @@ Any other write to the candidate counter makes the proof fail. For example,
 `i = next_pos` can move the counter away from its limit. A `loop { br 0 }` has
 no counter or exit, so the checker rejects it. A correct loop can still fail
 this conservative proof. In that case, simplify the loop, add a step budget,
-or use a runtime time limit. See [Provable Loops](provable-loops.md).
+or run the component in a subprocess with a deadline. See
+[Provable Loops](provable-loops.md).
 
 <h3 id="bounded-output-proofs">Bounded Output Proofs</h3>
 
@@ -356,5 +361,6 @@ For a production component:
 2. Run the final artifact with `--max-memory` in CI. Fixed memory is the CLI
    default.
 3. Keep host capabilities in the host and pass required data as bytes.
-4. Use `--timeout-ms` for untrusted or expensive executed stages.
+4. Pass untrusted stages through `wasm-bounded-loops.wasm`, or run them in a
+   subprocess the caller can kill.
 5. Run `qip bench` after the contract and resource limits are stable.

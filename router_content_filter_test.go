@@ -44,7 +44,7 @@ func TestRouterFileStateFiltersContentButKeepsParentContext(t *testing.T) {
 	if got, want := filteredParentPaths(state, paths), []string{"/", "/blog"}; !slices.Equal(got, want) {
 		t.Fatalf("filtered parent paths=%v, want %v", got, want)
 	}
-	response, ok, err := resolveRouterBaseResponse(context.Background(), state, "/blog", 0, RouterServerTimeouts{})
+	response, ok, err := resolveRouterBaseResponse(context.Background(), state, "/blog", 0)
 	if err != nil || !ok || string(response.Body) != "<h1>Blog</h1>" {
 		t.Fatalf("expected /blog to resolve as parent context, got ok=%v err=%v body=%q", ok, err, response.Body)
 	}

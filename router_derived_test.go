@@ -69,7 +69,7 @@ func TestDevDerivedRoutesAreDiscoveredThenBuiltOnce(t *testing.T) {
 			applicationWARCRecipeMIME: pipeline,
 		},
 	}
-	derived, err := discoverDevDerivedRoutes(context.Background(), state, RouterServerTimeouts{})
+	derived, err := discoverDevDerivedRoutes(context.Background(), state)
 	if err != nil {
 		t.Fatalf("discoverDevDerivedRoutes: %v", err)
 	}
@@ -95,7 +95,6 @@ func TestDevDerivedRoutesAreDiscoveredThenBuiltOnce(t *testing.T) {
 		nil,
 		nil,
 		qinternal.DefaultRouteOptions(),
-		RouterServerTimeouts{},
 	)
 	type result struct {
 		response qinternal.InProcessHTTPResponse

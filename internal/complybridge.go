@@ -178,7 +178,7 @@ func runBridgeComplianceModule(implWasm []byte, compliance complianceSpec, seed 
 	defer func() { out.duration = time.Since(start) }()
 
 	ctx := context.Background()
-	r := wasmruntime.NewRunToCompletion(ctx)
+	r := wasmruntime.New(ctx)
 	defer r.Close(ctx)
 
 	state := &bridgeState{runtime: r, implWasm: implWasm}

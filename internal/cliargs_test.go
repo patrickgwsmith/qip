@@ -48,7 +48,7 @@ func TestNormalizeFlagArgsPreservingPositionalOptions(t *testing.T) {
 func TestNormalizeFlagArgsPreservesDoubleDash(t *testing.T) {
 	in := []string{"module.wasm", "--", "--not-a-flag"}
 	got := NormalizeFlagArgs(in, map[string]struct{}{
-		"--timeout-ms": {},
+		"--max-memory": {},
 	})
 	want := []string{"--", "module.wasm", "--not-a-flag"}
 	if !reflect.DeepEqual(got, want) {

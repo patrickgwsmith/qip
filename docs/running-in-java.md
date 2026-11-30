@@ -137,7 +137,8 @@ go install github.com/royalicing/qip@latest
 
 This separate example runs `./component.wasm`, reads stdin, and writes stdout.
 A failed host call raises an error. It allows 64 MiB of Wasm linear memory and
-one second of component execution, with a five-second limit on the subprocess:
+kills the subprocess after five seconds, since `qip` has no execution timeout of
+its own:
 
 ```java
 import java.io.IOException;
@@ -146,7 +147,7 @@ import java.util.concurrent.TimeUnit;
 public final class Untrusted {
     public static void main(String[] args) throws IOException, InterruptedException {
         var process = new ProcessBuilder(
-                "qip", "run", "--max-memory", "67108864", "--timeout-ms", "1000",
+                "qip", "run", "--max-memory", "67108864",
                 "--capacities-must-fit", "./component.wasm")
                 .inheritIO().start();
         if (!process.waitFor(5, TimeUnit.SECONDS)) {

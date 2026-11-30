@@ -227,8 +227,6 @@ func TestNormalizeRunArgs(t *testing.T) {
 		"text/wc.wasm",
 		"-o",
 		"out.txt",
-		"--timeout-ms",
-		"2500",
 		"--max-memory",
 		"1048576",
 		"--capacities-must-fit",
@@ -237,8 +235,6 @@ func TestNormalizeRunArgs(t *testing.T) {
 	want := []string{
 		"-o",
 		"out.txt",
-		"--timeout-ms",
-		"2500",
 		"--max-memory",
 		"1048576",
 		"--capacities-must-fit",
@@ -314,19 +310,6 @@ func TestNormalizeRouteArgs(t *testing.T) {
 	want := []string{"-C", "docs/", "--recipes", "recipes/", "--cwd", "site/", "--mode", "dev", "/"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("args=%v, want %v", got, want)
-	}
-}
-
-func TestScaleRouteWARCTransformTimeout(t *testing.T) {
-	base := 5 * time.Second
-	if got := scaleRouteWARCTransformTimeout(base, 0); got != base {
-		t.Fatalf("route count 0 timeout=%v, want %v", got, base)
-	}
-	if got := scaleRouteWARCTransformTimeout(base, 1); got != base {
-		t.Fatalf("route count 1 timeout=%v, want %v", got, base)
-	}
-	if got := scaleRouteWARCTransformTimeout(base, 5); got != 25*time.Second {
-		t.Fatalf("route count 5 timeout=%v, want 25s", got)
 	}
 }
 
@@ -541,35 +524,6 @@ func TestRunDelayedStdinDoesNotFailExportResolution(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "/x X") {
 		t.Fatalf("unexpected output: %q", stdout.String())
-	}
-}
-
-func TestRunModuleExecutionErrorIncludesModulePath(t *testing.T) {
-	cmd := exec.Command(
-		os.Args[0],
-		"-test.run=TestHelperRunModuleCLI",
-		"--",
-		"--timeout-ms",
-		"1",
-		"text/infinite-loop.wasm",
-	)
-	cmd.Env = append(os.Environ(), "QIP_HELPER_RUN_MODULE_CLI=1")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
-	if err == nil {
-		t.Fatalf("expected run to fail, stdout=%q stderr=%q", stdout.String(), stderr.String())
-	}
-
-	gotErr := stderr.String()
-	if !strings.Contains(gotErr, "step 1") || !strings.Contains(gotErr, "text/infinite-loop.wasm") {
-		t.Fatalf("stderr=%q, want step and component path", gotErr)
-	}
-	if !strings.Contains(gotErr, "Wasm module exceeded the execution time limit") {
-		t.Fatalf("stderr=%q, want execution timeout message", gotErr)
 	}
 }
 

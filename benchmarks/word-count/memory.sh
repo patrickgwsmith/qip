@@ -143,8 +143,8 @@ if command -v node >/dev/null 2>&1; then
   add_cmd "node-wasm-zig" "node ./wordcount_wasm_runner.mjs ./wordcount_zig_wasm.wasm < '$INPUT_ABS'"
   add_cmd "node-wasm-c" "node ./wordcount_wasm_runner.mjs ./wordcount_c_wasm.wasm < '$INPUT_ABS'"
 fi
-add_cmd "qip-wasm-zig" "'$QIP_ABS' run --timeout-ms 5000 -i '$INPUT_ABS' ./wordcount_zig_wasm.wasm"
-add_cmd "qip-wasm-c" "'$QIP_ABS' run --timeout-ms 5000 -i '$INPUT_ABS' ./wordcount_c_wasm.wasm"
+add_cmd "qip-wasm-zig" "'$QIP_ABS' run -i '$INPUT_ABS' ./wordcount_zig_wasm.wasm"
+add_cmd "qip-wasm-c" "'$QIP_ABS' run -i '$INPUT_ABS' ./wordcount_c_wasm.wasm"
 
 if command -v bun >/dev/null 2>&1; then
   add_cmd "bun-simple" "bun ./wordcount_simple.mjs < '$INPUT_ABS'"

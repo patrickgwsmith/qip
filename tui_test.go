@@ -116,7 +116,6 @@ func TestTUISessionRendersDebuggerThroughContentStep(t *testing.T) {
 			contentTypeChecking:    ContentTypeCheckingStrong,
 			trustFirstStageContent: true,
 		},
-		timeoutMS: 5000,
 	}
 	components := []ResolvedComponent{
 		{Name: "qipdb.wasm", WASM: debugger, UniformValues: map[string]string{"instruction_budget": "1000"}},

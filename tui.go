@@ -63,7 +63,6 @@ type tuiKey struct {
 
 type tuiSession struct {
 	opts            options
-	timeout         time.Duration
 	primaryName     string
 	primaryUniforms map[string]string
 	runtime         wazero.Runtime
@@ -263,7 +262,6 @@ func newTUISession(ctx context.Context, config runCommandConfig, components []Re
 
 	session := &tuiSession{
 		opts:            config.opts,
-		timeout:         time.Duration(config.timeoutMS) * time.Millisecond,
 		primaryName:     primary.Name,
 		primaryUniforms: maps.Clone(primary.UniformValues),
 		runtime:         runtime,
@@ -327,10 +325,6 @@ func (session *tuiSession) close(ctx context.Context) {
 	}
 }
 
-func (session *tuiSession) operationContext() (context.Context, context.CancelFunc) {
-	return wasmruntime.WithExecutionTimeout(context.Background(), session.timeout)
-}
-
 func tuiUniformValues(module api.Module, explicit map[string]string, dimensions tuiDimensions) map[string]string {
 	values := maps.Clone(explicit)
 	if values == nil {
@@ -347,8 +341,7 @@ func tuiUniformValues(module api.Module, explicit map[string]string, dimensions 
 }
 
 func (session *tuiSession) renderPrimary(initial bool, dimensions tuiDimensions) (qinternal.Content, error) {
-	ctx, cancel := session.operationContext()
-	defer cancel()
+	ctx := context.Background()
 	if err := applyModuleUniforms(ctx, session.module, tuiUniformValues(session.module, session.primaryUniforms, dimensions)); err != nil {
 		return nil, fmt.Errorf("%s: %w", session.primaryName, err)
 	}
@@ -358,7 +351,7 @@ func (session *tuiSession) renderPrimary(initial bool, dimensions tuiDimensions)
 	}
 	results, err := session.module.ExportedFunction("render").Call(ctx, inputSize)
 	if err != nil {
-		return nil, fmt.Errorf("%s trapped: %w", session.primaryName, wasmruntime.HumanizeExecutionError(ctx, err))
+		return nil, fmt.Errorf("%s trapped: %w", session.primaryName, err)
 	}
 	packed := results[0]
 	if packed&(uint64(1)<<63) != 0 {
@@ -387,8 +380,7 @@ func (session *tuiSession) renderFrame(initial bool, dimensions tuiDimensions) (
 	}
 	if session.post != nil {
 		session.applyPostDimensions(dimensions)
-		ctx, cancel := session.operationContext()
-		defer cancel()
+		ctx := context.Background()
 		session.requestID++
 		content, err = session.post.Process(ctx, content, session.requestID)
 		if err != nil {
@@ -443,10 +435,9 @@ func (session *tuiSession) update(keys []tuiKey, requestedTime int64, startedAt 
 	if now < requestedTime {
 		now = requestedTime
 	}
-	ctx, cancel := session.operationContext()
-	defer cancel()
+	ctx := context.Background()
 	if _, err = session.beginUpdate.Call(ctx, uint64(now)); err != nil {
-		return 0, false, lastUpdate, fmt.Errorf("%s begin_update_at trapped: %w", session.primaryName, wasmruntime.HumanizeExecutionError(ctx, err))
+		return 0, false, lastUpdate, fmt.Errorf("%s begin_update_at trapped: %w", session.primaryName, err)
 	}
 	if err = applyModuleUniforms(ctx, session.module, tuiUniformValues(session.module, session.primaryUniforms, dimensions)); err != nil {
 		return 0, false, lastUpdate, fmt.Errorf("%s: %w", session.primaryName, err)
@@ -454,17 +445,17 @@ func (session *tuiSession) update(keys []tuiKey, requestedTime int64, startedAt 
 	for _, key := range keys {
 		down, callErr := session.keyEvent.Call(ctx, uint64(key.keysym), uint64(key.flags|tuiFlagKeyDown))
 		if callErr != nil {
-			return 0, false, lastUpdate, fmt.Errorf("%s key_event trapped: %w", session.primaryName, wasmruntime.HumanizeExecutionError(ctx, callErr))
+			return 0, false, lastUpdate, fmt.Errorf("%s key_event trapped: %w", session.primaryName, callErr)
 		}
 		up, callErr := session.keyEvent.Call(ctx, uint64(key.keysym), uint64(key.flags))
 		if callErr != nil {
-			return 0, false, lastUpdate, fmt.Errorf("%s key_event trapped: %w", session.primaryName, wasmruntime.HumanizeExecutionError(ctx, callErr))
+			return 0, false, lastUpdate, fmt.Errorf("%s key_event trapped: %w", session.primaryName, callErr)
 		}
 		accepted = accepted || uint32(down[0]) == 1 || uint32(up[0]) == 1
 	}
 	finished, err := session.finishUpdate.Call(ctx)
 	if err != nil {
-		return 0, false, lastUpdate, fmt.Errorf("%s finish_update trapped: %w", session.primaryName, wasmruntime.HumanizeExecutionError(ctx, err))
+		return 0, false, lastUpdate, fmt.Errorf("%s finish_update trapped: %w", session.primaryName, err)
 	}
 	nextWake = int64(finished[0])
 	if nextWake < now {

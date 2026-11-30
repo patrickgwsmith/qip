@@ -110,17 +110,13 @@ func devCmd(args []string) {
 	}()
 
 	routeOptions := qinternal.DefaultRouteOptions()
-	handlerTimeouts := RouterServerTimeouts{
-		contentRecipe:   defaultRouteRecipeTimeout,
-		applicationWARC: defaultRouteWARCTransformTimeout,
-	}
 	state, err := loadRouterServerState(context.Background(), layout, qipRuntime, routeOptions)
 	if err != nil {
 		_ = listener.Close()
 		removeDevServerIdentity(port, devIdentity)
 		gameOver("%v", err)
 	}
-	state.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), state, handlerTimeouts)
+	state.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), state)
 	if err != nil {
 		state.close(context.Background())
 		_ = listener.Close()
@@ -145,7 +141,7 @@ func devCmd(args []string) {
 			log.Printf("dev: reload failed reason=%s error=%v", reason, err)
 			return
 		}
-		nextState.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), nextState, handlerTimeouts)
+		nextState.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), nextState)
 		if err != nil {
 			nextState.close(context.Background())
 			log.Printf("dev: reload failed reason=%s error=%v", reason, err)
@@ -183,7 +179,7 @@ func devCmd(args []string) {
 			log.Printf("dev: auto-reload failed reason=recipe_change error=%v", err)
 			return
 		}
-		nextState.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), nextState, handlerTimeouts)
+		nextState.derivedRoutes, err = discoverDevDerivedRoutes(context.Background(), nextState)
 		if err != nil {
 			nextState.close(context.Background())
 			log.Printf("dev: auto-reload failed reason=recipe_change error=%v", err)
@@ -221,7 +217,7 @@ func devCmd(args []string) {
 		reloadRuntimeState("request_hard_reload")
 	}
 
-	handler := newRouterRequestHandler("dev", stateSlot, reloadRecipesIfChanged, reloadStateIfHardRefresh, routeOptions, handlerTimeouts)
+	handler := newRouterRequestHandler("dev", stateSlot, reloadRecipesIfChanged, reloadStateIfHardRefresh, routeOptions)
 	handlerWithIdentity := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/.qip/dev-server" {
 			w.Header().Set("Content-Type", "application/json")

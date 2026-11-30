@@ -210,8 +210,9 @@ go install github.com/royalicing/qip@latest
 ```
 
 Save this as `Untrusted.swift`. It reads input from stdin, writes output to
-stdout, and throws if the host rejects the module or the render fails. The
-limits allow 64 MiB of Wasm linear memory and one second of component execution:
+stdout, and throws if the host rejects the module or the render fails. It
+allows 64 MiB of Wasm linear memory and terminates the subprocess after five
+seconds, since `qip` has no execution timeout of its own:
 
 ```swift
 import Foundation
@@ -226,7 +227,6 @@ func runUntrustedComponent(at path: String) throws {
     process.arguments = [
         "qip", "run",
         "--max-memory", "67108864",
-        "--timeout-ms", "1000",
         "--capacities-must-fit",
         path,
     ]
@@ -234,7 +234,10 @@ func runUntrustedComponent(at path: String) throws {
     process.standardOutput = FileHandle.standardOutput
     process.standardError = FileHandle.standardError
     try process.run()
+    let deadline = DispatchWorkItem { process.terminate() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: deadline)
     process.waitUntilExit()
+    deadline.cancel()
     guard process.terminationReason == .exit, process.terminationStatus == 0 else {
         throw QIPRunError.failed(status: process.terminationStatus)
     }
@@ -250,9 +253,9 @@ printf '# Project status\n' | swift Untrusted.swift
 ```
 
 This uses the module's declared content types; it does not assume the output
-is HTML. The timeout covers component execution, and the memory limit covers
-Wasm linear memory. They do not bound the whole subprocess or prove that the
-module performs the intended transform. See [Hard limits](/docs/hard-limits).
+is HTML. The deadline covers the whole subprocess, and the memory limit covers
+Wasm linear memory. Neither proves that the module performs the intended
+transform. See [Hard limits](/docs/hard-limits).
 
 `Process` is unavailable on iOS. An iOS app that accepts untrusted Wasm needs
 an in-process host that checks the QIP contract and enforces memory and

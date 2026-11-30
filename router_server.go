@@ -36,12 +36,7 @@ func devRequestOrigin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-type RouterServerTimeouts struct {
-	contentRecipe   time.Duration
-	applicationWARC time.Duration
-}
-
-func newRouterRequestHandler(logPrefix string, stateSlot *routerServerStateSlot, reloadRecipesIfChanged func(), reloadStateForRequest func(*http.Request), routeOptions qinternal.RouteOptions, timeouts RouterServerTimeouts) http.Handler {
+func newRouterRequestHandler(logPrefix string, stateSlot *routerServerStateSlot, reloadRecipesIfChanged func(), reloadStateForRequest func(*http.Request), routeOptions qinternal.RouteOptions) http.Handler {
 	return qinternal.NewRequestHandler(qinternal.RequestHandlerConfig{
 		LogPrefix:    logPrefix,
 		RouteOptions: routeOptions,
@@ -93,7 +88,7 @@ func newRouterRequestHandler(logPrefix string, stateSlot *routerServerStateSlot,
 				return response, nil
 			}
 			if _, ok := current.elementAssets[r.URL.Path]; ok {
-				response, _, err := resolveElementAssetResponse(r.Context(), current, r.URL.Path, reqID, timeouts)
+				response, _, err := resolveElementAssetResponse(r.Context(), current, r.URL.Path, reqID)
 				stateSlot.mu.RUnlock()
 				if err != nil {
 					return qinternal.RoutedResponse{}, err
@@ -144,8 +139,6 @@ func newRouterRequestHandler(logPrefix string, stateSlot *routerServerStateSlot,
 			if hasRecipes {
 				pipeline := current.recipeChains[route.SourceMIME]
 				ctx := r.Context()
-				ctx, cancel := withExecutionTimeout(ctx, timeouts.contentRecipe)
-				defer cancel()
 				result, err = pipeline.Process(ctx, result, reqID)
 				if err != nil {
 					stateSlot.mu.RUnlock()
@@ -168,14 +161,12 @@ func newRouterRequestHandler(logPrefix string, stateSlot *routerServerStateSlot,
 			applicationWARCPipeline := current.recipeChains[applicationWARCRecipeMIME]
 			if applicationWARCPipeline != nil {
 				ctx := r.Context()
-				ctx, cancel := withExecutionTimeout(ctx, timeouts.applicationWARC)
-				defer cancel()
 				response, err = transformRouteResponseWithKindredRoutes(ctx, applicationWARCPipeline, devRequestOrigin(r), r.URL.Path, response, reqID, func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
-					return resolveRouterBaseResponse(ctx, current, requestPath, reqID, timeouts)
+					return resolveRouterBaseResponse(ctx, current, requestPath, reqID)
 				}, func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
 					return resolveKindredStaticRoute(ctx, current, requestPath)
 				}, current.elementEntryPaths, func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
-					return resolveElementAssetResponse(ctx, current, requestPath, reqID, timeouts)
+					return resolveElementAssetResponse(ctx, current, requestPath, reqID)
 				})
 				if err != nil {
 					stateSlot.mu.RUnlock()

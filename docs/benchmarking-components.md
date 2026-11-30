@@ -174,8 +174,8 @@ return.
 `--node` currently supports the Content contract, not Tile or Interactive
 components. Synchronous V8 execution cannot receive a JavaScript timer while a
 render is running, so QIP supervises the Node process with an aggregate
-deadline rather than claiming an exact per-render Node timeout. The normal
-wazero samples still enforce `--timeout-ms` individually.
+deadline rather than claiming an exact per-render Node timeout. The wazero
+samples have no per-run timeout either: each one runs to completion.
 
 Prefer `--benchtime` for quick components. It gathers as many samples as fit in
 the requested measured time:
@@ -184,17 +184,14 @@ the requested measured time:
 ./qip bench -i input.bin --benchtime=5s component.wasm
 ```
 
-Use a fixed run count for slow inputs, and raise the per-run timeout explicitly:
+Use a fixed run count for slow inputs:
 
 ```sh
 ./qip bench \
   -i fixtures/25mp-lossless.jp2 \
   -r 3 \
-  --timeout-ms 30000 \
   image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
 ```
-
-The timeout protects each sample; it is not the benchmark duration.
 
 ## Compare Variants In One Command
 

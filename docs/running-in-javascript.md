@@ -315,13 +315,14 @@ go install github.com/royalicing/qip@latest
 
 This Node.js example runs `./component.wasm`, reads stdin, and writes stdout.
 A failed host call raises an error. It allows 64 MiB of Wasm linear memory and
-one second of component execution, with a five-second limit on the subprocess:
+kills the subprocess after five seconds, since `qip` has no execution timeout of
+its own:
 
 ```js
 import { spawnSync } from "node:child_process";
 
 const result = spawnSync("qip", [
-  "run", "--max-memory", "67108864", "--timeout-ms", "1000",
+  "run", "--max-memory", "67108864",
   "--capacities-must-fit", "./component.wasm",
 ], { stdio: "inherit", timeout: 5000, killSignal: "SIGKILL" });
 if (result.error) throw result.error;

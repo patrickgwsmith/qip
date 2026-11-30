@@ -90,8 +90,8 @@ Raw output: [CommonMark trace](qipdb-commonmark-optimized.txt),
 
 ### wazero timing and context-done checks
 
-qip's runtime uses `WithCloseOnContextDone(true)`
-(`internal/wasmruntime/runtime.go`). This adds a check on every loop back-edge
+When these numbers were taken, qip's runtime used `WithCloseOnContextDone(true)`
+(`internal/wasmruntime/runtime.go`). qip no longer sets it. The setting adds a check on every loop back-edge
 and function call. A Go harness that reused one instance and ran the optimized
 GFM `render` 300 times took 1.01 ms per run without the setting and 6.39 ms with
 it. Most of the 25× gap between wazero and V8 in the tables comes from this,

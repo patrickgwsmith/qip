@@ -54,8 +54,8 @@ QIP design:        host ──→ bytes, uniforms, Time, Events ──→ compon
 This is the main reason to add the boundary. Code that cannot reach secrets,
 files, the network, or the DOM is easier to approve, including generated or
 third-party code that you did not write. Review becomes concrete: inspect the
-imports and the bytes supplied at each call. Fixed memory and host timeouts
-also limit resource use, and explicit capabilities make a component easier to
+imports and the bytes supplied at each call. Fixed memory and proven loop
+bounds also limit resource use, and explicit capabilities make a component easier to
 run in another host.
 
 Content components receive input bytes and uniforms. A host can add the Time
@@ -77,8 +77,7 @@ describes the same design move in
 
 WebAssembly isolation does not prove that a component is correct. A component
 can return malformed JSON, inaccurate calculations, misleading pixels, or
-unsafe HTML. It can also consume its full declared memory or run until the host
-timeout. Validate on both sides of the component:
+unsafe HTML. It can also consume its full declared memory or never finish. Validate on both sides of the component:
 
 ```text
 untrusted bytes → validate format → transform → validate or escape for use

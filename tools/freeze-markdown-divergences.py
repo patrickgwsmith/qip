@@ -40,12 +40,16 @@ FENCE = "`" * 32
 
 
 def run_component(text):
-    proc = subprocess.run(
-        [str(ROOT / "qip"), "run", "--timeout-ms", "3000", str(WASM)],
-        input=text.encode(),
-        capture_output=True,
-        cwd=ROOT,
-    )
+    try:
+        proc = subprocess.run(
+            [str(ROOT / "qip"), "run", str(WASM)],
+            input=text.encode(),
+            capture_output=True,
+            cwd=ROOT,
+            timeout=3,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if proc.returncode != 0:
         return None
     # `qip run` appends one newline of its own after the component output.

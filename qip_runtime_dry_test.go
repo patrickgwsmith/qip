@@ -8,10 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	qinternal "github.com/royalicing/qip/internal"
-	"github.com/royalicing/qip/internal/wasmruntime"
 )
 
 func TestHostedDryRunPlansMissingSourcesWithoutNetworkOrWrites(t *testing.T) {
@@ -21,7 +19,6 @@ func TestHostedDryRunPlansMissingSourcesWithoutNetworkOrWrites(t *testing.T) {
 			{Authority: "qip.dev", Origin: "https://qip.dev"},
 			{Authority: "mirror.example:8443", Origin: "https://mirror.example:8443"},
 		}},
-		timeoutMS: 5000,
 		formValues: formAssignmentList{
 			"component=@testdata/host-dry-run-missing/target.wasm",
 			"input=hello",
@@ -65,7 +62,6 @@ func TestHostedDryRunObservesMultipartPathWithoutReadingContents(t *testing.T) {
 	}
 	config := runCommandConfig{
 		opts:       options{hosts: []qinternal.ComponentHost{{Authority: "qip.dev", Origin: "https://qip.dev"}}},
-		timeoutMS:  5000,
 		formValues: formAssignmentList{"component=@" + target},
 		componentInvocations: []ComponentInvocation{{
 			Source: "text/trim.wasm",
@@ -82,7 +78,6 @@ func TestHostedDryRunObservesMultipartPathWithoutReadingContents(t *testing.T) {
 
 func TestExecuteDryRunDoesNotCallRender(t *testing.T) {
 	config, err := parseRunCommandArgs([]string{
-		"--timeout-ms", "250",
 		"text/infinite-loop.wasm",
 	}, "dry run")
 	if err != nil {
@@ -307,8 +302,7 @@ func TestPreparedContentTileContentPipelineExecutes(t *testing.T) {
 		t.Fatalf("read qip-logo.svg: %v", err)
 	}
 
-	execCtx, cancel := wasmruntime.WithExecutionTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	execCtx := context.Background()
 	prepared, err := prepareRunPipelineFromInvocations(execCtx, config.componentInvocations, config.opts, "")
 	if err != nil {
 		t.Fatalf("prepareRunPipelineFromInvocations: %v", err)

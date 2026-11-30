@@ -183,11 +183,7 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 		}
 	}()
 
-	handlerTimeouts := RouterServerTimeouts{
-		contentRecipe:   defaultRouteRecipeTimeout,
-		applicationWARC: defaultRouteWARCTransformTimeout,
-	}
-	handler := newRouterRequestHandler(logPrefix, stateSlot, nil, nil, routeOptions, handlerTimeouts)
+	handler := newRouterRequestHandler(logPrefix, stateSlot, nil, nil, routeOptions)
 	requestCtx := context.Background()
 	var traceRecorder *routeTraceRecorder
 	if routeVerbose {
@@ -231,7 +227,7 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 }
 
 func routeKindredCmd(args []string) {
-	routePathCmdWithState(args, usageRouteKindred, func(ctx context.Context, state *RouterServerState, requestPath string, routeOptions qinternal.RouteOptions, timeouts RouterServerTimeouts) error {
+	routePathCmdWithState(args, usageRouteKindred, func(ctx context.Context, state *RouterServerState, requestPath string, routeOptions qinternal.RouteOptions) error {
 		canonical, redirect := qinternal.CanonicalRequestPath(requestPath, routeOptions)
 		if redirect {
 			requestPath = canonical
@@ -239,7 +235,7 @@ func routeKindredCmd(args []string) {
 		if _, ok := qinternal.ResolveContentRoute(state.contentRoutes, requestPath, routeOptions); !ok {
 			return fmt.Errorf("route not found: %s", requestPath)
 		}
-		response, ok, err := resolveRouterBaseResponse(ctx, state, requestPath, 0, timeouts)
+		response, ok, err := resolveRouterBaseResponse(ctx, state, requestPath, 0)
 		if err != nil {
 			return err
 		}
@@ -247,7 +243,7 @@ func routeKindredCmd(args []string) {
 			return fmt.Errorf("route not found: %s", requestPath)
 		}
 		routes, err := qinternal.KindredRoutes(requestPath, response, func(parentPath string) (qinternal.InProcessHTTPResponse, bool, error) {
-			return resolveRouterBaseResponse(ctx, state, parentPath, 0, timeouts)
+			return resolveRouterBaseResponse(ctx, state, parentPath, 0)
 		}, func(staticPath string) (qinternal.InProcessHTTPResponse, bool, error) {
 			return resolveKindredStaticRoute(ctx, state, staticPath)
 		})
@@ -264,7 +260,7 @@ func routeKindredCmd(args []string) {
 	})
 }
 
-func routePathCmdWithState(args []string, usage string, run func(context.Context, *RouterServerState, string, qinternal.RouteOptions, RouterServerTimeouts) error) {
+func routePathCmdWithState(args []string, usage string, run func(context.Context, *RouterServerState, string, qinternal.RouteOptions) error) {
 	opts := options{
 		contentTypeChecking: ContentTypeCheckingStrong,
 	}
@@ -323,10 +319,6 @@ func routePathCmdWithState(args []string, usage string, run func(context.Context
 	}
 
 	routeOptions := qinternal.DefaultRouteOptions()
-	timeouts := RouterServerTimeouts{
-		contentRecipe:   defaultRouteRecipeTimeout,
-		applicationWARC: defaultRouteWARCTransformTimeout,
-	}
 	state, err := loadRouterServerState(context.Background(), RouterFileLayout{
 		ContentRoot:    contentRoot,
 		RecipesRoot:    projectConfig.RecipesRoot,
@@ -338,7 +330,7 @@ func routePathCmdWithState(args []string, usage string, run func(context.Context
 		gameOver("%v", err)
 	}
 	defer state.close(context.Background())
-	if err := run(context.Background(), state, requestPath, routeOptions, timeouts); err != nil {
+	if err := run(context.Background(), state, requestPath, routeOptions); err != nil {
 		gameOver("%v", err)
 	}
 }
@@ -554,11 +546,6 @@ func routerCmd(args []string) {
 		// reuse it for every page's Kindred Routes.
 		resolveBase qinternal.KindredRouteResolver
 	}
-	handlerTimeouts := RouterServerTimeouts{
-		contentRecipe:   defaultRouteRecipeTimeout,
-		applicationWARC: defaultRouteWARCTransformTimeout,
-	}
-	warcTransformTimeout := defaultRouteWARCTransformTimeout
 	var runtimeMu sync.Mutex
 	var runtime *routeRuntime
 	ensureRuntime := func(ctx context.Context, request qcmd.RouteWARCRequest) (*routeRuntime, error) {
@@ -604,7 +591,7 @@ func routerCmd(args []string) {
 			state:        state,
 			routeOptions: routeOptions,
 			resolveBase: memoKindredResolver(func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
-				return resolveRouterBaseResponse(context.Background(), state, requestPath, 0, handlerTimeouts)
+				return resolveRouterBaseResponse(context.Background(), state, requestPath, 0)
 			}),
 		}
 		return runtime, nil
@@ -668,7 +655,7 @@ func routerCmd(args []string) {
 				}, nil
 			}
 			if _, ok := loaded.state.elementAssets[request.RequestPath]; ok {
-				response, ok, err := resolveElementAssetResponse(ctx, loaded.state, request.RequestPath, 0, handlerTimeouts)
+				response, ok, err := resolveElementAssetResponse(ctx, loaded.state, request.RequestPath, 0)
 				if err != nil {
 					return qinternal.InProcessHTTPResponse{}, err
 				}
@@ -687,7 +674,7 @@ func routerCmd(args []string) {
 					traceRecorder = &routeTraceRecorder{}
 					requestCtx = qinternal.WithPipelineTrace(requestCtx, traceRecorder.Record)
 				}
-				response, ok, err = resolveRouterBaseResponse(requestCtx, loaded.state, request.RequestPath, 0, handlerTimeouts)
+				response, ok, err = resolveRouterBaseResponse(requestCtx, loaded.state, request.RequestPath, 0)
 				logRouteTrace("router warc "+request.RequestPath, traceRecorder)
 			}
 			if err != nil {
@@ -711,8 +698,7 @@ func routerCmd(args []string) {
 			if pipeline == nil {
 				return warc, nil
 			}
-			execCtx, cancel := withExecutionTimeout(ctx, scaleRouteWARCTransformTimeout(warcTransformTimeout, request.RouteCount))
-			defer cancel()
+			execCtx := ctx
 			var traceRecorder *routeTraceRecorder
 			if request.Verbose {
 				traceRecorder = &routeTraceRecorder{}
@@ -729,8 +715,8 @@ func routerCmd(args []string) {
 				err := checkKindredWARC(ctx, pipeline, qcmd.RouteWARCOrigin(request.Host), pagePaths, transformed, loaded.resolveBase, func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
 					return resolveKindredStaticRoute(ctx, loaded.state, requestPath)
 				}, loaded.state.elementEntryPaths, func(requestPath string) (qinternal.InProcessHTTPResponse, bool, error) {
-					return resolveElementAssetResponse(ctx, loaded.state, requestPath, 0, handlerTimeouts)
-				}, warcTransformTimeout)
+					return resolveElementAssetResponse(ctx, loaded.state, requestPath, 0)
+				})
 				if err != nil {
 					return nil, err
 				}

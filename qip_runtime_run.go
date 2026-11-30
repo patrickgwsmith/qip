@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/royalicing/qip/internal/wasmruntime"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 )
@@ -201,11 +200,11 @@ func readOptionalModuleContentType(ctx context.Context, mod api.Module, prefix s
 
 	ptr, hasPtr, err := getExportedValue(ctx, mod, ptrName)
 	if err != nil {
-		return "", false, wasmruntime.HumanizeExecutionError(ctx, err)
+		return "", false, err
 	}
 	size, hasSize, err := getExportedValue(ctx, mod, sizeName)
 	if err != nil {
-		return "", false, wasmruntime.HumanizeExecutionError(ctx, err)
+		return "", false, err
 	}
 	if hasPtr != hasSize {
 		return "", false, fmt.Errorf("module must export both %s and %s together", ptrName, sizeName)
@@ -263,7 +262,7 @@ func inspectRunModuleContract(ctx context.Context, mod api.Module) (runModuleCon
 
 	failureModes, ok, err := getExportedValue(ctx, mod, "failure_modes_per_input_offset")
 	if err != nil {
-		return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+		return contract, err
 	}
 	if ok {
 		contract.hasFailure = true
@@ -272,15 +271,15 @@ func inspectRunModuleContract(ctx context.Context, mod api.Module) (runModuleCon
 
 	inputPtr, hasInputPtr, err := getExportedValue(ctx, mod, "input_ptr")
 	if err != nil {
-		return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+		return contract, err
 	}
 	inputUTF8Cap, hasInputUTF8Cap, err := getExportedValue(ctx, mod, "input_utf8_cap")
 	if err != nil {
-		return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+		return contract, err
 	}
 	inputBytesCap, hasInputBytesCap, err := getExportedValue(ctx, mod, "input_bytes_cap")
 	if err != nil {
-		return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+		return contract, err
 	}
 	if hasInputPtr {
 		if hasInputUTF8Cap == hasInputBytesCap {
@@ -310,12 +309,12 @@ func inspectRunModuleContract(ctx context.Context, mod api.Module) (runModuleCon
 		contract.hasOutput = true
 		outputCap, ok, err := getExportedValue(ctx, mod, "output_utf8_cap")
 		if err != nil {
-			return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+			return contract, err
 		}
 		if ok {
 			contract.outputEncoding = dataEncodingUTF8
 		} else if outputCap, ok, err = getExportedValue(ctx, mod, "output_bytes_cap"); err != nil {
-			return contract, wasmruntime.HumanizeExecutionError(ctx, err)
+			return contract, err
 		} else if ok {
 			contract.outputEncoding = dataEncodingRaw
 		} else {
@@ -497,7 +496,7 @@ func renderModuleInstance(
 	runResult, returnErr := runFunc.Call(ctx, inputSize)
 	exec.run = time.Since(runStart)
 	if returnErr != nil {
-		returnErr = &contentRenderTrapError{cause: wasmruntime.HumanizeExecutionError(ctx, returnErr)}
+		returnErr = &contentRenderTrapError{cause: returnErr}
 		return exec, returnErr
 	}
 	renderResult := runResult[0]

@@ -153,8 +153,8 @@ bad call/defect ──→ trap; discard instance
 ```
 
 Capacity checks protect input and output copies. Fixed memory prevents an
-ordinary component from growing without a declared bound. A host can also set
-an execution timeout. These controls constrain resource use; they do not prove
+ordinary component from growing without a declared bound. A host can also
+kill a subprocess after a deadline. These controls constrain resource use; they do not prove
 that output is correct or safe for its eventual use.
 
 Read [Hard Limits](/docs/hard-limits) for the execution policy and

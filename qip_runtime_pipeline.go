@@ -499,7 +499,7 @@ func (d *wasmTileModuleDriver) init(ctx context.Context) error {
 		values, err := stage.haloFunc.Call(ctx)
 		if err != nil {
 			mod.Close(ctx)
-			return fmt.Errorf("%s: %w", d.modulePath, wasmruntime.HumanizeExecutionError(ctx, err))
+			return fmt.Errorf("%s: %w", d.modulePath, err)
 		}
 		if len(values) > 0 {
 			d.haloPx = int(int32(values[0]))
@@ -524,7 +524,7 @@ func (d *wasmTileModuleDriver) ExecuteTile(ctx context.Context, x, y float32, ti
 	}
 
 	if _, err := d.tileFunc.Call(ctx, api.EncodeF32(x), api.EncodeF32(y)); err != nil {
-		return nil, fmt.Errorf("%s: %w", d.modulePath, wasmruntime.HumanizeExecutionError(ctx, err))
+		return nil, fmt.Errorf("%s: %w", d.modulePath, err)
 	}
 
 	outBytes, ok := mem.Read(d.inputPtr, uint32(len(pixelBytes)))
@@ -562,7 +562,7 @@ func (d *wasmTileModuleDriver) SetImageSize(ctx context.Context, width, height i
 		api.EncodeF32(float32(width)),
 		api.EncodeF32(float32(height)),
 	); err != nil {
-		return fmt.Errorf("%s: %w", d.modulePath, wasmruntime.HumanizeExecutionError(ctx, err))
+		return fmt.Errorf("%s: %w", d.modulePath, err)
 	}
 	return nil
 }

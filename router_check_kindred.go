@@ -3,16 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	qinternal "github.com/royalicing/qip/internal"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"time"
-
-	qinternal "github.com/royalicing/qip/internal"
 )
 
 const maxReportedKindredMismatches = 20
@@ -52,9 +49,8 @@ func memoKindredResolver(resolve qinternal.KindredRouteResolver) qinternal.Kindr
 // checkKindredWARC reruns the application/warc recipes for each page with only
 // that page's Kindred Routes, as qip router dev does, and reports pages whose
 // response differs from the one in the whole-site archive. A difference means
-// a recipe read a record that dev mode would not have given it. A page whose
-// recipes exceed timeout stops the whole check: pages already running are
-// canceled and no further pages are started.
+// a recipe read a record that dev mode would not have given it. Recipes run to
+// completion: a page whose recipes never finish hangs the check.
 func checkKindredWARC(
 	ctx context.Context,
 	pipeline *qinternal.Pipeline,
@@ -65,7 +61,6 @@ func checkKindredWARC(
 	resolveStatic qinternal.KindredRouteResolver,
 	elementEntryPaths []string,
 	resolveElement qinternal.KindredRouteResolver,
-	timeout time.Duration,
 ) error {
 	fullRecords, err := parseWARCResponseRecords(fullArchive)
 	if err != nil {
@@ -84,7 +79,6 @@ func checkKindredWARC(
 	resolveStatic = memoKindredResolver(resolveStatic)
 	resolveElement = memoKindredResolver(resolveElement)
 
-	errTimedOut := errors.New("timed out")
 	checkPage := func(requestPath string) (string, error) {
 		response, ok, err := resolveBase(requestPath)
 		if err != nil {
@@ -97,13 +91,8 @@ func checkKindredWARC(
 		if err != nil {
 			return "", err
 		}
-		execCtx, cancel := withExecutionTimeout(ctx, timeout)
-		defer cancel()
-		transformed, err := processApplicationWARCArchive(execCtx, pipeline, archive, 0)
+		transformed, err := processApplicationWARCArchive(ctx, pipeline, archive, 0)
 		if err != nil {
-			if ctx.Err() == nil && execCtx.Err() == context.DeadlineExceeded {
-				return "", errTimedOut
-			}
 			return fmt.Sprintf("WARC recipes failed with only Kindred Routes: %v", err), nil
 		}
 		requestURI := origin + requestPath
@@ -122,7 +111,7 @@ func checkKindredWARC(
 	jobs := make(chan string)
 	var mu sync.Mutex
 	var mismatches []kindredMismatch
-	var firstErr, timeoutErr error
+	var firstErr error
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Add(1)
@@ -134,12 +123,7 @@ func checkKindredWARC(
 				}
 				detail, err := checkPage(requestPath)
 				mu.Lock()
-				if errors.Is(err, errTimedOut) {
-					if timeoutErr == nil {
-						timeoutErr = fmt.Errorf("Kindred Routes check stopped: %s: WARC recipes did not finish within %dms", requestPath, timeout.Milliseconds())
-						stop()
-					}
-				} else if ctx.Err() == nil {
+				if ctx.Err() == nil {
 					if err != nil && firstErr == nil {
 						firstErr = fmt.Errorf("failed to check Kindred Routes for %q: %w", requestPath, err)
 					}
@@ -162,9 +146,6 @@ dispatch:
 	close(jobs)
 	wg.Wait()
 
-	if timeoutErr != nil {
-		return timeoutErr
-	}
 	if firstErr != nil {
 		return firstErr
 	}

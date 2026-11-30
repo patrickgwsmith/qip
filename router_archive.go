@@ -5,27 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	qinternal "github.com/royalicing/qip/internal"
+	qwarc "github.com/royalicing/qip/internal/warc"
 	"net/http"
 	"net/textproto"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-
-	qinternal "github.com/royalicing/qip/internal"
-	qwarc "github.com/royalicing/qip/internal/warc"
 )
-
-func scaleRouteWARCTransformTimeout(base time.Duration, routeCount int) time.Duration {
-	if routeCount <= 1 || base <= 0 {
-		return base
-	}
-	if base > time.Duration(math.MaxInt64/int64(routeCount)) {
-		panic("route WARC transform timeout overflow")
-	}
-	return base * time.Duration(routeCount)
-}
 
 func processApplicationWARCArchive(ctx context.Context, pipeline *qinternal.Pipeline, warc []byte, requestID uint64) ([]byte, error) {
 	if pipeline == nil {

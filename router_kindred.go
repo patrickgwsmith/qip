@@ -16,7 +16,7 @@ import (
 // resolveRouterBaseResponse renders a content route before the WARC recipes.
 // It also resolves routes outside the content filter, because they can be
 // parent pages of routes inside it.
-func resolveRouterBaseResponse(ctx context.Context, current *RouterServerState, requestPath string, requestID uint64, timeouts RouterServerTimeouts) (qinternal.InProcessHTTPResponse, bool, error) {
+func resolveRouterBaseResponse(ctx context.Context, current *RouterServerState, requestPath string, requestID uint64) (qinternal.InProcessHTTPResponse, bool, error) {
 	if current == nil {
 		return qinternal.InProcessHTTPResponse{}, false, errors.New("runtime state is unavailable")
 	}
@@ -39,8 +39,7 @@ func resolveRouterBaseResponse(ctx context.Context, current *RouterServerState, 
 	var result qinternal.Content = qinternal.NewRawBytesContentWithType(inputBytes, route.SourceMIME)
 	if hasRecipes {
 		pipeline := current.recipeChains[route.SourceMIME]
-		execCtx, cancel := withExecutionTimeout(ctx, timeouts.contentRecipe)
-		defer cancel()
+		execCtx := ctx
 		result, err = pipeline.Process(execCtx, result, requestID)
 		if err != nil {
 			return qinternal.InProcessHTTPResponse{}, false, err
@@ -58,7 +57,7 @@ func resolveRouterBaseResponse(ctx context.Context, current *RouterServerState, 
 	}, true, nil
 }
 
-func resolveElementAssetResponse(ctx context.Context, current *RouterServerState, requestPath string, requestID uint64, timeouts RouterServerTimeouts) (qinternal.InProcessHTTPResponse, bool, error) {
+func resolveElementAssetResponse(ctx context.Context, current *RouterServerState, requestPath string, requestID uint64) (qinternal.InProcessHTTPResponse, bool, error) {
 	if current == nil {
 		return qinternal.InProcessHTTPResponse{}, false, errors.New("runtime state is unavailable")
 	}
@@ -72,8 +71,7 @@ func resolveElementAssetResponse(ctx context.Context, current *RouterServerState
 	}
 	contentType := "text/javascript"
 	if pipeline := current.recipeChains[contentType]; pipeline != nil {
-		execCtx, cancel := withExecutionTimeout(ctx, timeouts.contentRecipe)
-		defer cancel()
+		execCtx := ctx
 		result, err := pipeline.Process(execCtx, qinternal.NewRawBytesContentWithType(body, contentType), requestID)
 		if err != nil {
 			return qinternal.InProcessHTTPResponse{}, false, err

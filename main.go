@@ -47,10 +47,7 @@ const (
 const tileSize = 64
 const applicationWARCRecipeMIME = "application/warc"
 
-const (
-	defaultRouteRecipeTimeout        = 500 * time.Millisecond
-	defaultRouteWARCTransformTimeout = 5 * time.Second
-)
+const ()
 
 type tileStage struct {
 	mod         api.Module
@@ -106,12 +103,12 @@ func applyModulePolicyFlags(opts *options, maxMemoryBytes uint64) {
 }
 
 const usageMain = "Usage: qip [host ...] <command> [args]\n\nHosts are dotted DNS names with optional ports. Missing safe relative .wasm files\nare requested over HTTPS in host order and saved at their original paths.\n\nCommands:\n  run      Run a chain of QIP components on input\n  dry run  Validate a run pipeline without executing it\n  tui      Run an Interactive text component in the terminal\n  bench    Compare one or more QIP components for output parity and performance\n  image    Run wasm filters on an input image\n  comply   Validate Content components and run Compliance oracles\n  router   Serve sites, resolve routed paths, and export route artifacts\n  help     Show command help"
-const usageRun = "Usage: qip [host ...] run [-v] [-i <input>] [-F, --form <name=value> ...] [-o <output file or ->] [--timeout-ms <ms>] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ..."
-const usageDry = "Usage: qip [host ...] dry run [-v] [-i <input>] [-F, --form <name=value> ...] [--timeout-ms <ms>] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ..."
-const usageBench = "Usage: qip [host ...] bench [-i <input>] [-F, --form <name=value> ...] [-r <benchmark runs> | --benchtime=<duration>] [--node] [--timeout-ms <ms>] [--max-memory <bytes>] <component1> [component2 ...]"
+const usageRun = "Usage: qip [host ...] run [-v] [-i <input>] [-F, --form <name=value> ...] [-o <output file or ->] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ..."
+const usageDry = "Usage: qip [host ...] dry run [-v] [-i <input>] [-F, --form <name=value> ...] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ..."
+const usageBench = "Usage: qip [host ...] bench [-i <input>] [-F, --form <name=value> ...] [-r <benchmark runs> | --benchtime=<duration>] [--node] [--max-memory <bytes>] <component1> [component2 ...]"
 const usageScore = "Deprecated: qip score reports heuristic metrics. Use Wasm checker components for policy decisions:\n  qip run -i component.wasm -- application/wasm/wasm-validate-core-1.0.wasm application/wasm/wasm-strict-profile.wasm application/wasm/wasm-bounded-loops.wasm\n\nCompatibility usage: qip score <component1.wasm> [component2.wasm ...]"
 const scoreDeprecatedNotice = "qip score is deprecated; use wasm-validate-core-1.0.wasm, wasm-strict-profile.wasm, and wasm-bounded-loops.wasm in a qip run pipeline."
-const usageImage = "Usage: qip image -i <input image path or -> -o <output image path> [--timeout-ms <ms>] [--max-memory <bytes>] [-v] <QIP component URL or file> [-u <key=value> ...] ..."
+const usageImage = "Usage: qip image -i <input image path or -> -o <output image path> [--max-memory <bytes>] [-v] <QIP component URL or file> [-u <key=value> ...] ..."
 const usageComply = "Usage: qip comply [options] <file-or-dir> [...]"
 const usageRouteDocs = "\n\nDocumentation: https://qip.dev/docs/router"
 const usageDev = "Usage: qip router dev [-C|--cwd <content_dir>] [--recipes <recipes_dir>] [--components <components_dir>] [--mode <dev|prod>] [--include <path>]... [--exclude <path>]... [--view-source] [-p <port>] [-v|--verbose]" + usageRouteDocs
@@ -121,12 +118,12 @@ const usageRouteHead = "Usage: qip router head [-C|--cwd <content_dir>] <path> [
 const usageRouteKindred = "Usage: qip router kindred [-C|--cwd <content_dir>] <path> [--recipes <recipes_dir>] [--components <components_dir>] [--mode <dev|prod>] [--include <path>]... [--exclude <path>]... [-v|--verbose]" + usageRouteDocs
 const usageRouteList = "Usage: qip router list [-C|--cwd <content_dir>] [--recipes <recipes_dir>] [--components <components_dir>] [--mode <dev|prod>] [--include <path>]... [--exclude <path>]... [-v|--verbose]" + usageRouteDocs
 const usageRouteWarc = "Usage: qip router warc [-C|--cwd <content_dir>] [--recipes <recipes_dir>] [--components <components_dir>] [--mode <dev|prod>] [--include <path>]... [--exclude <path>]... [--host <host>] [--view-source] [--check-kindred] [-o <warc file or ->] [-v|--verbose]" + usageRouteDocs
-const usageTUI = "Usage: qip [host ...] tui [-v] [-i <input>] [-F, --form <name=value> ...] [--timeout-ms <ms>] [--max-memory <bytes>] [--capacities-must-fit] <Interactive component> [-u <key=value> ...] [Content component [-u <key=value> ...] ...]"
+const usageTUI = "Usage: qip [host ...] tui [-v] [-i <input>] [-F, --form <name=value> ...] [--max-memory <bytes>] [--capacities-must-fit] <Interactive component> [-u <key=value> ...] [Content component [-u <key=value> ...] ...]"
 const usageHelp = "Usage: qip help [command]"
 const legacyDevNotice = "qip: `qip dev` has moved to `qip router dev`; please update your command. `qip dev` will continue to work for now."
 
-const helpRun = "Usage: qip run [-v] [-i <input>] [-F <name=value> ...] [-o <output file or ->] [--timeout-ms <ms>] [--trace-with <application/wasm component>] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ...\n\nQIP component contracts:\n  Run mode:\n    - Exports render(input_size) -> i64, input_ptr, and input_utf8_cap or input_bytes_cap\n    - render returns the output pointer and size, or recoverable rejection\n    - Exports output_utf8_cap or output_bytes_cap\n    - Optional uniforms: uniform_set_<key>(value)\n  Image mode:\n    - Exports tile_rgba32float_64x64, input_ptr, input_bytes_cap\n    - Optional: uniform_set_width_and_height, calculate_halo_px\n\nInput:\n  - Use -i <path> for one raw input, or repeat -F to construct multipart/form-data.\n  - -F name=value adds a UTF-8 field. -F name=@path uploads file bytes with a filename.\n  - -F name=<path sends file bytes as a text field without a filename.\n  - -F name=@- or name=<- reads one field from stdin; TUI mode does not allow either.\n  - With -i, typed -F file parts build multipart/related instead; see Related input below.\n  - A run still requires at least one component.\n\nOutput:\n  - Default output is stdout.\n  - Use -o <path> to write to a file.\n  - If -o ends with .png/.jpg/.jpeg/.bmp and pipeline output is an image,\n    qip re-encodes to the requested output image format.\n\nModule policy:\n  - Modules containing memory.grow are rejected.\n  - --max-memory rejects modules whose declared memory minimum or maximum exceeds the byte cap.\n    A module with memory but no declared maximum is rejected when this flag is set.\n\nTracing:\n  - --trace-with runs a Wasm-to-Wasm instrumentation component after a trap,\n    then retries the failing module with qip_trace.before_load, before_store,\n    and after_store imports to report recent memory events.\n\nUniform args:\n  Place -u <key=value> or --uniform <key=value> after the component it configures.\n  Repeat the option to set more than one uniform. Legacy '?key=value' arguments remain supported.\n  i32 uniforms are unsigned; use i64 for signed integers.\n  Example: text/text-to-bmp.wasm -u cols=120 -u leading=24\n  Example: text/text-to-path-svg-dejavu-sans-mono.wasm -u width=900 -u height=400 -u font_size=48\n\nCapacity compatibility:\n  --capacities-must-fit rejects a connection between Content components when the producer's maximum output capacity exceeds the consumer's input capacity.\n\nComposition:\n  If a component exports tile_rgba32float_64x64, qip run composes a contiguous image stage block.\n  Input to that block must be BMP bytes and the block outputs BMP bytes.\n  Run stages may follow and will receive BMP bytes.\n\nExample:\n  echo '<svg width=\"32\" height=\"32\"><rect width=\"32\" height=\"32\" fill=\"#d52b1e\" /><rect x=\"13\" y=\"6\" width=\"6\" height=\"20\" fill=\"#ffffff\" /><rect x=\"6\" y=\"13\" width=\"20\" height=\"6\" fill=\"#ffffff\" /></svg>' | ./qip run -o out.ico image/svg+xml/svg-rasterize-to-bmp-b8g8r8a8-srgb.wasm image/bmp/bmp-double.wasm image/bmp/bmp-to-ico.wasm"
-const helpDryRun = `Usage: qip [host ...] dry run [-v] [-i <input>] [-F <name=value> ...] [--timeout-ms <ms>] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ...
+const helpRun = "Usage: qip run [-v] [-i <input>] [-F <name=value> ...] [-o <output file or ->] [--trace-with <application/wasm component>] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ...\n\nQIP component contracts:\n  Run mode:\n    - Exports render(input_size) -> i64, input_ptr, and input_utf8_cap or input_bytes_cap\n    - render returns the output pointer and size, or recoverable rejection\n    - Exports output_utf8_cap or output_bytes_cap\n    - Optional uniforms: uniform_set_<key>(value)\n  Image mode:\n    - Exports tile_rgba32float_64x64, input_ptr, input_bytes_cap\n    - Optional: uniform_set_width_and_height, calculate_halo_px\n\nInput:\n  - Use -i <path> for one raw input, or repeat -F to construct multipart/form-data.\n  - -F name=value adds a UTF-8 field. -F name=@path uploads file bytes with a filename.\n  - -F name=<path sends file bytes as a text field without a filename.\n  - -F name=@- or name=<- reads one field from stdin; TUI mode does not allow either.\n  - With -i, typed -F file parts build multipart/related instead; see Related input below.\n  - A run still requires at least one component.\n\nOutput:\n  - Default output is stdout.\n  - Use -o <path> to write to a file.\n  - If -o ends with .png/.jpg/.jpeg/.bmp and pipeline output is an image,\n    qip re-encodes to the requested output image format.\n\nModule policy:\n  - Modules containing memory.grow are rejected.\n  - --max-memory rejects modules whose declared memory minimum or maximum exceeds the byte cap.\n    A module with memory but no declared maximum is rejected when this flag is set.\n\nTracing:\n  - --trace-with runs a Wasm-to-Wasm instrumentation component after a trap,\n    then retries the failing module with qip_trace.before_load, before_store,\n    and after_store imports to report recent memory events.\n\nUniform args:\n  Place -u <key=value> or --uniform <key=value> after the component it configures.\n  Repeat the option to set more than one uniform. Legacy '?key=value' arguments remain supported.\n  i32 uniforms are unsigned; use i64 for signed integers.\n  Example: text/text-to-bmp.wasm -u cols=120 -u leading=24\n  Example: text/text-to-path-svg-dejavu-sans-mono.wasm -u width=900 -u height=400 -u font_size=48\n\nCapacity compatibility:\n  --capacities-must-fit rejects a connection between Content components when the producer's maximum output capacity exceeds the consumer's input capacity.\n\nComposition:\n  If a component exports tile_rgba32float_64x64, qip run composes a contiguous image stage block.\n  Input to that block must be BMP bytes and the block outputs BMP bytes.\n  Run stages may follow and will receive BMP bytes.\n\nExample:\n  echo '<svg width=\"32\" height=\"32\"><rect width=\"32\" height=\"32\" fill=\"#d52b1e\" /><rect x=\"13\" y=\"6\" width=\"6\" height=\"20\" fill=\"#ffffff\" /><rect x=\"6\" y=\"13\" width=\"20\" height=\"6\" fill=\"#ffffff\" /></svg>' | ./qip run -o out.ico image/svg+xml/svg-rasterize-to-bmp-b8g8r8a8-srgb.wasm image/bmp/bmp-double.wasm image/bmp/bmp-to-ico.wasm"
+const helpDryRun = `Usage: qip [host ...] dry run [-v] [-i <input>] [-F <name=value> ...] [--max-memory <bytes>] [--capacities-must-fit] <QIP component URL or file> [-u <key=value> ...] ...
 
 Validates and describes the same prepared pipeline as qip run without reading
 raw or multipart input, calling render, or writing output. A compatible plan exits 0. Invalid
@@ -437,7 +434,6 @@ func runCmd(args []string) {
 	opts := config.opts
 	inputPath := config.inputPath
 	outputPath := config.outputPath
-	timeoutMS := config.timeoutMS
 	componentInvocations := config.componentInvocations
 
 	var input []byte
@@ -486,8 +482,6 @@ func runCmd(args []string) {
 	}()
 
 	execCtx := context.Background()
-	execCtx, cancel := wasmruntime.WithExecutionTimeout(execCtx, time.Duration(timeoutMS)*time.Millisecond)
-	defer cancel()
 
 	if inputPath != "" && len(config.formValues) > 0 {
 		declared, typeErr := declaredRelatedTypeForInvocations(execCtx, componentInvocations, opts)
@@ -532,7 +526,6 @@ type runCommandConfig struct {
 	inputPath            string
 	formValues           formAssignmentList
 	outputPath           string
-	timeoutMS            int
 	componentInvocations []ComponentInvocation
 }
 
@@ -543,7 +536,6 @@ func parseRunCommandArgs(args []string, commandName string) (runCommandConfig, e
 			trustFirstStageContent: true,
 		},
 		outputPath: "-",
-		timeoutMS:  5000,
 	}
 	config.opts.hosts = activeComponentHosts
 	fs := flag.NewFlagSet(commandName, flag.ContinueOnError)
@@ -557,7 +549,6 @@ func parseRunCommandArgs(args []string, commandName string) (runCommandConfig, e
 	fs.Var(&config.formValues, "form", "multipart form field <name=value>, <name=@path>, or <name=<path>")
 	fs.StringVar(&config.outputPath, "o", "-", "output file path ('-' for stdout)")
 	fs.StringVar(&config.outputPath, "output", "-", "output file path ('-' for stdout)")
-	fs.IntVar(&config.timeoutMS, "timeout-ms", config.timeoutMS, "per-run timeout in milliseconds")
 	fs.StringVar(&config.opts.traceWith, "trace-with", "", "application/wasm component used to instrument a module after a trap")
 	fs.Uint64Var(&maxMemoryBytes, "max-memory", 0, "reject modules whose declared memory exceeds this byte cap")
 	fs.BoolVar(&config.opts.capacitiesMustFit, "capacities-must-fit", false, "require each Content output capacity to fit the next Content input capacity")
@@ -593,9 +584,6 @@ func parseRunCommandArgs(args []string, commandName string) (runCommandConfig, e
 			return runCommandConfig{}, errors.New(usageTUI)
 		}
 		return runCommandConfig{}, errors.New(usageRun)
-	}
-	if config.timeoutMS <= 0 {
-		return runCommandConfig{}, fmt.Errorf("Invalid timeout-ms: %d", config.timeoutMS)
 	}
 	config.componentInvocations = invocations
 	return config, nil
@@ -659,7 +647,6 @@ func benchCmd(args []string) {
 	var formValues formAssignmentList
 	benchRuns := 1000
 	benchtimeStr := ""
-	timeoutMS := 250
 	var maxMemoryBytes uint64
 	var compareNode bool
 
@@ -671,7 +658,6 @@ func benchCmd(args []string) {
 	fs.IntVar(&benchRuns, "r", benchRuns, "benchmark runs per module")
 	fs.StringVar(&benchtimeStr, "benchtime", benchtimeStr, "target measured time per module (e.g. 3s)")
 	fs.BoolVar(&compareNode, "node", false, "also benchmark reused Content instances with Node.js/V8")
-	fs.IntVar(&timeoutMS, "timeout-ms", timeoutMS, "per-run timeout in milliseconds")
 	fs.Uint64Var(&maxMemoryBytes, "max-memory", 0, "reject modules whose declared memory exceeds this byte cap")
 
 	if err := fs.Parse(normalizeBenchArgs(args)); err != nil {
@@ -695,9 +681,6 @@ func benchCmd(args []string) {
 	}
 	if benchRuns <= 0 {
 		gameOver("Invalid benchmark runs: %d", benchRuns)
-	}
-	if timeoutMS <= 0 {
-		gameOver("Invalid timeout-ms: %d", timeoutMS)
 	}
 	var benchtime time.Duration
 	if benchtimeStr != "" {
@@ -802,17 +785,16 @@ func benchCmd(args []string) {
 		}
 	}
 
-	perRunTimeout := time.Duration(timeoutMS) * time.Millisecond
 	moduleInputCaps := make([]uint64, moduleCount)
 	moduleOutputCaps := make([]uint64, moduleCount)
-	firstSample, expected, err := runBenchSampleByKind(ctx, runtime, compiled[0], moduleKinds[0], inputBytes, opts, "bench-0-check", perRunTimeout)
+	firstSample, expected, err := runBenchSampleByKind(ctx, runtime, compiled[0], moduleKinds[0], inputBytes, opts, "bench-0-check")
 	if err != nil {
 		gameOver("bench check failed for %s: %v", modules[0], err)
 	}
 	moduleInputCaps[0] = firstSample.inputCapBytes
 	moduleOutputCaps[0] = firstSample.outputCapBytes
 	for i := 1; i < moduleCount; i++ {
-		sample, output, err := runBenchSampleByKind(ctx, runtime, compiled[i], moduleKinds[i], inputBytes, opts, fmt.Sprintf("bench-%d-check", i), perRunTimeout)
+		sample, output, err := runBenchSampleByKind(ctx, runtime, compiled[i], moduleKinds[i], inputBytes, opts, fmt.Sprintf("bench-%d-check", i))
 		if err != nil {
 			gameOver("bench check failed for %s: %v", modules[i], err)
 		}
@@ -843,7 +825,6 @@ func benchCmd(args []string) {
 				inputBytes,
 				opts,
 				fmt.Sprintf("bench-%d-run-%d", moduleIndex, i),
-				perRunTimeout,
 			)
 			if err != nil {
 				gameOver("bench run failed for %s (run %d): %v", modules[moduleIndex], i+1, err)
@@ -909,8 +890,7 @@ func benchCmd(args []string) {
 	if benchtime > 0 {
 		fmt.Printf("  benchtime target: %s per module\n", benchtime)
 	}
-	fmt.Printf("  measured: %d runs/module\n", len(samples[0]))
-	fmt.Printf("  timeout:  %s per run\n\n", perRunTimeout)
+	fmt.Printf("  measured: %d runs/module\n\n", len(samples[0]))
 
 	for i := range moduleCount {
 		printBenchBenchmarkReport(
@@ -969,16 +949,8 @@ func runBenchSample(
 	inputBytes []byte,
 	opts options,
 	moduleName string,
-	timeout time.Duration,
 ) (benchSample, contentData, error) {
 	ctx := parent
-	cancel := func() {}
-	if timeout > 0 {
-		ctxWithTimeout, cancelWithTimeout := wasmruntime.WithExecutionTimeout(parent, timeout)
-		ctx = ctxWithTimeout
-		cancel = cancelWithTimeout
-	}
-	defer cancel()
 
 	exec, err := executeModuleWithInput(ctx, runtime, compiled, inputBytes, opts, moduleName, nil, "", opts.trustFirstStageContent)
 	if err != nil {
@@ -1003,13 +975,12 @@ func runBenchSampleByKind(
 	inputBytes []byte,
 	opts options,
 	moduleName string,
-	timeout time.Duration,
 ) (benchSample, contentData, error) {
 	switch kind {
 	case benchModuleKindRun:
-		return runBenchSample(parent, runtime, compiled, inputBytes, opts, moduleName, timeout)
+		return runBenchSample(parent, runtime, compiled, inputBytes, opts, moduleName)
 	case benchModuleKindTile:
-		return runBenchTileSample(parent, runtime, compiled, inputBytes, moduleName, timeout)
+		return runBenchTileSample(parent, runtime, compiled, inputBytes, moduleName)
 	default:
 		return benchSample{}, contentData{}, errors.New("unknown bench module kind")
 	}
@@ -1021,16 +992,8 @@ func runBenchTileSample(
 	compiled wazero.CompiledModule,
 	inputBytes []byte,
 	moduleName string,
-	timeout time.Duration,
 ) (benchSample, contentData, error) {
 	ctx := parent
-	cancel := func() {}
-	if timeout > 0 {
-		ctxWithTimeout, cancelWithTimeout := wasmruntime.WithExecutionTimeout(parent, timeout)
-		ctx = ctxWithTimeout
-		cancel = cancelWithTimeout
-	}
-	defer cancel()
 
 	inputRGBA, err := decodeBMP(inputBytes)
 	if err != nil {
@@ -1354,14 +1317,14 @@ func loadTileStage(ctx context.Context, mod api.Module) (tileStage, error) {
 	mem := mod.Memory()
 	inputPtrValue, ok, err := getExportedValue(ctx, mod, "input_ptr")
 	if err != nil {
-		return tileStage{}, wasmruntime.HumanizeExecutionError(ctx, err)
+		return tileStage{}, err
 	}
 	if !ok {
 		return tileStage{}, errors.New("Wasm module must export input_ptr() -> i32")
 	}
 	inputCap, ok, err := getExportedValue(ctx, mod, "input_bytes_cap")
 	if err != nil {
-		return tileStage{}, wasmruntime.HumanizeExecutionError(ctx, err)
+		return tileStage{}, err
 	}
 	if !ok {
 		return tileStage{}, errors.New("Wasm module must export input_bytes_cap() -> i32")
@@ -1508,7 +1471,7 @@ func runTileStages(ctx context.Context, stages []tileStage, inputRGBA *image.RGB
 						api.EncodeF32(float32(tileX)),
 						api.EncodeF32(float32(tileY)),
 					); err != nil {
-						return nil, nil, fmt.Errorf("Error running tile_rgba32float_64x64: %w", wasmruntime.HumanizeExecutionError(ctx, err))
+						return nil, nil, fmt.Errorf("Error running tile_rgba32float_64x64: %w", err)
 					}
 					tileOutBytes, ok := stage.mem.Read(stage.inputPtr, uint32(len(tileBytes)))
 					if !ok {
@@ -1623,7 +1586,7 @@ func runTileStages(ctx context.Context, stages []tileStage, inputRGBA *image.RGB
 						api.EncodeF32(float32(x)),
 						api.EncodeF32(float32(y)),
 					); err != nil {
-						return nil, nil, fmt.Errorf("Error running tile_rgba32float_64x64: %w", wasmruntime.HumanizeExecutionError(ctx, err))
+						return nil, nil, fmt.Errorf("Error running tile_rgba32float_64x64: %w", err)
 					}
 					tileOutBytes, ok := stage.mem.Read(stage.inputPtr, uint32(len(tileBytes)))
 					if !ok {
@@ -1838,7 +1801,6 @@ func imageCmd(args []string) {
 	}
 	var inputImagePath string
 	var outputImagePath string
-	timeoutMS := 4000
 	var maxMemoryBytes uint64
 	fs := flag.NewFlagSet("image", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -1847,7 +1809,6 @@ func imageCmd(args []string) {
 	fs.BoolVar(&imageVerbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&inputImagePath, "i", "", "input image path")
 	fs.StringVar(&outputImagePath, "o", "", "output image path")
-	fs.IntVar(&timeoutMS, "timeout-ms", timeoutMS, "module execution timeout in milliseconds")
 	fs.Uint64Var(&maxMemoryBytes, "max-memory", 0, "reject modules whose declared memory exceeds this byte cap")
 	if err := fs.Parse(normalizeImageArgs(args)); err != nil {
 		gameOver("%s %v", usageImage, err)
@@ -1860,9 +1821,6 @@ func imageCmd(args []string) {
 	}
 	if len(componentInvocations) == 0 || inputImagePath == "" || outputImagePath == "" {
 		gameOver(usageImage)
-	}
-	if timeoutMS <= 0 {
-		gameOver("Invalid timeout-ms: %d", timeoutMS)
 	}
 
 	moduleBodies := make([][]byte, len(componentInvocations))
@@ -1914,8 +1872,7 @@ func imageCmd(args []string) {
 		}
 	}()
 
-	execCtx, cancel := wasmruntime.WithExecutionTimeout(baseCtx, time.Duration(timeoutMS)*time.Millisecond)
-	defer cancel()
+	execCtx := baseCtx
 
 	r := wasmruntime.New(execCtx)
 	defer r.Close(baseCtx)
@@ -1971,7 +1928,6 @@ func normalizeRunArgs(args []string) []string {
 		"--form":       {},
 		"-o":           {},
 		"--output":     {},
-		"--timeout-ms": {},
 		"--trace-with": {},
 		"--max-memory": {},
 	}
@@ -1986,7 +1942,6 @@ func normalizeBenchArgs(args []string) []string {
 		"--form":       {},
 		"-r":           {},
 		"--benchtime":  {},
-		"--timeout-ms": {},
 		"--max-memory": {},
 	}
 	return qinternal.NormalizeFlagArgs(args, flagsWithValue)
@@ -1996,7 +1951,6 @@ func normalizeImageArgs(args []string) []string {
 	flagsWithValue := map[string]struct{}{
 		"-i":           {},
 		"-o":           {},
-		"--timeout-ms": {},
 		"--max-memory": {},
 	}
 	uniformFlags := map[string]struct{}{"-u": {}, "--uniform": {}}
@@ -2054,13 +2008,6 @@ func buildDevETag(sourceDigest [32]byte, recipeDigests [][32]byte) string {
 		_, _ = h.Write(digest[:])
 	}
 	return fmt.Sprintf("\"%x\"", h.Sum(nil))
-}
-
-func withExecutionTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if timeout <= 0 {
-		return ctx, func() {}
-	}
-	return wasmruntime.WithExecutionTimeout(ctx, timeout)
 }
 
 func routerResponseContentType(sourceMIME string, recipesApplied bool, output qinternal.Content, body []byte) string {
@@ -2172,12 +2119,12 @@ func inspectRunModuleOutputContract(
 	}
 
 	if _, ok, err := getExportedValue(ctx, mod, "output_utf8_cap"); err != nil {
-		return "", false, 0, false, wasmruntime.HumanizeExecutionError(ctx, err)
+		return "", false, 0, false, err
 	} else if ok {
 		return outputType, hasOutputType, dataEncodingUTF8, true, nil
 	}
 	if _, ok, err := getExportedValue(ctx, mod, "output_bytes_cap"); err != nil {
-		return "", false, 0, false, wasmruntime.HumanizeExecutionError(ctx, err)
+		return "", false, 0, false, err
 	} else if ok {
 		return outputType, hasOutputType, dataEncodingRaw, true, nil
 	}
