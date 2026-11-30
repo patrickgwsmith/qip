@@ -42,7 +42,7 @@ The host does not need to know how the component represents state internally or 
 
 The contract has two important properties:
 
-**Restorable.** `reveal_input()` produces valid input that a fresh instance of the same component artifact MUST accept. After a successful render, it restores equivalent observable state; before the first render, it provides valid default input for initialization.
+**Restorable.** After a successful render, `reveal_input()` produces input that a fresh instance of the same component artifact MUST accept, restoring equivalent observable state. Before the first render, it provides default input that a fresh instance MUST NOT trap on, though it MAY recoverably reject it.
 
 **Read-only.** `reveal_input()` MUST NOT change the component's committed state.
 
@@ -62,13 +62,13 @@ The export is optional. A component that exports it MUST also export `input_ptr(
 
 An inputless generator cannot export `reveal_input()` under this design. A generator that wants to reveal its state must accept input, including valid zero-length input if it wants to retain its inputless start behavior.
 
-`reveal_input()` makes the component's current state available as valid input at `input_ptr()` and returns its length in bytes.
+`reveal_input()` makes the component's current state available as well-formed input at `input_ptr()` and returns its length in bytes.
 
 The host does not need to know whether those bytes were already present, were maintained as working storage, or were materialized by the call.
 
 The length MUST be in `0..input_capacity`, inclusive. The bytes MUST obey the declared UTF-8 or arbitrary-byte input rule and any declared input content type.
 
-The returned bytes MUST be accepted as initial input by a fresh instance of the *same component artifact*. Its first `render(revealed_size)` MUST NOT recoverably reject those bytes.
+When `reveal_input()` runs after a successful render, the returned bytes MUST be accepted as initial input by a fresh instance of the *same component artifact*: its first `render(revealed_size)` MUST succeed. Default input revealed before the first render has a weaker rule, described in [Default Input](#default-input).
 
 The return value is an unsigned 32-bit size, not a pointer or a packed `render` result. No bit, including the high bit, signals an error.
 
@@ -90,7 +90,9 @@ q=&sort=relevance
 
 A host can use this input without first asking the component to render. It might inspect the fields, present native controls, modify documented editable values, and supply the resulting bytes to the first `render(input_size)`.
 
-Default input MUST use the component's input format, but it need not be accepted by `render`. For example, it may leave required fields empty for the user to fill in. A component whose default input can be rejected MUST reject it as an ordinary failure (see [Failures and errors](/docs/content-component#failures-and-errors)), not trap.
+Default input MUST use the component's input format, and `render` MUST NOT trap on it. `render` MAY return a recoverable failure (see [Failures and errors](/docs/content-component#failures-and-errors)) instead of output, for example because the default input leaves required fields empty for the user to fill in. After such a failure the instance remains usable under the usual rules for a rejected render: the host writes fresh input and calls `render` again.
+
+A component whose default input renders successfully lets a host show output immediately. A component whose default input is a template with required blanks lets a host discover the fields first. Both are valid; neither may trap.
 
 Calling `reveal_input()` before the first render does not initialize the component, render output, advance time, or otherwise advance its lifecycle. It only makes the input representation of its default state available.
 
@@ -250,13 +252,9 @@ Updates may affect what a later `reveal_input()` reveals. This proposal does not
 
 ## Restorable
 
-Bytes returned by `reveal_input()` MUST be accepted as initial input by a fresh instance of the same component artifact. Its first `render(revealed_size)` MUST succeed rather than recoverably reject those bytes.
+Bytes returned by `reveal_input()` after a successful render MUST be accepted as initial input by a fresh instance of the same component artifact. Its first `render(revealed_size)` MUST succeed rather than recoverably reject those bytes, and the fresh instance MUST then have equivalent observable state to the source instance at the reveal call.
 
-If `reveal_input()` ran after a successful render, the fresh instance MUST then
-have equivalent observable state to the source instance at the reveal call.
-If it ran before the source instance's first render, compare the two instances
-*after each has rendered the revealed default input* with the same initial
-uniforms. There is no rendered state to compare before initialization.
+Default input revealed before the first render MUST NOT make a fresh instance's first `render` trap, but that render MAY recoverably fail. When it succeeds, compare the two instances *after each has rendered the revealed default input* with the same initial uniforms. There is no rendered state to compare before initialization. When it fails, both instances fail the same way, since QIP execution is deterministic.
 
 Equivalence includes subsequent rendered output and the behavior of later updates for the same future inputs. It does not require identical private memory, pointer values, caches, data structures, or other implementation details.
 
@@ -302,7 +300,7 @@ present host-native controls
 edit documented input fields
 
 write edited input at input_ptr
-render(edited_input_size)
+render(edited_input_size)                 # MUST NOT trap; MAY fail recoverably
 ```
 
 The host checks input capacity and UTF-8 rules as it does for ordinary Content input. It treats revealed bytes as component input when storing or transmitting them.
@@ -382,6 +380,6 @@ Do not export `reveal_input()` merely because a component accepts input.
 
 A Markdown renderer, image decoder, PDF viewer, image cropper, or similar Content component may already receive everything it needs as host-owned source input. If the host can retain those bytes directly, revealing them again provides little value.
 
-Avoid `reveal_input()` when the component cannot represent its default state as valid bounded input, when its complete restorable state cannot fit within its declared input capacity, or when restoration requires host resources not represented by its input.
+Avoid `reveal_input()` when the component cannot represent its default state as well-formed bounded input, when its complete restorable state cannot fit within its declared input capacity, or when restoration requires host resources not represented by its input.
 
 Use an application-level persistence format when state must survive changes to the component artifact or be interpreted independently of it.
