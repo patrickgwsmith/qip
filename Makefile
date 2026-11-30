@@ -487,7 +487,7 @@ gui/colosseum.wasm: ZIG_WASM_MAX_MEMORY = 16777216
 gui/hovercraftsman.wasm: ZIG_WASM_MAX_MEMORY = 8388608
 # The persistent RGB float framebuffer (6.5 MB) and the KTX2 output (2.2 MB).
 gui/flurry.wasm: ZIG_WASM_MAX_MEMORY = 16777216
-gui/colosseum.wasm gui/highway-chase.wasm gui/hovercraftsman.wasm gui/rotunda.wasm gui/side-scroller-platformer.wasm gui/spreadsheet.wasm: gui/%.wasm: gui/%.zig image/lib/ktx2-rgba8-srgb.zig
+gui/colosseum.wasm gui/highway-chase.wasm gui/hovercraftsman.wasm gui/rotunda.wasm gui/side-scroller-platformer.wasm: gui/%.wasm: gui/%.zig image/lib/ktx2-rgba8-srgb.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba8_srgb -Mroot=$< -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -femit-bin=$@
 
 gui/gameboy-camera.wasm gui/liars-dice.wasm gui/macos9-desktop.wasm gui/macosx-leopard-desktop.wasm gui/org_planner.wasm gui/peon-gold.wasm gui/vertical-shooter.wasm gui/windows95-desktop.wasm: gui/%.wasm: gui/%.zig image/lib/ktx2-rgba8-srgb.zig
@@ -504,6 +504,19 @@ gui/sqlite-explorer.wasm: gui/sqlite-explorer.zig application/vnd.sqlite3/lib/sq
 TEXTEDIT_MODULES = -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Minter_regular=text/lib/inter_display_latin_paths.zig -Mjetbrains_mono=text/lib/jetbrains_mono_2_304_regular_latin_paths.zig
 gui/textedit.wasm: gui/textedit.zig gui/assets/textedit-tiger-buttons.zig image/lib/ktx2-rgba8-srgb.zig text/lib/inter_display_latin_paths.zig text/lib/jetbrains_mono_2_304_regular_latin_paths.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba8_srgb --dep inter_regular --dep jetbrains_mono -Mroot=gui/textedit.zig $(TEXTEDIT_MODULES) -femit-bin=$@
+
+# The spreadsheet draws its 2x frame (4 MB) with Inter Display regular and
+# bold outlines, and keeps twelve undo and twelve redo snapshots of the sheet.
+SPREADSHEET_MODULES = -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Minter_regular=text/lib/inter_display_latin_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_paths.zig
+gui/spreadsheet.wasm: ZIG_WASM_MAX_MEMORY = 16777216
+gui/spreadsheet.wasm: gui/spreadsheet.zig image/lib/ktx2-rgba8-srgb.zig text/lib/inter_display_latin_paths.zig text/lib/inter_display_bold_latin_paths.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba8_srgb --dep inter_regular --dep inter_bold -Mroot=gui/spreadsheet.zig $(SPREADSHEET_MODULES) -femit-bin=$@
+
+# The same spreadsheet written as SVG. It only needs the Inter metrics, so the
+# glyph outlines and the KTX2 writer are left out of the build.
+gui/spreadsheet-svg.wasm: ZIG_WASM_MAX_MEMORY = 8388608
+gui/spreadsheet-svg.wasm: gui/spreadsheet-svg.zig gui/spreadsheet.zig text/lib/inter_display_latin_paths.zig text/lib/inter_display_bold_latin_paths.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep inter_regular --dep inter_bold -Mroot=gui/spreadsheet-svg.zig -Minter_regular=text/lib/inter_display_latin_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_paths.zig -femit-bin=$@
 
 # These GUI components draw their text from Inter Display outlines.
 GUI_INTER_MODULES = -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Minter_regular=text/lib/inter_display_latin_paths.zig
@@ -1487,6 +1500,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/calculator-snake-interactive.mjs
 	node --test test/fixed-timestep-simulator.mjs
 	node --test test/spreadsheet-platformer-update.mjs
+	node --test test/spreadsheet-svg.mjs
 	node --test test/highway-chase.mjs
 	node --test test/rotunda.mjs
 	node --test test/colosseum.mjs
@@ -1815,6 +1829,10 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep sqlite --dep jetbrains_mono --dep inter_regular -Mroot="$$f" $(SQLITE_EXPLORER_MODULES) || status=1; \
 		elif [ "$$f" = "gui/mandelbrot.zig" ] || [ "$$f" = "gui/ps2-menu.zig" ] || [ "$$f" = "gui/xbox-dashboard.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep inter_regular -Mroot="$$f" $(GUI_INTER_MODULES) || status=1; \
+		elif [ "$$f" = "gui/spreadsheet.zig" ]; then \
+			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep inter_regular --dep inter_bold -Mroot="$$f" $(SPREADSHEET_MODULES) || status=1; \
+		elif [ "$$f" = "gui/spreadsheet-svg.zig" ]; then \
+			echo "  (covered by gui/spreadsheet.zig and test/spreadsheet-svg.mjs)"; \
 		elif [ "$$f" = "gui/textedit.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep inter_regular --dep jetbrains_mono -Mroot="$$f" $(TEXTEDIT_MODULES) || status=1; \
 		elif [ "$$f" = "gui/macintosh-1bit.zig" ]; then \
@@ -1837,7 +1855,7 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba32float --dep ktx2_rgba32float_display_p3_linear --dep ktx2_rgba32float_display_p3 -Mroot="$$f" -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig -Mktx2_rgba32float_display_p3_linear=image/lib/ktx2-rgba32float-display-p3-linear.zig --dep ktx2_rgba32float_display_p3_linear -Mktx2_rgba32float_display_p3=image/lib/ktx2-rgba32float-display-p3.zig || status=1; \
 		elif [ "$$f" = "image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-b8g8r8a8-srgb.zig" ] || [ "$$f" = "image/ktx2/ktx2-b8g8r8a8-srgb-to-bmp-b8g8r8a8-srgb.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_bgra8_srgb -Mroot="$$f" -Mktx2_bgra8_srgb=image/lib/ktx2-bgra8-srgb.zig || status=1; \
-		elif [ "$$f" = "image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-r8g8b8a8-srgb.zig" ] || [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-to-bmp-b8g8r8a8-srgb.zig" ] || [ "$$f" = "gui/gameboy-camera.zig" ] || [ "$$f" = "gui/gif-player.zig" ] || [ "$$f" = "gui/god-rays-optimized.zig" ] || [ "$$f" = "gui/god-rays.zig" ] || [ "$$f" = "gui/tic-tac-toe-sun-moon.zig" ] || [ "$$f" = "gui/browser-security.zig" ] || [ "$$f" = "gui/calculator.zig" ] || [ "$$f" = "gui/chronograph.zig" ] || [ "$$f" = "gui/dock-magnification.zig" ] || [ "$$f" = "gui/flurry.zig" ] || [ "$$f" = "gui/formula-1-map.zig" ] || [ "$$f" = "gui/graph-calculator.zig" ] || [ "$$f" = "gui/ieee-754-floats.zig" ] || [ "$$f" = "gui/layout-systems.zig" ] || [ "$$f" = "gui/moon-phases.zig" ] || [ "$$f" = "gui/openai-anthropic-arr.zig" ] || [ "$$f" = "gui/page-load-waterfall.zig" ] || [ "$$f" = "gui/paint.zig" ] || [ "$$f" = "gui/perlin-noise.zig" ] || [ "$$f" = "gui/photo-light-table.zig" ] || [ "$$f" = "gui/render-counts.zig" ] || [ "$$f" = "gui/shadow-rendering.zig" ] || [ "$$f" = "gui/shutterstock-earnings.zig" ] || [ "$$f" = "gui/side-scroller-platformer.zig" ] || [ "$$f" = "gui/snake.zig" ] || [ "$$f" = "gui/spreadsheet.zig" ] || [ "$$f" = "gui/sudoku.zig" ] || [ "$$f" = "gui/tetris.zig" ] || [ "$$f" = "gui/tile-world-12x12.zig" ] || [ "$$f" = "gui/web-mechanics.zig" ] || [ "$$f" = "gui/webos-card-view.zig" ]; then \
+		elif [ "$$f" = "image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-r8g8b8a8-srgb.zig" ] || [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-to-bmp-b8g8r8a8-srgb.zig" ] || [ "$$f" = "gui/gameboy-camera.zig" ] || [ "$$f" = "gui/gif-player.zig" ] || [ "$$f" = "gui/god-rays-optimized.zig" ] || [ "$$f" = "gui/god-rays.zig" ] || [ "$$f" = "gui/tic-tac-toe-sun-moon.zig" ] || [ "$$f" = "gui/browser-security.zig" ] || [ "$$f" = "gui/calculator.zig" ] || [ "$$f" = "gui/chronograph.zig" ] || [ "$$f" = "gui/dock-magnification.zig" ] || [ "$$f" = "gui/flurry.zig" ] || [ "$$f" = "gui/formula-1-map.zig" ] || [ "$$f" = "gui/graph-calculator.zig" ] || [ "$$f" = "gui/ieee-754-floats.zig" ] || [ "$$f" = "gui/layout-systems.zig" ] || [ "$$f" = "gui/moon-phases.zig" ] || [ "$$f" = "gui/openai-anthropic-arr.zig" ] || [ "$$f" = "gui/page-load-waterfall.zig" ] || [ "$$f" = "gui/paint.zig" ] || [ "$$f" = "gui/perlin-noise.zig" ] || [ "$$f" = "gui/photo-light-table.zig" ] || [ "$$f" = "gui/render-counts.zig" ] || [ "$$f" = "gui/shadow-rendering.zig" ] || [ "$$f" = "gui/shutterstock-earnings.zig" ] || [ "$$f" = "gui/side-scroller-platformer.zig" ] || [ "$$f" = "gui/snake.zig" ] || [ "$$f" = "gui/sudoku.zig" ] || [ "$$f" = "gui/tetris.zig" ] || [ "$$f" = "gui/tile-world-12x12.zig" ] || [ "$$f" = "gui/web-mechanics.zig" ] || [ "$$f" = "gui/webos-card-view.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
 		elif [ "$$f" = "gui/cover-flow.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep inter_regular --dep inter_bold -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Minter_regular=text/lib/inter_display_latin_packed_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_packed_paths.zig || status=1; \

@@ -38,7 +38,7 @@ test("spreadsheet schedules caret updates and presents them separately", () => {
   const sheet = instantiate(spreadsheetWasm);
   assertUpdateKTX2ABI(sheet);
   const size = qipRenderSize(sheet, 0);
-  assert.equal(size, 224 + 375 * 667 * 4);
+  assert.equal(size, 224 + 750 * 1334 * 4);
   const initial = digestOutput(sheet, size);
 
   sheet.begin_update_at(1n);
