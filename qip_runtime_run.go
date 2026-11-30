@@ -568,13 +568,17 @@ func memorySizeBytes(mem api.Memory) uint64 {
 
 // describeInputOffset locates a rejected input offset for people reading the error. For WARC input
 // it names the enclosing record's target URI, because offsets into a whole-site archive are otherwise
-// hard to trace back to a page. For text it quotes the surrounding line. It returns "" when neither
+// hard to trace back to a page. For Wasm input it names the enclosing function. For text it quotes
+// the surrounding line. It returns "" when none
 // applies, such as for binary input.
 func describeInputOffset(input []byte, offset int, contentType string) string {
 	if offset < 0 || offset > len(input) {
 		return ""
 	}
 	var b strings.Builder
+	if mediaTypeEssence(contentType) == "application/wasm" {
+		return describeWasmOffset(input, offset)
+	}
 	if mediaTypeEssence(contentType) == "application/warc" {
 		if target := warcTargetURIBefore(input, offset); target != "" {
 			fmt.Fprintf(&b, " in WARC record %s", target)

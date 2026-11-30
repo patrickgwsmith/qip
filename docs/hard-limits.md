@@ -160,6 +160,12 @@ constant, local, global, or computed value. A countdown test with `i32.eqz` is
 also valid. The exit can branch out of the loop, return from the function, or
 pass through blocks whose paths all leave the loop or function.
 
+Two other writes to the counter are allowed. The first is a write that is
+followed at once by a branch out of the loop or a return. The second is a copy
+from a local that the previous test proved equal to the counter, such as
+`if (t == i) i = t`. Neither write can change the value that the next
+iteration sees.
+
 Any other write to the candidate counter makes the proof fail. For example,
 `i = next_pos` can move the counter away from its limit. A `loop { br 0 }` has
 no counter or exit, so the checker rejects it. A correct loop can still fail

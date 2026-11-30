@@ -251,7 +251,15 @@ fn readFEImmediate(r: *Reader) Error!u32 {
 /// br_table reports the instruction first (imm = target count), then each
 /// target depth including the default. The final end closing the function
 /// is not reported.
+///
+/// A handler may also provide `fn onInstrOffset(h, offset: usize) void`. It
+/// is called before each opcode, with the opcode's byte offset in `body`, so
+/// a checker can report where it rejected. Handlers without it compile to
+/// the same code as before.
 pub fn walkFunctionBody(handler: anytype, body: []const u8) !void {
+    const Handler = @typeInfo(@TypeOf(handler)).pointer.child;
+    const wants_offset = @hasDecl(Handler, "onInstrOffset");
+
     var r = Reader.init(body);
 
     const local_decls = try r.readVarU32();
@@ -263,6 +271,7 @@ pub fn walkFunctionBody(handler: anytype, body: []const u8) !void {
 
     var depth: usize = 0;
     while (true) {
+        if (wants_offset) handler.onInstrOffset(r.off);
         const op = try r.readByte();
         var instr = Instr{ .op = op };
         switch (op) {

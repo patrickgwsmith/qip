@@ -129,6 +129,12 @@ type loopCounterEvidence struct {
 	// masked value). It cannot prove progress by itself, but it does not
 	// break monotonicity when the strict updates all increase.
 	weakInc bool
+	// partnerExit holds exit directions that count only while partner stays
+	// unwritten in the loop (see boundCandidate.partner). One partner per
+	// counter: later different partners are ignored.
+	partner     uint32
+	hasPartner  bool
+	partnerExit loopCounterDirection
 }
 
 type loopEvidence struct {
@@ -140,6 +146,14 @@ type loopEvidence struct {
 type controlFrame struct {
 	op      byte
 	loopIdx int
+	// mergeHi: derived facts recorded after this stamp miss some path into
+	// the frame's end (the earliest branch to it, an if's false edge, or the
+	// then-arm's jump past an else). hasMergeHi is false until one is seen.
+	mergeHi    int
+	hasMergeHi bool
+	// For an if: the stamp before its arms, and whether it has an else.
+	ifAt    int
+	hasElse bool
 	// pending holds exit candidates from conditional branches that target this
 	// frame's end. If the code after the end leaves the function, those
 	// branches were loop exits even though they never crossed a loop frame.
@@ -155,11 +169,54 @@ type instrTrace struct {
 type boundCandidate struct {
 	local     uint32
 	direction loopCounterDirection
+	// An exit test on local + partner (or local - partner) only bounds local
+	// when the loop never writes partner.
+	partner    uint32
+	hasPartner bool
 }
 
+// derivedUpdate records that a local holds a copy of src (dir 0) or a
+// monotonic step of it, as of instruction stamp at.
 type derivedUpdate struct {
 	src uint32
 	dir loopCounterDirection
+	at  int
+}
+
+// localPair names two locals known to hold equal values.
+type localPair struct {
+	a, b uint32
+}
+
+func (p localPair) matches(x, y uint32) bool {
+	return (p.a == x && p.b == y) || (p.a == y && p.b == x)
+}
+
+// detectLocalEquality matches a condition that compares two locals directly:
+// local.get A; local.get B; i32.eq/i32.ne/i64.eq/i64.ne. ne selects which
+// comparison to match. The two gets are complete operands because each
+// pushes one value and pops none.
+func detectLocalEquality(recent []instrTrace, ne bool) (localPair, bool) {
+	if len(recent) < 3 {
+		return localPair{}, false
+	}
+	op := recent[len(recent)-1].op
+	if ne {
+		if op != 0x47 && op != 0x52 {
+			return localPair{}, false
+		}
+	} else if op != 0x46 && op != 0x51 {
+		return localPair{}, false
+	}
+	a, ok := traceLocalGet(recent[len(recent)-3])
+	if !ok {
+		return localPair{}, false
+	}
+	b, ok := traceLocalGet(recent[len(recent)-2])
+	if !ok || a == b {
+		return localPair{}, false
+	}
+	return localPair{a: a, b: b}, true
 }
 
 func copySourceLocal(recent []instrTrace) (uint32, bool) {
@@ -550,6 +607,13 @@ func traceLocalGet(t instrTrace) (uint32, bool) {
 	return uint32(t.imm), true
 }
 
+func traceLocalTee(t instrTrace) (uint32, bool) {
+	if t.op != 0x22 || !t.hasImm || t.imm < 0 {
+		return 0, false
+	}
+	return uint32(t.imm), true
+}
+
 func traceConst(t instrTrace) (int64, bool) {
 	if (t.op != 0x41 && t.op != 0x42) || !t.hasImm { // i32.const, i64.const
 		return 0, false
@@ -673,7 +737,11 @@ func detectBoundCandidates(recent []instrTrace, branchBack bool) []boundCandidat
 		if branchBack {
 			return nil
 		}
+		// local.get X or local.tee X: either way the tested value is X.
 		if local, ok := traceLocalGet(prev); ok {
+			return []boundCandidate{{local: local, direction: loopCounterDec}}
+		}
+		if local, ok := traceLocalTee(prev); ok {
 			return []boundCandidate{{local: local, direction: loopCounterDec}}
 		}
 		return nil
@@ -712,25 +780,62 @@ func detectBoundCandidates(recent []instrTrace, branchBack bool) []boundCandidat
 		}
 	}
 
-	// Common bottom-tested shape after an update:
-	// local.get bound; local.get i; i32.const 1; i32.add; local.tee i; i32.ne
-	if len(recent) >= 6 && recent[len(recent)-2].op == 0x22 {
-		local := uint32(recent[len(recent)-2].imm)
-		if _, ok := traceLocalGet(recent[len(recent)-6]); ok {
-			if dir, ok := detectCounterUpdate(recent[:len(recent)-2], local); ok {
-				return []boundCandidate{{local: local, direction: dir}}
+	// Left operand as a sum of two locals, as in `while (i + len <= n)`:
+	// local.get i; local.get len; i32.add; local.get n; i32.gt_u.
+	if len(recent) >= 5 && traceSinglePushOperand(recent[len(recent)-2]) {
+		if sum, ok := detectLocalSum(recent[:len(recent)-2]); ok {
+			var out []boundCandidate
+			if rightLocal, ok := traceLocalGet(recent[len(recent)-2]); ok {
+				if r := oneSidedBoundCandidates(kind, rightLocal, true, branchBack); len(r) == 1 {
+					out = append(out, boundCandidate{local: rightLocal, direction: r[0].direction})
+				}
+			}
+			return append(out, sumCandidates(kind, sum, false, branchBack)...)
+		}
+	}
+	// The same sum kept in a temp: local.get i; local.get len; i32.add;
+	// local.tee t; local.get n; i32.gt_u.
+	if len(recent) >= 6 && traceSinglePushOperand(recent[len(recent)-2]) {
+		if t, ok := traceLocalTee(recent[len(recent)-3]); ok {
+			if sum, ok := detectLocalSum(recent[:len(recent)-3]); ok {
+				var out []boundCandidate
+				if rightLocal, ok := traceLocalGet(recent[len(recent)-2]); ok {
+					out = compareBoundCandidates(kind, t, rightLocal, branchBack)
+				} else {
+					out = oneSidedBoundCandidates(kind, t, false, branchBack)
+				}
+				return append(out, sumCandidates(kind, sum, false, branchBack)...)
 			}
 		}
 	}
-	// Equivalent bottom-tested shape with the updated counter on the left:
-	// local.get i; i32.const -1; i32.add; local.tee i; local.get bound; i32.gt_u
-	if len(recent) >= 6 && recent[len(recent)-3].op == 0x22 {
-		local := uint32(recent[len(recent)-3].imm)
-		if _, ok := traceLocalGet(recent[len(recent)-2]); ok {
-			if dir, ok := detectCounterUpdate(recent[:len(recent)-3], local); ok {
-				return []boundCandidate{{local: local, direction: dir}}
+
+	// A local.tee T ending an operand leaves T's new value as that operand,
+	// as in the bottom-tested shapes LLVM emits after an update:
+	//   local.get i; i32.const -1; i32.add; local.tee i; local.get bound; i32.gt_u
+	//   local.get bound; local.get i; i32.const 1; i32.add; local.tee i; i32.ne
+	if len(recent) >= 3 {
+		if t, ok := traceLocalTee(recent[len(recent)-3]); ok && traceSinglePushOperand(recent[len(recent)-2]) {
+			if rightLocal, ok := traceLocalGet(recent[len(recent)-2]); ok {
+				return compareBoundCandidates(kind, t, rightLocal, branchBack)
 			}
+			return oneSidedBoundCandidates(kind, t, false, branchBack)
 		}
+	}
+	if t, ok := traceLocalTee(prev); ok {
+		// The left operand is complete when the instruction before the right
+		// operand pushes one value and pops none.
+		if start, ok := operandStart(recent, len(recent)-2); ok && start >= 1 && traceSinglePushOperand(recent[start-1]) {
+			if leftLocal, ok := traceLocalGet(recent[start-1]); ok {
+				return compareBoundCandidates(kind, leftLocal, t, branchBack)
+			}
+			return oneSidedBoundCandidates(kind, t, true, branchBack)
+		}
+		// Whatever the left operand is, an ordered compare still bounds T
+		// from the right (see the one-sided fallback below).
+		if kind != cmpEq {
+			return oneSidedBoundCandidates(kind, t, true, branchBack)
+		}
+		return nil
 	}
 
 	// Right operand as a monotonic expression of a local: the three
@@ -753,6 +858,72 @@ func detectBoundCandidates(recent []instrTrace, branchBack bool) []boundCandidat
 		}
 	}
 	return nil
+}
+
+// detectConditionCandidates returns bound candidates for an if or br_if
+// condition. Besides the compares detectBoundCandidates matches, a bare
+// local.get X or local.tee X is the test X != 0; inverted it is X == 0, an
+// exit for a decreasing X, as in `while (n != 0) : (n -= 1)`. Not for
+// br_table, whose operand is an index.
+// localSum matches local.get A; local.get B; i32.add/i64.add (or sub) as one
+// operand. For add either local moves the sum the same way; for sub only A.
+type localSum struct {
+	a, b  uint32
+	isAdd bool
+}
+
+func detectLocalSum(recent []instrTrace) (localSum, bool) {
+	if len(recent) < 3 {
+		return localSum{}, false
+	}
+	op := recent[len(recent)-1].op
+	isAdd := op == 0x6a || op == 0x7c
+	isSub := op == 0x6b || op == 0x7d
+	if !isAdd && !isSub {
+		return localSum{}, false
+	}
+	a, ok := traceLocalGet(recent[len(recent)-3])
+	if !ok {
+		return localSum{}, false
+	}
+	b, ok := traceLocalGet(recent[len(recent)-2])
+	if !ok || a == b {
+		return localSum{}, false
+	}
+	return localSum{a: a, b: b, isAdd: isAdd}, true
+}
+
+// sumCandidates returns partnered candidates for a sum operand: each moving
+// local, provided the other stays unwritten in the loop.
+func sumCandidates(kind compareKind, sum localSum, onRight bool, branchBack bool) []boundCandidate {
+	var out []boundCandidate
+	if a := oneSidedBoundCandidates(kind, sum.a, onRight, branchBack); len(a) == 1 {
+		out = append(out, boundCandidate{local: sum.a, direction: a[0].direction, partner: sum.b, hasPartner: true})
+	}
+	if !sum.isAdd {
+		return out
+	}
+	if b := oneSidedBoundCandidates(kind, sum.b, onRight, branchBack); len(b) == 1 {
+		out = append(out, boundCandidate{local: sum.b, direction: b[0].direction, partner: sum.a, hasPartner: true})
+	}
+	return out
+}
+
+func detectConditionCandidates(recent []instrTrace, branchBack bool) []boundCandidate {
+	if len(recent) >= 1 {
+		last := recent[len(recent)-1]
+		local, ok := traceLocalGet(last)
+		if !ok {
+			local, ok = traceLocalTee(last)
+		}
+		if ok {
+			if branchBack {
+				return []boundCandidate{{local: local, direction: loopCounterDec}}
+			}
+			return nil
+		}
+	}
+	return detectBoundCandidates(recent, branchBack)
 }
 
 func oneSidedBoundCandidates(kind compareKind, local uint32, localOnRight bool, branchBack bool) []boundCandidate {
@@ -917,8 +1088,23 @@ func markLoopCounterExit(loop *loopEvidence, candidate boundCandidate) {
 		loop.counters = map[uint32]loopCounterEvidence{}
 	}
 	evidence := loop.counters[candidate.local]
-	evidence.exit |= candidate.direction
+	switch {
+	case !candidate.hasPartner:
+		evidence.exit |= candidate.direction
+	case !evidence.hasPartner:
+		evidence.partner, evidence.hasPartner = candidate.partner, true
+		evidence.partnerExit |= candidate.direction
+	case evidence.partner == candidate.partner:
+		evidence.partnerExit |= candidate.direction
+	}
 	loop.counters[candidate.local] = evidence
+}
+
+// loopLeavesLocalUnwritten reports whether the loop never writes the local:
+// no step, copy or taint recorded.
+func loopLeavesLocalUnwritten(loop loopEvidence, local uint32) bool {
+	e := loop.counters[local]
+	return e.update == 0 && !e.tainted && !e.weakInc
 }
 
 func loopHasBoundedCounter(loop loopEvidence) bool {
@@ -934,7 +1120,11 @@ func loopHasBoundedCounter(loop loopEvidence) bool {
 		if evidence.weakInc && evidence.update != loopCounterInc {
 			continue
 		}
-		if evidence.update&evidence.exit != 0 {
+		exits := evidence.exit
+		if evidence.hasPartner && loopLeavesLocalUnwritten(loop, evidence.partner) {
+			exits |= evidence.partnerExit
+		}
+		if evidence.update&exits != 0 {
 			return true
 		}
 	}
@@ -2134,6 +2324,52 @@ func parseFunctionBody(
 	// as in the itoa shape: local.tee T (i64.div_u (local.get X) (i64.const 10))
 	// ... local.set X (local.get T). The copy back closes the update on X.
 	derived := map[uint32]derivedUpdate{}
+	// lastWrite[X] is the stamp (ordinal + 1) of the last write to X. A
+	// derived fact is stale once its source is written again; merges drop
+	// facts some incoming path never recorded (dropFactsAfter).
+	lastWrite := map[uint32]int{}
+	derivedSource := func(t uint32) (derivedUpdate, bool) {
+		d, ok := derived[t]
+		if !ok || lastWrite[d.src] >= d.at {
+			return derivedUpdate{}, false
+		}
+		return d, true
+	}
+	dropFactsAfter := func(hi int) {
+		for t, d := range derived {
+			if d.at > hi {
+				delete(derived, t)
+			}
+		}
+	}
+	// A branch to a block or if end: facts recorded after it miss that path.
+	noteMergeEdge := func(depth uint32, stamp int) {
+		if int(depth) >= len(controlStack) {
+			return
+		}
+		target := &controlStack[len(controlStack)-1-int(depth)]
+		if target.op != 0x03 && (!target.hasMergeHi || stamp < target.mergeHi) {
+			target.mergeHi, target.hasMergeHi = stamp, true
+		}
+	}
+	// An exit test on t is also an exit test on the local t was derived
+	// from, as in `t = i + 1; if (t >= n) break; ...; i = t`: every step used
+	// is monotonic, so t moving toward the bound means its source does.
+	withDerivedSources := func(out []boundCandidate) []boundCandidate {
+		for _, c := range out {
+			if d, ok := derivedSource(c.local); ok {
+				out = append(out, boundCandidate{local: d.src, direction: c.direction, partner: c.partner, hasPartner: c.hasPartner})
+			}
+		}
+		return out
+	}
+	boundCandidates := func(branchBack bool) []boundCandidate {
+		return withDerivedSources(detectBoundCandidates(recent, branchBack))
+	}
+	// For the i32 condition of an if or br_if, which may be a bare local.
+	conditionCandidates := func(branchBack bool) []boundCandidate {
+		return withDerivedSources(detectConditionCandidates(recent, branchBack))
+	}
 	// smallNonneg[T] means local T holds a known non-negative narrow value,
 	// so x += T is a weak (non-taint) increase, as in i += 1 + len strides.
 	smallNonneg := map[uint32]bool{}
@@ -2160,6 +2396,13 @@ func parseFunctionBody(
 		}
 		markLoopCounterTaint(loops, controlStack, local)
 	}
+	// equal holds two locals known to be equal on the current straight-line
+	// path: the fall-through of br_if (a != b), or the body of if (a == b).
+	// Copying one into the other there is a no-op, as in the
+	// `t = max(i, n); if (t == i) { i = t; br out }` exit LLVM emits for a
+	// scan that shares its parent loop's cursor. Any control instruction or
+	// a write to either local ends the fact.
+	equal, hasEqual := localPair{}, false
 	exitInfo, err := computeBodyExit(body)
 	if err != nil {
 		return functionMetrics{}, nil, err
@@ -2221,6 +2464,40 @@ func parseFunctionBody(
 		default:
 			resolvePendingTaint(len(controlStack))
 		}
+		priorEqual, hadEqual := equal, hasEqual
+		switch op {
+		case 0x00, 0x02, 0x03, 0x04, 0x05, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f:
+			hasEqual = false
+		}
+		// Facts valid on every path so far are those recorded at or before
+		// this instruction's ordinal.
+		switch op {
+		case opLoop:
+			// A loop header also merges backedges the walk hasn't seen.
+			dropFactsAfter(0)
+		case opElse:
+			if len(controlStack) > 0 {
+				frame := &controlStack[len(controlStack)-1]
+				if !frame.hasMergeHi || ord < frame.mergeHi {
+					frame.mergeHi, frame.hasMergeHi = ord, true
+				}
+				frame.hasElse = true
+				dropFactsAfter(frame.ifAt)
+			}
+		case opEnd:
+			if len(controlStack) > 0 {
+				frame := controlStack[len(controlStack)-1]
+				if frame.op != opLoop {
+					hi, ok := frame.mergeHi, frame.hasMergeHi
+					if frame.op == opIf && !frame.hasElse && (!ok || frame.ifAt < hi) {
+						hi, ok = frame.ifAt, true
+					}
+					if ok {
+						dropFactsAfter(hi)
+					}
+				}
+			}
+		}
 
 		switch op {
 		case 0x00, 0x01, opElse, 0x0f, 0x1a, 0x1b:
@@ -2245,14 +2522,14 @@ func parseFunctionBody(
 				// The if body runs when the condition is true; if it leaves
 				// the function before other control flow, the condition was
 				// an exit test, as in: if (i >= n) return.
-				armed = detectBoundCandidates(recent, false)
+				armed = conditionCandidates(false)
 				// Must-exit generalizes that through nested control flow,
 				// and covers the inverse edge: an else arm that exits.
 				if exitInfo.mustExit[ord+1] {
-					applyArmedExits(loops, controlStack, detectBoundCandidates(recent, false))
+					applyArmedExits(loops, controlStack, conditionCandidates(false))
 				}
 				if exitInfo.elseExit[ord] {
-					applyArmedExits(loops, controlStack, detectBoundCandidates(recent, true))
+					applyArmedExits(loops, controlStack, conditionCandidates(true))
 				}
 			} else {
 				fm.ControlFlowOps++
@@ -2261,7 +2538,10 @@ func parseFunctionBody(
 			if op == opLoop {
 				loopIdx = addLoop()
 			}
-			controlStack = append(controlStack, controlFrame{op: op, loopIdx: loopIdx})
+			controlStack = append(controlStack, controlFrame{op: op, loopIdx: loopIdx, ifAt: ord})
+			if op == opIf {
+				equal, hasEqual = detectLocalEquality(recent, false)
+			}
 		case opEnd:
 			if len(controlStack) == 0 {
 				if r.remaining() != 0 {
@@ -2292,6 +2572,7 @@ func parseFunctionBody(
 			}
 			trace.imm = int64(depth)
 			trace.hasImm = true
+			noteMergeEdge(depth, ord)
 			// Frames above the target are left; the target and everything
 			// below it (a loop target continues) stay live.
 			resolvePendingTaint(max(len(controlStack)-int(depth), 0))
@@ -2309,9 +2590,10 @@ func parseFunctionBody(
 			}
 			trace.imm = int64(depth)
 			trace.hasImm = true
+			noteMergeEdge(depth, ord)
 			addBranch()
-			exitCandidates := detectBoundCandidates(recent, false)
-			continueCandidates := detectBoundCandidates(recent, true)
+			exitCandidates := conditionCandidates(false)
+			continueCandidates := conditionCandidates(true)
 			if isLoopTarget(controlStack, depth) {
 				addLoopBack()
 			}
@@ -2329,6 +2611,7 @@ func parseFunctionBody(
 			if exitInfo.mustExit[ord+1] {
 				applyArmedExits(loops, controlStack, continueCandidates)
 			}
+			equal, hasEqual = detectLocalEquality(recent, true)
 		case 0x0e:
 			targetCount, err := r.readVarU32()
 			if err != nil {
@@ -2337,8 +2620,8 @@ func parseFunctionBody(
 			trace.imm = int64(targetCount)
 			trace.hasImm = true
 			addBrTable(int(targetCount))
-			exitCandidates := detectBoundCandidates(recent, false)
-			continueCandidates := detectBoundCandidates(recent, true)
+			exitCandidates := boundCandidates(false)
+			continueCandidates := boundCandidates(true)
 			hasLoopTarget := false
 			for i := 0; i < int(targetCount); i++ {
 				depth, err := r.readVarU32()
@@ -2348,6 +2631,7 @@ func parseFunctionBody(
 				if isLoopTarget(controlStack, depth) {
 					hasLoopTarget = true
 				}
+				noteMergeEdge(depth, ord)
 				markBranchLoopEvidence(loops, controlStack, depth, exitCandidates, continueCandidates)
 			}
 			defaultDepth, err := r.readVarU32()
@@ -2357,6 +2641,7 @@ func parseFunctionBody(
 			if isLoopTarget(controlStack, defaultDepth) {
 				hasLoopTarget = true
 			}
+			noteMergeEdge(defaultDepth, ord)
 			markBranchLoopEvidence(loops, controlStack, defaultDepth, exitCandidates, continueCandidates)
 			if hasLoopTarget {
 				addLoopBack()
@@ -2422,33 +2707,62 @@ func parseFunctionBody(
 				fm.LocalOps++
 			}
 			if op == 0x21 || op == 0x22 {
+				// When every path from here leaves the function, the write
+				// can't reach another iteration of any loop, as in a parser
+				// storing its result and position before returning.
+				liveStack := controlStack
+				if exitInfo.mustExit[ord+1] {
+					liveStack = controlStack[:0]
+				}
 				newDerived, hasNewDerived := derivedUpdate{}, false
+				identity := false
 				if src, dir, ok := detectValueUpdate(recent); ok {
+					via, viaOK := derivedSource(src)
 					if src == idx {
-						markLoopCounterUpdate(loops, controlStack, idx, dir)
+						markLoopCounterUpdate(loops, liveStack, idx, dir)
+					} else if viaOK && via.src == idx && (via.dir == 0 || via.dir == dir) {
+						// A step of a copy of idx, as in `j = i; ...; i = j + 1`.
+						markLoopCounterUpdate(loops, liveStack, idx, dir)
 					} else {
-						taintWrite(op, idx)
+						if len(liveStack) != 0 {
+							taintWrite(op, idx)
+						}
 						newDerived, hasNewDerived = derivedUpdate{src: src, dir: dir}, true
 					}
 				} else if dir, weakStep, ok := detectFusedUpdate(recent, idx); ok {
 					if weakStep {
-						markLoopCounterWeakInc(loops, controlStack, idx)
+						markLoopCounterWeakInc(loops, liveStack, idx)
 					} else {
-						markLoopCounterUpdate(loops, controlStack, idx, dir)
+						markLoopCounterUpdate(loops, liveStack, idx, dir)
 					}
 				} else if detectNonnegLocalStep(recent, idx, smallNonneg) {
-					markLoopCounterWeakInc(loops, controlStack, idx)
+					markLoopCounterWeakInc(loops, liveStack, idx)
 				} else if from, ok := copySourceLocal(recent); ok {
-					if d, exists := derived[from]; exists && d.src == idx {
-						markLoopCounterUpdate(loops, controlStack, idx, d.dir)
+					if d, ok := derivedSource(from); ok && d.src == idx {
+						// Closes a step through a temp (dir 0 is a copy of a
+						// copy: no change, so no taint).
+						markLoopCounterUpdate(loops, liveStack, idx, d.dir)
+					} else if hadEqual && priorEqual.matches(from, idx) {
+						identity = true // the values are equal, so nothing changes
 					} else if from != idx {
-						taintWrite(op, idx)
+						if len(liveStack) != 0 {
+							taintWrite(op, idx)
+						}
+						newDerived, hasNewDerived = derivedUpdate{src: from}, true
 					}
 				} else {
-					taintWrite(op, idx)
+					if len(liveStack) != 0 {
+						taintWrite(op, idx)
+					}
 				}
+				// A real write to either local breaks the equality.
+				if !identity && hasEqual && (equal.a == idx || equal.b == idx) {
+					hasEqual = false
+				}
+				lastWrite[idx] = ord + 1
 				delete(derived, idx)
 				if hasNewDerived {
+					newDerived.at = ord + 1
 					derived[idx] = newDerived
 				}
 				smallNonneg[idx] = isSmallNonnegSource(recent)

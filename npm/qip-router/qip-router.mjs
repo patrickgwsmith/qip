@@ -147,6 +147,101 @@ function instantiateStage(spec, module) {
   };
 }
 
+// Names the function whose code body holds offset, for rejections from
+// components that take application/wasm, such as wasm-bounded-loops. Indices
+// count imported functions, as wasm-objdump and wasm-tools do, and a name
+// section adds the name. Matches describeWasmOffset in the Go CLI. Returns ""
+// when the offset is outside every body or the module doesn't parse.
+function describeWasmOffset(module, offset) {
+  let off = 8;
+  const byte = () => {
+    if (off >= module.length) throw new RangeError("malformed wasm");
+    return module[off++];
+  };
+  const uleb = () => {
+    let value = 0n;
+    for (let shift = 0n; shift < 64n; shift += 7n) {
+      const b = byte();
+      value |= BigInt(b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return Number(value);
+    }
+    throw new RangeError("malformed wasm");
+  };
+  const vec = () => {
+    const n = uleb();
+    if (n > module.length - off) throw new RangeError("malformed wasm");
+    const start = off;
+    off += n;
+    return [start, off];
+  };
+  const valType = () => {
+    const b = byte();
+    if (b === 0x63 || b === 0x64) uleb();
+  };
+  const limits = () => {
+    const flags = byte();
+    uleb();
+    if (flags & 1) uleb();
+  };
+  try {
+    if (module.length < 8 || module[0] !== 0 || module[1] !== 0x61 || module[2] !== 0x73 || module[3] !== 0x6d) return "";
+    let imported = 0;
+    let found = -1;
+    let names = null;
+    while (off < module.length) {
+      const id = byte();
+      const [start, end] = vec();
+      const next = end;
+      off = start;
+      if (id === 0) {
+        const [nameStart, nameEnd] = vec();
+        if (new TextDecoder().decode(module.subarray(nameStart, nameEnd)) === "name") {
+          names = new Map();
+          while (off < end) {
+            const sub = byte();
+            const [subStart, subEnd] = vec();
+            if (sub !== 1) continue;
+            off = subStart;
+            const count = uleb();
+            for (let i = 0; i < count && off < subEnd; i++) {
+              const index = uleb();
+              const [s, e] = vec();
+              names.set(index, new TextDecoder().decode(module.subarray(s, e)));
+            }
+            break;
+          }
+        }
+      } else if (id === 2) {
+        const count = uleb();
+        for (let i = 0; i < count; i++) {
+          vec();
+          vec();
+          const kind = byte();
+          if (kind === 0) { imported++; uleb(); }
+          else if (kind === 1) { valType(); limits(); }
+          else if (kind === 2) limits();
+          else if (kind === 3) { valType(); byte(); }
+          else if (kind === 4) { byte(); uleb(); }
+          else return "";
+        }
+      } else if (id === 10) {
+        const count = uleb();
+        for (let i = 0; i < count; i++) {
+          const [s, e] = vec();
+          if (offset >= s && offset < e) { found = i; break; }
+        }
+      }
+      off = next;
+    }
+    if (found < 0) return "";
+    const index = imported + found;
+    const name = names?.get(index);
+    return name ? ` in function ${index} $${name}` : ` in function ${index}`;
+  } catch {
+    return "";
+  }
+}
+
 function runStage(stage, input) {
   const { exports } = stage;
   const inputPointer = exportedValue(exports, "input_ptr");
@@ -169,9 +264,10 @@ function runStage(stage, input) {
     if (modes === 0) throw new Error(`${stage.label} rejected input`);
     const position = Math.floor(outputLength / modes);
     const mode = outputLength % modes;
+    const location = stage.inputType === "application/wasm" ? describeWasmOffset(input, position) : "";
     throw new Error(modes === 1
-      ? `${stage.label} rejected input at input offset ${position}`
-      : `${stage.label} rejected input at input offset ${position} with mode ${mode}`);
+      ? `${stage.label} rejected input at input offset ${position}${location}`
+      : `${stage.label} rejected input at input offset ${position} with mode ${mode}${location}`);
   }
   const outputPointer = Number((bits >> 32n) & 0x7fff_ffffn);
   const outputCapacity = exportedValue(exports, stage.outputCapName);

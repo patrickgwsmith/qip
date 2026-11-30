@@ -40,6 +40,23 @@ while (true) {
 
 Signed or unsigned comparisons, 32-bit or 64-bit counters, bounds held in locals, globals, or constants: all fine.
 
+These also pass, because the verifier follows the shapes the optimizer turns them into:
+
+```zig
+// count down to zero: `n -= 1` then `br_if` on n itself, or `eqz` straight
+// after the `local.tee` that wrote it
+while (n != 0) : (n -= 1) {}
+
+// lookahead: LLVM keeps i + 1 in a temp, tests the temp, then copies it back
+while (i + 1 < s.len) : (i += 1) {}
+
+// sliding window: exit tests i + needle.len, where needle.len never changes
+// inside the loop (if the loop also writes it, the test proves nothing)
+while (i + needle.len <= hay.len) : (i += 1) {}
+```
+
+The verifier also ignores writes to the cursor on a path that always leaves the function, such as a parser storing its position before it returns an error.
+
 ## Scanning: carry the length, never trust a sentinel
 
 A scan that only stops on a byte value has no visible bound. If the byte never appears, the loop walks memory forever.
@@ -99,9 +116,23 @@ while (i < m) : (i += 1) {
 }
 ```
 
-The natural fix — an inner `while (i < m and buf[i] != '\n') : (i += 1)` scan on the same cursor — looks provable but is not: LLVM canonicalizes the inner loop's exit into an `i = m` copy, which is exactly the kind of write the verifier must reject. Verified: it fails.
+This fails when `findLineEnd` stays a separate function. If LLVM inlines it, the call becomes the inner scan below and passes, but don't rely on inlining you don't control.
 
-What works is one flat loop and a mode flag. The cursor advances by exactly one everywhere, and the "where am I" state lives in a boolean instead of in a second loop:
+An inner scan on the same cursor passes:
+
+```zig
+// DO: the inner scan steps the outer loop's cursor by +1
+while (i < m) : (i += 1) {
+    if (buf[i] == '#') {
+        while (i < m and buf[i] != '\n') : (i += 1) {}
+        lines += 1;
+    }
+}
+```
+
+LLVM compiles the inner exit into a copy, `t = max(i, m); ... if (t == i) { i = t; break; }`. The verifier accepts that write because the test just before it proved `t == i`, so the copy does not change the cursor. Verified: it passes.
+
+A flat loop with a mode flag also works, and is the shape to reach for when the scan has more than one "where am I" state. The cursor advances by exactly one everywhere, and the state lives in a variable instead of in a second loop:
 
 ```zig
 // DO: single pass, single +1, a state flag instead of a nested scan
@@ -223,7 +254,13 @@ Pick the budget from the input shape — bytes processed, nodes allocated, pixel
 
 ## Checklist when a loop warns
 
-1. Run `wasm-bounded-loops.wasm` in the strict-tier pipeline.
+1. Run `wasm-bounded-loops.wasm` in the strict-tier pipeline. A rejection gives the input offset of the first loop it could not prove, and qip and both routers name the function that holds it:
+
+   ```text
+   rejected input at input offset 752 with mode 0 in function 7 $render
+   ```
+
+   The offset is the `loop` opcode's position in the module file, as `wasm-objdump -d` prints it. The function name needs a name section, so build without stripping symbols while you investigate. Mode 0 is an unproven loop. Mode 1 is a module the checker could not decode, reported at the start of the failing section or function body. Mode 2 means the module exceeded one of the checker's own limits on nesting, loops, counters or functions.
 2. Find the loop's cursor. If there is no local that bounds the loop, add one, usually fuel.
 3. Make every write to that cursor a constant step in one direction. Move other work to other locals.
 4. Put the cursor exit test in the loop condition. Compare it with a constant, a local set before the loop, or a global.
