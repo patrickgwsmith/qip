@@ -165,7 +165,7 @@ const Compiler = struct {
         if (c.node_of.get(@intFromPtr(v))) |i| return @intCast(i - 1);
         const i: u32 = @intCast(c.nodes.items.len);
         try c.nodes.append(c.alloc, .{});
-        try c.node_of.put(c.alloc, @intFromPtr(v), i + 1);
+        try c.node_of.put(c.st.alloc, @intFromPtr(v), i + 1);
         try c.work.append(c.alloc, v);
         return i;
     }
@@ -190,7 +190,7 @@ const Compiler = struct {
         const mark = c.st.scratch.end_index;
         defer c.st.scratch.end_index = mark;
         const scratch = c.st.scratch.allocator();
-        const head = try prog.appendRegex(c.alloc, scratch, &c.words, try js.compileRegex(scratch, pattern));
+        const head = try prog.appendRegex(c.alloc, scratch, &c.words, try js.compileRegex(c.st.scratch, pattern));
         const i = try c.regex_sources.id(c.alloc, pattern);
         try c.regexes.append(c.alloc, head);
         return i;
@@ -337,7 +337,7 @@ const Compiler = struct {
             n.dyn_ref = try c.nodeFor(try c.st.resolveRef(ref, info.base));
             // Dynamic only when the static target declares a $dynamicAnchor
             // of the same name, as in State.resolveDynamicRef.
-            const uri = try js.resolveUri(c.alloc, info.base, ref.string);
+            const uri = try js.resolveUri(c.st.alloc, info.base, ref.string);
             const parts = js.splitFragment(uri);
             if (parts.fragment.len > 0 and parts.fragment[0] != '/') {
                 const key = try std.mem.concat(c.alloc, u8, &.{ parts.base, "#", parts.fragment });
@@ -398,7 +398,9 @@ const Compiler = struct {
                 if (m.* != .number) return error.BadSchema;
                 // Past 37 significant digits the exact remainder would not
                 // fit in a u128.
-                if (js.decimal(m.number.text).digitCount() > 37) return error.Unsupported;
+                const d = js.decimal(m.number.text);
+                if (d.isZero() or m.number.text[0] == '-') return error.BadSchema;
+                if (d.digitCount() > 37) return error.Unsupported;
                 n.multiple_of = try c.number(m);
             }
             if (kw.@"maximum") |m| n.maximum = try c.number(m);
@@ -414,7 +416,8 @@ const Compiler = struct {
             if (kw.@"maxItems") |m| n.items_count.max_excl = (try countBounds(m)).max_excl;
             if (kw.@"minItems") |m| n.items_count.min = (try countBounds(m)).min;
             if (kw.@"uniqueItems") |u| {
-                if (u.* == .boolean and u.boolean) n.flags |= prog.F_UNIQUE;
+                if (u.* != .boolean) return error.BadSchema;
+                if (u.boolean) n.flags |= prog.F_UNIQUE;
             }
             if (kw.@"maxProperties") |m| n.props_count.max_excl = (try countBounds(m)).max_excl;
             if (kw.@"minProperties") |m| n.props_count.min = (try countBounds(m)).min;
@@ -463,7 +466,7 @@ const Compiler = struct {
         while (true) {
             while (c.work.pop()) |v| try c.compileNode(v);
             const before = c.nodes.items.len;
-            for (c.st.dynamic_anchors.items.items) |entry| {
+            for (c.st.dynamic_anchors.items[0..c.st.dynamic_anchors.len]) |entry| {
                 const hash = std.mem.indexOfScalar(u8, entry.key, '#') orelse continue;
                 const name = c.anchor_names.find(entry.key[hash + 1 ..]) orelse continue;
                 const resource = try c.resources.id(c.alloc, entry.key[0..hash]);
@@ -520,12 +523,12 @@ const Compiler = struct {
 
 fn typeMask(t: *const Value) Error!u32 {
     switch (t.*) {
-        .string => |name| return typeBit(name),
+        .string => |name| return try typeBit(name),
         .array => |names| {
             var mask: u32 = 0;
             for (names) |name| {
                 if (name != .string) return error.BadSchema;
-                mask |= typeBit(name.string);
+                mask |= try typeBit(name.string);
             }
             return mask;
         },
@@ -533,7 +536,7 @@ fn typeMask(t: *const Value) Error!u32 {
     }
 }
 
-fn typeBit(name: []const u8) u32 {
+fn typeBit(name: []const u8) Error!u32 {
     const table = .{
         .{ "null", prog.T_NULL },
         .{ "boolean", prog.T_BOOLEAN },
@@ -546,8 +549,8 @@ fn typeBit(name: []const u8) u32 {
     inline for (table) |entry| {
         if (std.mem.eql(u8, name, entry[0])) return entry[1];
     }
-    // An unknown type name matches nothing.
-    return 0;
+    // An unknown type name is a broken schema, not one that matches nothing.
+    return error.BadSchema;
 }
 
 // The integer bounds a count must fall in for a schema number used as a
@@ -712,9 +715,9 @@ fn compile(input: []const u8) Error!usize {
     arena_fba = std.heap.FixedBufferAllocator.init(&arena_buf);
     scratch_fba = std.heap.FixedBufferAllocator.init(&scratch_buf);
     const alloc = arena_fba.allocator();
-    const env = try js.parseEnvelope(alloc, scratch_fba.allocator(), input);
+    const env = try js.parseEnvelope(&arena_fba, &scratch_fba, input);
     if (env.instance != null) return error.InvalidEnvelope;
-    var st = js.State{ .alloc = alloc, .scratch = &scratch_fba };
+    var st = js.State{ .alloc = &arena_fba, .scratch = &scratch_fba };
     const root = try st.loadEnvelope(env);
     var c = Compiler{ .st = &st, .alloc = alloc };
     const root_idx = try c.run(root);

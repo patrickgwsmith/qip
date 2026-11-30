@@ -711,13 +711,18 @@ const packed_ranges: Packed = blk: {
     break :blk p;
 };
 
-pub fn isLetter(cp: u21) bool {
+pub noinline fn isLetter(cp: u21) bool {
     const plane = cp >> 16;
     if (plane >= plane_count) return false;
     const low: u16 = @truncate(cp);
     var lo = packed_ranges.starts[plane];
     var hi = packed_ranges.starts[plane + 1];
-    while (lo < hi) {
+    // Each turn narrows [lo, hi) by at least one, so after width turns it is
+    // empty; the step count bounds the loop for the bounded-loop checker.
+    const width = hi - lo;
+    var steps: usize = 0;
+    while (steps <= width) : (steps += 1) {
+        if (lo >= hi) return false;
         const mid = lo + (hi - lo) / 2;
         if (low < packed_ranges.ranges[mid][0]) {
             hi = mid;
@@ -725,7 +730,7 @@ pub fn isLetter(cp: u21) bool {
             lo = mid + 1;
         } else return true;
     }
-    return false;
+    @trap();
 }
 
 // The i-th range, read from the packed table, for code that expands

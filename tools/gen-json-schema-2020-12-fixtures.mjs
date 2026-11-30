@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Flattens the vendored JSON-Schema-Test-Suite (draft 2020-12, core tests
-// only, no optional/) into two fixtures:
+// only, no optional/), followed by this project's own cases in
+// compliance/json-schema-2020-12-supplement.json, into two fixtures:
 //
 //   compliance/json-schema-2020-12.fixtures.txt
 //     every group in the suite.
@@ -22,6 +23,18 @@
 //   schema                     next line: the group's schema
 //   valid <description>        next line: an instance that must be accepted
 //   invalid <description>      next line: an instance that must be rejected
+//   trap <description>         next line: an instance whose envelope must trap
+//
+// The supplement uses the suite's layout with three additions, because it
+// covers what the suite does not: inputs that must trap (a broken schema, a
+// regex syntax error, a number past the validator's limits), repeated object
+// keys and exponents too large for JSON.parse.
+//
+//   "trap": true               in place of "valid"
+//   "schemaText", "dataText"   raw JSON text, kept byte for byte, in place
+//                              of "schema" and "data"
+//   "remotes": [[uri, doc]]    the group's remote documents, in this order,
+//                              in place of the ones found under remotes/
 //
 // Remotes come from the suite's remotes/ folder, served by the suite's
 // convention at http://localhost:1234/. Each group lists only the remotes its
@@ -38,6 +51,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const suiteDir = path.join(root, "compliance/json-schema-test-suite");
 const testsDir = path.join(suiteDir, "tests/draft2020-12");
 const remotesDir = path.join(suiteDir, "remotes");
+const supplementPath = path.join(root, "compliance/json-schema-2020-12-supplement.json");
 const outPath = path.join(root, "compliance/json-schema-2020-12.fixtures.txt");
 const subsetOutPath = path.join(root, "compliance/json-schema-2020-12-interoperable-regex.fixtures.txt");
 const metaSchemaDir = path.join(root, "application/json/lib/json-schema-2020-12");
@@ -271,24 +285,60 @@ for (const name of fs.readdirSync(metaSchemaDir).filter((n) => n.endsWith(".json
   }
 }
 
-function build(keepGroup) {
+// Raw JSON text from the supplement, checked to parse and to fit one line.
+function rawLine(text) {
+  JSON.parse(text);
+  if (/[\r\n]/.test(text)) throw new Error(`raw JSON contains a newline: ${text}`);
+  return text;
+}
+
+function supplementGroups() {
+  const name = path.basename(supplementPath);
+  return JSON.parse(fs.readFileSync(supplementPath, "utf8")).map((group) => {
+    const schemaText = "schemaText" in group ? rawLine(group.schemaText) : line(group.schema);
+    const tests = group.tests.map((test) => {
+      if (test.trap !== true && typeof test.valid !== "boolean") throw new Error(`${name}: ${test.description} needs valid or trap`);
+      const kind = test.trap === true ? "trap" : test.valid ? "valid" : "invalid";
+      return { kind, description: test.description, text: "dataText" in test ? rawLine(test.dataText) : line(test.data) };
+    });
+    const remotes = group.remotes ?? [];
+    return { name, description: group.description, schema: JSON.parse(schemaText), schemaText, remotes, tests };
+  });
+}
+
+function suiteGroups() {
   const files = fs.readdirSync(testsDir).filter((name) => name.endsWith(".json")).sort();
+  const out = [];
+  for (const name of files) {
+    for (const group of JSON.parse(fs.readFileSync(path.join(testsDir, name), "utf8"))) {
+      out.push({
+        name,
+        description: group.description,
+        schema: group.schema,
+        schemaText: line(group.schema),
+        remotes: remotesFor(group.schema),
+        tests: group.tests.map((test) => ({ kind: test.valid ? "valid" : "invalid", description: test.description, text: line(test.data) })),
+      });
+    }
+  }
+  return out;
+}
+
+const groups = [...suiteGroups(), ...supplementGroups()];
+
+function build(keepGroup) {
   const body = [];
   let cases = 0;
-  for (const name of files) {
-    const groups = JSON.parse(fs.readFileSync(path.join(testsDir, name), "utf8"));
-    for (const group of groups) {
-      const remotes = remotesFor(group.schema);
-      if (!keepGroup(group.schema, remotes)) continue;
-      body.push(`group ${name} ${oneLine(group.description)}`);
-      for (const [uri, doc] of remotes) {
-        body.push(`remote ${uri}`, line(doc));
-      }
-      body.push("schema", line(group.schema));
-      for (const test of group.tests) {
-        body.push(`${test.valid ? "valid" : "invalid"} ${oneLine(test.description)}`, line(test.data));
-        cases += 1;
-      }
+  for (const group of groups) {
+    if (!keepGroup(group.schema, group.remotes)) continue;
+    body.push(`group ${group.name} ${oneLine(group.description)}`);
+    for (const [uri, doc] of group.remotes) {
+      body.push(`remote ${uri}`, line(doc));
+    }
+    body.push("schema", group.schemaText);
+    for (const test of group.tests) {
+      body.push(`${test.kind} ${oneLine(test.description)}`, test.text);
+      cases += 1;
     }
   }
   return { cases, output: [`cases ${cases}`, ...body, ""].join("\n") };

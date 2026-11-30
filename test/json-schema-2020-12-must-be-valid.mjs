@@ -106,3 +106,103 @@ test("broken inputs and schemas trap rather than look like invalid instances", (
     assert.throws(() => validate(input), WebAssembly.RuntimeError, name);
   }
 });
+
+test("one instance rejects and then accepts again", () => {
+  const { exports } = new WebAssembly.Instance(module, {});
+  const run = (text) => {
+    const input = encoder.encode(text);
+    new Uint8Array(exports.memory.buffer, exports.input_ptr(), input.length).set(input);
+    return BigInt.asUintN(64, exports.render(input.length)) >> 63n === 0n;
+  };
+  const schema = '{"type": "object", "required": ["a"], "properties": {"a": {"pattern": "^x+$"}}}';
+  assert.equal(run(envelope({ schema, instance: '{"b": 1}' })), false);
+  assert.equal(run(envelope({ schema, instance: '{"a": "y"}' })), false);
+  assert.equal(run(envelope({ schema, instance: '{"a": "xx"}' })), true);
+});
+
+test("distinct patterns never share a compiled regex", () => {
+  // Over 1 MiB apart in the input, where an address-and-length cache key
+  // used to collide.
+  const pad = "x".repeat(0x100000);
+  const schema = `{"properties": {"x": {"pattern": "a"}, "pad": {"const": "${pad}"}, "y": {"pattern": "bb"}}}`;
+  assert.equal(validate(envelope({ schema, instance: '{"x": "a", "y": "a"}' })).accepted, false);
+  assert.equal(validate(envelope({ schema, instance: '{"x": "a", "y": "bb"}' })).accepted, true);
+});
+
+test("an object's repeated key counts its first value", () => {
+  assert.equal(check({ const: { a: 1 } }, '{"a": 1, "a": 2}').accepted, true);
+  assert.equal(validate(envelope({ schema: '{"const": {"a": 1, "a": 1}}', instance: '{"a": 1, "b": 999}' })).accepted, false);
+  assert.equal(check({ uniqueItems: true }, '[{"a": 1, "b": 999}, {"a": 1, "a": 1}]').accepted, true);
+  assert.equal(check({ uniqueItems: true }, '[{"a": 1}, {"a": 1, "a": 2}]').accepted, false);
+  assert.equal(validate(envelope({ schema: '{"type": "string", "type": "number"}', instance: '"s"' })).accepted, true);
+});
+
+test("a $schema may name a meta-schema later in schemas", () => {
+  const meta = '{"$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true}}';
+  const doc = '{"$schema": "https://ex/m", "minimum": 2}';
+  for (const schemas of [{ "https://ex/a": doc, "https://ex/m": meta }, { "https://ex/m": meta, "https://ex/a": doc }]) {
+    assert.equal(check({ $ref: "https://ex/a" }, "3", schemas).accepted, true);
+    assert.equal(check({ $ref: "https://ex/a" }, "1", schemas).accepted, false);
+  }
+});
+
+test("$dynamicRef does not use up the arena as it repeats", () => {
+  const schema = `{"allOf": [${Array(250000).fill("{}").join(",")}]}`;
+  const meta = '{"$ref": "https://json-schema.org/draft/2020-12/schema"}';
+  assert.equal(validate(envelope({ schema: meta, instance: schema })).accepted, true);
+});
+
+test("$dynamicRef percent-decodes its fragment like $ref", () => {
+  // #%61 is #a: the outermost $dynamicAnchor "a" in scope, root's, wins.
+  const schema = '{"$id": "https://ex/root", "$ref": "inner", "$defs": {"o": {"$dynamicAnchor": "a", "type": "string"}}}';
+  const schemas = { "https://ex/inner": '{"$id": "https://ex/inner", "$dynamicRef": "#%61", "$defs": {"d": {"$dynamicAnchor": "a", "type": "number"}}}' };
+  assert.equal(validate(envelope({ schema, instance: '"s"', schemas })).accepted, true);
+  assert.equal(validate(envelope({ schema, instance: "1", schemas })).accepted, false);
+});
+
+test("numbers with huge exponents trap instead of comparing inexactly", () => {
+  assert.equal(validate(envelope({ schema: '{"maximum": 1e999999999}', instance: "1e999999998" })).accepted, true);
+  assert.equal(validate(envelope({ schema: '{"maximum": 1e999999998}', instance: "1e999999999" })).accepted, false);
+  assert.equal(validate(envelope({ schema: '{"maximum": 1e999999999}', instance: "1e000000000999999999" })).accepted, true);
+  for (const [schema, instance] of [
+    ['{"maximum": 1e9999999999}', "1e10000000000"],
+    ['{"const": 1e1000000000}', "1e10000000000"],
+    ['{"multipleOf": 1e10000000000}', "1e9999999999"],
+  ]) {
+    assert.throws(() => validate(envelope({ schema, instance })), WebAssembly.RuntimeError, schema);
+  }
+});
+
+test("regex syntax errors and overflowing escapes trap", () => {
+  const patterns = [
+    "^a{4294967296}$", "^a{4294967297}$", "^a{1,4294967296}$", "^\\u{200041}$", "^\\u{110000}$",
+    "a**", "a+*", "a{1}{2}", "^*", "$+", "\\b*", "\\B?", "[\\d-z]", "[a-\\d]",
+  ];
+  for (const pattern of patterns) {
+    assert.throws(() => check({ pattern }, '"A"'), WebAssembly.RuntimeError, pattern);
+  }
+  assert.equal(check({ pattern: "^\\u{0000041}$" }, '"A"').accepted, true);
+  assert.equal(check({ pattern: "^\\uD800\\u{41}$" }, JSON.stringify("\uD800A")).accepted, true);
+  assert.equal(check({ pattern: "^(?:^)*a$" }, '"a"').accepted, true);
+  assert.equal(check({ pattern: "^[\\d-]+$" }, '"1-2"').accepted, true);
+  assert.equal(check({ pattern: "^a*?b+?$" }, '"aab"').accepted, true);
+});
+
+test("keyword values the specification forbids trap", () => {
+  const traps = [
+    [{ multipleOf: 0 }, "0"],
+    [{ multipleOf: -2 }, "4"],
+    [{ type: "strng" }, '"s"'],
+    [{ type: ["string", "nothing"] }, '"s"'],
+    [{ uniqueItems: "yes" }, "[1, 1]"],
+    [{ $ref: "#/$defs/a/+0" , $defs: { a: [true] } }, "1"],
+    [{ $ref: "#/$defs/a/00", $defs: { a: [true] } }, "1"],
+    [{ $ref: "#/$defs/a%+1", $defs: { a: true } }, "1"],
+    [{ $ref: "#/$defs/a%4", $defs: { a: true } }, "1"],
+  ];
+  for (const [schema, instance] of traps) {
+    assert.throws(() => check(schema, instance), WebAssembly.RuntimeError, JSON.stringify(schema));
+  }
+  assert.equal(check({ $ref: "#/$defs/a/0", $defs: { a: [{ type: "number" }] } }, "1").accepted, true);
+  assert.equal(check({ $ref: "#/$defs/a%62", $defs: { ab: { type: "number" } } }, '"s"').accepted, false);
+});

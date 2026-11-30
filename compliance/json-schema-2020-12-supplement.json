@@ -1,0 +1,287 @@
+[
+  {
+    "description": "quantifier counts past u32 trap instead of wrapping",
+    "schema": {"pattern": "^a{4294967296}$"},
+    "tests": [
+      {"description": "empty string", "data": "", "trap": true},
+      {"description": "a single a", "data": "a", "trap": true}
+    ]
+  },
+  {
+    "description": "quantifier count of 2^32 + 1 traps",
+    "schema": {"pattern": "^a{4294967297}$"},
+    "tests": [{"description": "a single a", "data": "a", "trap": true}]
+  },
+  {
+    "description": "quantifier upper bound past u32 traps",
+    "schema": {"pattern": "^a{1,4294967296}$"},
+    "tests": [{"description": "a single a", "data": "a", "trap": true}]
+  },
+  {
+    "description": "\\u{...} past 0x10FFFF traps instead of wrapping to A",
+    "schema": {"pattern": "^\\u{200041}$"},
+    "tests": [{"description": "A", "data": "A", "trap": true}]
+  },
+  {
+    "description": "\\u{110000} is one past the last code point and traps",
+    "schema": {"pattern": "^\\u{110000}$"},
+    "tests": [{"description": "A", "data": "A", "trap": true}]
+  },
+  {
+    "description": "\\u{...} allows leading zeros",
+    "schema": {"pattern": "^\\u{0000041}$"},
+    "tests": [
+      {"description": "A matches", "data": "A", "valid": true},
+      {"description": "B does not", "data": "B", "valid": false}
+    ]
+  },
+  {
+    "description": "lead surrogate followed by \\u{...}",
+    "schema": {"pattern": "^\\uD800\\u{41}$"},
+    "tests": [
+      {"description": "lone lead surrogate then A", "dataText": "\"\\ud800A\"", "valid": true},
+      {"description": "A alone", "data": "A", "valid": false}
+    ]
+  },
+  {
+    "description": "a repeated quantifier is a syntax error",
+    "schema": {"pattern": "a**"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantifier after + is a syntax error",
+    "schema": {"pattern": "a+*"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a braced quantifier after another is a syntax error",
+    "schema": {"pattern": "a{1}{2}"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantified ^ is a syntax error",
+    "schema": {"pattern": "^*"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantified $ is a syntax error",
+    "schema": {"pattern": "$+"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantified \\b is a syntax error",
+    "schema": {"pattern": "\\b*"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantified \\B is a syntax error",
+    "schema": {"pattern": "\\B?"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a quantified group around an assertion is allowed",
+    "schema": {"pattern": "^(?:^)*a$"},
+    "tests": [
+      {"description": "a", "data": "a", "valid": true},
+      {"description": "b", "data": "b", "valid": false}
+    ]
+  },
+  {
+    "description": "a class escape cannot start a range",
+    "schema": {"pattern": "[\\d-z]"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a class escape cannot end a range",
+    "schema": {"pattern": "[a-\\d]"},
+    "tests": [{"description": "any string", "data": "a", "trap": true}]
+  },
+  {
+    "description": "a hyphen after a class escape at the end of a class is literal",
+    "schema": {"pattern": "^[\\d-]+$"},
+    "tests": [
+      {"description": "digits and hyphens", "data": "1-2", "valid": true},
+      {"description": "a letter", "data": "1-z", "valid": false}
+    ]
+  },
+  {
+    "description": "lazy quantifiers",
+    "schema": {"pattern": "^a*?b+?$"},
+    "tests": [
+      {"description": "aab", "data": "aab", "valid": true},
+      {"description": "aa", "data": "aa", "valid": false}
+    ]
+  },
+  {
+    "description": "exponents below 10^9 compare exactly",
+    "schemaText": "{\"maximum\":1e999999999}",
+    "tests": [
+      {"description": "one power of ten smaller", "dataText": "1e999999998", "valid": true},
+      {"description": "equal with leading exponent zeros", "dataText": "1e000000000999999999", "valid": true},
+      {"description": "ten times larger", "dataText": "1e1000000000", "trap": true}
+    ]
+  },
+  {
+    "description": "a smaller huge maximum",
+    "schemaText": "{\"maximum\":1e999999998}",
+    "tests": [{"description": "one power of ten larger", "dataText": "1e999999999", "valid": false}]
+  },
+  {
+    "description": "maximum with an exponent of 10^9 or more traps",
+    "schemaText": "{\"maximum\":1e9999999999}",
+    "tests": [{"description": "a larger number", "dataText": "1e10000000000", "trap": true}]
+  },
+  {
+    "description": "const with an exponent of 10^9 traps",
+    "schemaText": "{\"const\":1e1000000000}",
+    "tests": [{"description": "a different huge number", "dataText": "1e10000000000", "trap": true}]
+  },
+  {
+    "description": "multipleOf with an exponent of 10^9 or more traps",
+    "schemaText": "{\"multipleOf\":1e10000000000}",
+    "tests": [{"description": "a smaller huge number", "dataText": "1e9999999999", "trap": true}]
+  },
+  {
+    "description": "multipleOf 0 is a broken schema",
+    "schema": {"multipleOf": 0},
+    "tests": [{"description": "zero", "data": 0, "trap": true}]
+  },
+  {
+    "description": "negative multipleOf is a broken schema",
+    "schema": {"multipleOf": -2},
+    "tests": [{"description": "four", "data": 4, "trap": true}]
+  },
+  {
+    "description": "an unknown type name is a broken schema",
+    "schema": {"type": "strng"},
+    "tests": [{"description": "a string", "data": "s", "trap": true}]
+  },
+  {
+    "description": "an unknown type name in a type array is a broken schema",
+    "schema": {"type": ["string", "nothing"]},
+    "tests": [{"description": "a string", "data": "s", "trap": true}]
+  },
+  {
+    "description": "a non-boolean uniqueItems is a broken schema",
+    "schema": {"uniqueItems": "yes"},
+    "tests": [{"description": "repeated items", "data": [1, 1], "trap": true}]
+  },
+  {
+    "description": "a repeated keyword counts its first value",
+    "schemaText": "{\"type\":\"string\",\"type\":\"number\"}",
+    "tests": [
+      {"description": "a string", "data": "s", "valid": true},
+      {"description": "a number", "data": 1, "valid": false}
+    ]
+  },
+  {
+    "description": "a repeated key in the instance counts its first value for const",
+    "schema": {"const": {"a": 1}},
+    "tests": [
+      {"description": "first value matches", "dataText": "{\"a\":1,\"a\":2}", "valid": true},
+      {"description": "first value differs", "dataText": "{\"a\":2,\"a\":1}", "valid": false}
+    ]
+  },
+  {
+    "description": "a repeated key in const does not make equality one-sided",
+    "schemaText": "{\"const\":{\"a\":1,\"a\":1}}",
+    "tests": [
+      {"description": "an extra key", "data": {"a": 1, "b": 999}, "valid": false},
+      {"description": "the same single key", "data": {"a": 1}, "valid": true}
+    ]
+  },
+  {
+    "description": "uniqueItems compares objects with repeated keys by key set",
+    "schema": {"uniqueItems": true},
+    "tests": [
+      {"description": "different key sets", "dataText": "[{\"a\":1,\"b\":999},{\"a\":1,\"a\":1}]", "valid": true},
+      {"description": "same first values", "dataText": "[{\"a\":1},{\"a\":1,\"a\":2}]", "valid": false}
+    ]
+  },
+  {
+    "description": "a $schema may name a meta-schema listed after it",
+    "remotes": [
+      ["https://ex/a", {"$schema": "https://ex/m", "minimum": 2}],
+      ["https://ex/m", {"$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true}}]
+    ],
+    "schema": {"$ref": "https://ex/a"},
+    "tests": [
+      {"description": "above the minimum", "data": 3, "valid": true},
+      {"description": "below the minimum", "data": 1, "valid": false}
+    ]
+  },
+  {
+    "description": "a $schema may name a meta-schema listed before it",
+    "remotes": [
+      ["https://ex/m", {"$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/validation": true}}],
+      ["https://ex/a", {"$schema": "https://ex/m", "minimum": 2}]
+    ],
+    "schema": {"$ref": "https://ex/a"},
+    "tests": [
+      {"description": "above the minimum", "data": 3, "valid": true},
+      {"description": "below the minimum", "data": 1, "valid": false}
+    ]
+  },
+  {
+    "description": "JSON Pointer array index 0",
+    "schema": {"$ref": "#/$defs/a/0", "$defs": {"a": [{"type": "number"}]}},
+    "tests": [
+      {"description": "a number", "data": 1, "valid": true},
+      {"description": "a string", "data": "s", "valid": false}
+    ]
+  },
+  {
+    "description": "JSON Pointer array index with a plus sign does not resolve",
+    "schema": {"$ref": "#/$defs/a/+0", "$defs": {"a": [true]}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "JSON Pointer array index with a minus sign does not resolve",
+    "schema": {"$ref": "#/$defs/a/-0", "$defs": {"a": [true]}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "JSON Pointer array index with a leading zero does not resolve",
+    "schema": {"$ref": "#/$defs/a/00", "$defs": {"a": [true]}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "JSON Pointer array index with an underscore does not resolve",
+    "schema": {"$ref": "#/$defs/a/1_0", "$defs": {"a": [true, true, true, true, true, true, true, true, true, true, true]}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "a percent escape decodes in a $ref fragment",
+    "schema": {"$ref": "#/$defs/a%62", "$defs": {"ab": {"type": "number"}}},
+    "tests": [
+      {"description": "a number", "data": 1, "valid": true},
+      {"description": "a string", "data": "s", "valid": false}
+    ]
+  },
+  {
+    "description": "a percent escape with a sign is not hex",
+    "schema": {"$ref": "#/$defs/a%+1", "$defs": {"a": true}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "a percent escape with one hex digit is cut off",
+    "schema": {"$ref": "#/$defs/a%4", "$defs": {"a": true}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "a trailing percent sign is cut off",
+    "schema": {"$ref": "#/$defs/a%", "$defs": {"a": true}},
+    "tests": [{"description": "any instance", "data": 1, "trap": true}]
+  },
+  {
+    "description": "$dynamicRef percent-decodes its fragment like $ref",
+    "remotes": [
+      ["https://ex/inner", {"$id": "https://ex/inner", "$dynamicRef": "#%61", "$defs": {"d": {"$dynamicAnchor": "a", "type": "number"}}}]
+    ],
+    "schema": {"$id": "https://ex/root", "$ref": "inner", "$defs": {"o": {"$dynamicAnchor": "a", "type": "string"}}},
+    "tests": [
+      {"description": "the outermost anchor's string", "data": "s", "valid": true},
+      {"description": "the inner anchor's number", "data": 1, "valid": false}
+    ]
+  }
+]

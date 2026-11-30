@@ -1,4 +1,4 @@
-cases 1292
+cases 1335
 group additionalProperties.json additionalProperties being false does not allow other properties
 schema
 {"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}
@@ -3775,3 +3775,189 @@ invalid string value
 "foobar"
 valid number value
 20
+group json-schema-2020-12-supplement.json quantifier counts past u32 trap instead of wrapping
+schema
+{"pattern":"^a{4294967296}$"}
+trap empty string
+""
+trap a single a
+"a"
+group json-schema-2020-12-supplement.json quantifier count of 2^32 + 1 traps
+schema
+{"pattern":"^a{4294967297}$"}
+trap a single a
+"a"
+group json-schema-2020-12-supplement.json quantifier upper bound past u32 traps
+schema
+{"pattern":"^a{1,4294967296}$"}
+trap a single a
+"a"
+group json-schema-2020-12-supplement.json lazy quantifiers
+schema
+{"pattern":"^a*?b+?$"}
+valid aab
+"aab"
+invalid aa
+"aa"
+group json-schema-2020-12-supplement.json exponents below 10^9 compare exactly
+schema
+{"maximum":1e999999999}
+valid one power of ten smaller
+1e999999998
+valid equal with leading exponent zeros
+1e000000000999999999
+trap ten times larger
+1e1000000000
+group json-schema-2020-12-supplement.json a smaller huge maximum
+schema
+{"maximum":1e999999998}
+invalid one power of ten larger
+1e999999999
+group json-schema-2020-12-supplement.json maximum with an exponent of 10^9 or more traps
+schema
+{"maximum":1e9999999999}
+trap a larger number
+1e10000000000
+group json-schema-2020-12-supplement.json const with an exponent of 10^9 traps
+schema
+{"const":1e1000000000}
+trap a different huge number
+1e10000000000
+group json-schema-2020-12-supplement.json multipleOf with an exponent of 10^9 or more traps
+schema
+{"multipleOf":1e10000000000}
+trap a smaller huge number
+1e9999999999
+group json-schema-2020-12-supplement.json multipleOf 0 is a broken schema
+schema
+{"multipleOf":0}
+trap zero
+0
+group json-schema-2020-12-supplement.json negative multipleOf is a broken schema
+schema
+{"multipleOf":-2}
+trap four
+4
+group json-schema-2020-12-supplement.json an unknown type name is a broken schema
+schema
+{"type":"strng"}
+trap a string
+"s"
+group json-schema-2020-12-supplement.json an unknown type name in a type array is a broken schema
+schema
+{"type":["string","nothing"]}
+trap a string
+"s"
+group json-schema-2020-12-supplement.json a non-boolean uniqueItems is a broken schema
+schema
+{"uniqueItems":"yes"}
+trap repeated items
+[1,1]
+group json-schema-2020-12-supplement.json a repeated keyword counts its first value
+schema
+{"type":"string","type":"number"}
+valid a string
+"s"
+invalid a number
+1
+group json-schema-2020-12-supplement.json a repeated key in the instance counts its first value for const
+schema
+{"const":{"a":1}}
+valid first value matches
+{"a":1,"a":2}
+invalid first value differs
+{"a":2,"a":1}
+group json-schema-2020-12-supplement.json a repeated key in const does not make equality one-sided
+schema
+{"const":{"a":1,"a":1}}
+invalid an extra key
+{"a":1,"b":999}
+valid the same single key
+{"a":1}
+group json-schema-2020-12-supplement.json uniqueItems compares objects with repeated keys by key set
+schema
+{"uniqueItems":true}
+valid different key sets
+[{"a":1,"b":999},{"a":1,"a":1}]
+invalid same first values
+[{"a":1},{"a":1,"a":2}]
+group json-schema-2020-12-supplement.json a $schema may name a meta-schema listed after it
+remote https://ex/a
+{"$schema":"https://ex/m","minimum":2}
+remote https://ex/m
+{"$vocabulary":{"https://json-schema.org/draft/2020-12/vocab/core":true,"https://json-schema.org/draft/2020-12/vocab/validation":true}}
+schema
+{"$ref":"https://ex/a"}
+valid above the minimum
+3
+invalid below the minimum
+1
+group json-schema-2020-12-supplement.json a $schema may name a meta-schema listed before it
+remote https://ex/m
+{"$vocabulary":{"https://json-schema.org/draft/2020-12/vocab/core":true,"https://json-schema.org/draft/2020-12/vocab/validation":true}}
+remote https://ex/a
+{"$schema":"https://ex/m","minimum":2}
+schema
+{"$ref":"https://ex/a"}
+valid above the minimum
+3
+invalid below the minimum
+1
+group json-schema-2020-12-supplement.json JSON Pointer array index 0
+schema
+{"$ref":"#/$defs/a/0","$defs":{"a":[{"type":"number"}]}}
+valid a number
+1
+invalid a string
+"s"
+group json-schema-2020-12-supplement.json JSON Pointer array index with a plus sign does not resolve
+schema
+{"$ref":"#/$defs/a/+0","$defs":{"a":[true]}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json JSON Pointer array index with a minus sign does not resolve
+schema
+{"$ref":"#/$defs/a/-0","$defs":{"a":[true]}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json JSON Pointer array index with a leading zero does not resolve
+schema
+{"$ref":"#/$defs/a/00","$defs":{"a":[true]}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json JSON Pointer array index with an underscore does not resolve
+schema
+{"$ref":"#/$defs/a/1_0","$defs":{"a":[true,true,true,true,true,true,true,true,true,true,true]}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json a percent escape decodes in a $ref fragment
+schema
+{"$ref":"#/$defs/a%62","$defs":{"ab":{"type":"number"}}}
+valid a number
+1
+invalid a string
+"s"
+group json-schema-2020-12-supplement.json a percent escape with a sign is not hex
+schema
+{"$ref":"#/$defs/a%+1","$defs":{"a":true}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json a percent escape with one hex digit is cut off
+schema
+{"$ref":"#/$defs/a%4","$defs":{"a":true}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json a trailing percent sign is cut off
+schema
+{"$ref":"#/$defs/a%","$defs":{"a":true}}
+trap any instance
+1
+group json-schema-2020-12-supplement.json $dynamicRef percent-decodes its fragment like $ref
+remote https://ex/inner
+{"$id":"https://ex/inner","$dynamicRef":"#%61","$defs":{"d":{"$dynamicAnchor":"a","type":"number"}}}
+schema
+{"$id":"https://ex/root","$ref":"inner","$defs":{"o":{"$dynamicAnchor":"a","type":"string"}}}
+valid the outermost anchor's string
+"s"
+invalid the inner anchor's number
+1

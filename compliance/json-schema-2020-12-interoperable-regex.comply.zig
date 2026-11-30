@@ -10,7 +10,8 @@
 //
 // The cases come from json-schema-2020-12-interoperable-regex.fixtures.txt,
 // which tools/gen-json-schema-2020-12-fixtures.mjs writes alongside the full
-// fixture and documents the subset rules in. The envelope and the pass rules
+// fixture and documents the subset rules in. The supplement groups from
+// json-schema-2020-12-supplement.json go through the same filter. The envelope and the pass rules
 // are in lib/json-schema-2020-12-comply.zig.
 const runner = @import("lib/json-schema-2020-12-comply.zig");
 

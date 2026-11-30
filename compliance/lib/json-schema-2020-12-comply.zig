@@ -6,7 +6,9 @@
 //   {"schemas": {"<uri>": <remote>, ...}, "schema": <schema>, "instance": <instance>}
 //
 // with "instance" last. A valid instance must render exactly its own bytes; an
-// invalid instance must be rejected (not trapped). The fixture holds every
+// invalid instance must be rejected (not trapped); a trap case (a broken
+// schema, a regex syntax error, a number past the validator's limits) must
+// trap rather than look like an invalid instance. The fixture holds every
 // value as minified JSON, so run() reads it with a few mechanical line rules,
 // and traps unless it declared exactly the number of cases the fixture's
 // "cases" line promises.
@@ -18,6 +20,7 @@ extern "qip" fn must_render_exactly(
     expected_len: u32,
 ) i32;
 extern "qip" fn must_reject(ordinal: u64, input_ptr: u32, input_len: u32) i32;
+extern "qip" fn must_trap(ordinal: u64, input_ptr: u32, input_len: u32) i32;
 
 const MAX_REMOTES = 8;
 
@@ -133,6 +136,11 @@ pub fn run(fixture: []const u8) i32 {
             const instance = lines.json();
             const len = buildEnvelope(remotes[0..remote_count], schema orelse @trap(), instance);
             _ = must_reject(ordinal, @intCast(@intFromPtr(&envelope_buf)), @intCast(len));
+            ordinal += 1;
+        } else if (startsWith(line, "trap ")) {
+            const instance = lines.json();
+            const len = buildEnvelope(remotes[0..remote_count], schema orelse @trap(), instance);
+            _ = must_trap(ordinal, @intCast(@intFromPtr(&envelope_buf)), @intCast(len));
             ordinal += 1;
         } else @trap();
     }

@@ -260,7 +260,10 @@ fn classRanges(alloc: std.mem.Allocator, cl: js.Class) js.Error![]const [2]u21 {
         const letters = try alloc.alloc([2]u21, js.unicode_letter.ranges.len);
         for (letters, 0..) |*r, k| r.* = js.unicode_letter.range(k);
         if (cl.letter) try all.appendSlice(alloc, letters);
-        if (cl.not_letter) try all.appendSlice(alloc, try js.complement(alloc, letters));
+        if (cl.not_letter) {
+            const others = try alloc.alloc([2]u21, letters.len + 1);
+            try all.appendSlice(alloc, others[0..js.complementInto(others, letters)]);
+        }
     }
     std.mem.sort([2]u21, all.items, {}, struct {
         fn lt(_: void, x: [2]u21, y: [2]u21) bool {

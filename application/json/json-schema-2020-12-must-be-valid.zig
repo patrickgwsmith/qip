@@ -15,16 +15,20 @@
 // Rejection means one thing: the instance does not conform to the schema.
 // Everything else traps: invalid JSON, a missing, unknown or repeated
 // envelope key, a non-object "schemas", a
-// $ref that does not resolve, a regular expression outside the supported
-// subset, a required vocabulary this validator does not know, or a resource
-// limit. That keeps a broken schema from looking like an invalid instance.
+// $ref that does not resolve, a keyword value the specification forbids
+// (multipleOf of 0 or less, an unknown type name, a non-boolean uniqueItems),
+// a regular expression outside the supported subset, a required vocabulary
+// this validator does not know, or a resource limit. That keeps a broken
+// schema from looking like an invalid instance. An object that repeats a key
+// counts its first value, for keywords and for const, enum and uniqueItems.
 //
 // Keywords follow the core, applicator, unevaluated and validation
 // vocabularies. format, content* and the meta-data keywords are annotations
 // and never fail validation, as the default 2020-12 dialect specifies.
 // Numbers compare exactly by their decimal text, never as floats: 1.0 equals
 // 1, 0.0075 is a multiple of 0.0001, and 1e400 is greater than 1e308. A
-// multipleOf divisor with more than 37 significant digits traps.
+// multipleOf divisor with more than 37 significant digits traps, as does
+// comparing a number whose exponent is 10^9 or more in magnitude.
 //
 // pattern and patternProperties use ECMA-262 syntax with the u flag, matched
 // by a linear-time Pike VM: literals, ., ^, $, classes, \d \w \s \b and their
@@ -32,8 +36,12 @@
 // greedy or lazy quantifiers * + ? {n} {n,} {n,m}. Lookaround and
 // backreferences are not supported and trap.
 //
-// Validation recurses through the schema, so this component does not satisfy
-// the strict profile's acyclic call graph. Depth is bounded by MAX_DEPTH.
+// Nothing recurses and every loop is bounded, so the component passes the
+// strict profile and the bounded-loop checker. Nesting in the JSON, regex
+// groups and subschemas are walked with fixed stacks, so their depth limits
+// (MAX_DEPTH, MAX_REGEX_GROUP_DEPTH) are array sizes. Validation stops after
+// MAX_VALIDATE_STEPS subschema visits, which only schemas with exponential
+// work reach; like the depth limits, that traps.
 const std = @import("std");
 const js = @import("lib/json-schema-2020-12.zig");
 
@@ -108,17 +116,13 @@ export fn render(input_size: u32) RenderResult {
 
 // ---------------------------------------------------------------------------
 
-var arena_fba: std.heap.FixedBufferAllocator = undefined;
-var scratch_fba: std.heap.FixedBufferAllocator = undefined;
-
 // Returns the instance bytes when they conform, or null when they do not.
 fn run(input: []const u8) Error!?[]const u8 {
-    arena_fba = std.heap.FixedBufferAllocator.init(&arena_buf);
-    scratch_fba = std.heap.FixedBufferAllocator.init(&scratch_buf);
-    const alloc = arena_fba.allocator();
-    const env = try js.parseEnvelope(alloc, scratch_fba.allocator(), input);
+    var arena_fba = std.heap.FixedBufferAllocator.init(&arena_buf);
+    var scratch_fba = std.heap.FixedBufferAllocator.init(&scratch_buf);
+    const env = try js.parseEnvelope(&arena_fba, &scratch_fba, input);
     const instance = env.instance orelse return error.MissingKey;
-    var st = State{ .alloc = alloc, .scratch = &scratch_fba };
+    var st = State{ .alloc = &arena_fba, .scratch = &scratch_fba };
     const schema = try st.loadEnvelope(env);
     if (try st.validate(schema, instance, null)) return env.instance_bytes;
     return null;

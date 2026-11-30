@@ -1214,7 +1214,7 @@ test "compiled regexes agree with the shared Pike VM, cached and uncached" {
         arena_fba = std.heap.FixedBufferAllocator.init(&arena_buf);
         scratch_fba = std.heap.FixedBufferAllocator.init(&scratch_buf);
         const a = arena_fba.allocator();
-        const regex = try js.compileRegex(a, pattern);
+        const regex = try js.compileRegex(&arena_fba, pattern);
         var words: std.ArrayListUnmanaged(u32) = .empty;
         const head = try prog.appendRegex(a, a, &words, regex);
         const p = Program{ .nodes = undefined, .words = words.items.ptr, .toks = undefined, .dyns = &.{}, .regexes = &.{head}, .nums = undefined, .bytes = undefined, .root = 0 };
@@ -1224,7 +1224,7 @@ test "compiled regexes agree with the shared Pike VM, cached and uncached" {
         // Twice, so the second pass runs on cached transitions.
         for (0..2) |_| for (texts) |text| {
             const mark = scratch_fba.end_index;
-            const want = try js.regexSearch(scratch_fba.allocator(), regex, text);
+            const want = try js.regexSearch(&scratch_fba, regex, text);
             scratch_fba.end_index = mark;
             try std.testing.expectEqual(want, try cached.search(text));
             try std.testing.expectEqual(want, try uncached.search(text));
