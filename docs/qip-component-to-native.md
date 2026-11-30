@@ -2,18 +2,20 @@
 
 QIP can translate a bounded QIP Content component into native source, so a
 reviewed component compiles into an application without a WebAssembly
-runtime. Two backends are supported:
+runtime. Three backends are supported:
 
 - `qip-component-to-c.wasm` generates one C11 header.
 - `qip-component-to-zig.wasm` generates one Zig module.
+- `qip-component-to-odin.wasm` generates one Odin package. The translator is
+  itself written in Odin.
 
 Swift applications use the C backend through Clang (see
 [Swift](#swift)).
 
-Both backends produce the same runtime model: the translated functions, a
+All three backends produce the same runtime model: the translated functions, a
 module instance, a host-owned linear-memory workspace, explicit memory checks,
 dirty-page tracking, recoverable traps, and a small wrapper for the QIP
-`render` lifecycle. Neither is a general WebAssembly translator. Each accepts
+`render` lifecycle. None is a general WebAssembly translator. Each accepts
 a deliberately bounded profile and fails translation when the input uses an
 unsupported instruction, so unsupported features have an unambiguous failure
 mode and the generated runtime stays small enough to audit.
@@ -30,7 +32,9 @@ npx qipdo qip.dev \
 ```
 
 Replace `qip-component-to-c.wasm` with `qip-component-to-zig.wasm` and the
-output name with `commonmark.zig` for Zig.
+output name with `commonmark.zig` for Zig. For Odin, use
+`qip-component-to-odin.wasm` and write the output into its own package
+directory, such as `commonmark/component.odin`.
 
 The translators enforce their feature profiles, but they are not complete
 WebAssembly validators. Validate untrusted input with `wasm-validate` before
@@ -39,26 +43,30 @@ translator as a service that accepts arbitrary Wasm and compiles the result.
 
 During translation, the C backend also rejects out-of-range local and global
 indices, writes to immutable globals, operand-stack underflow, and unmatched
-stack heights at control-flow boundaries. It computes each function's maximum
-operand-stack height and uses that value to size the generated C array. It does
-not yet check every operand type, so these checks do not replace a complete
-validator.
+stack heights at control-flow boundaries. It checks the type of every operand,
+local, global, block result, branch label, call argument and function result,
+so a body whose stack types do not line up fails translation instead of
+producing C that reinterprets one `qip_val` member as another. It computes each
+function's maximum operand-stack height and uses that value to size the
+generated C array. These checks cover what the generated C relies on; they are
+still not a complete validator.
 
 ## Translation Profile
 
-Both backends accept:
+All backends accept:
 
 - a QIP Content component with one defined wasm32 memory with a declared
   maximum; generated code uses the fixed initial size;
 - Core WebAssembly 1.0 structured control flow, `br_table`, direct calls, and
-  scalar integer and floating-point instructions;
+  scalar integer and floating-point instructions, including `nearest`, `min`
+  and `max`;
 - sign extension;
 - scalar globals with constant initializers and active data segments;
 - `memory.size`, `memory.copy`, and `memory.fill`;
 - one fixed `funcref` table, active function-index element segments, and
   `call_indirect`.
 
-Both reject imports, WASI, host callbacks, start functions, `memory.grow`,
+All reject imports, WASI, host callbacks, start functions, `memory.grow`,
 shared memory, threads, atomics, multiple memories or tables, table mutation
 and bulk operations, general reference instructions, `externref`, multi-value
 functions and blocks, type-index block signatures, SIMD, and post-Core-2.0
@@ -66,11 +74,15 @@ features such as exceptions and tail calls.
 
 The backends differ in a few places:
 
-| Feature | C | Zig |
-|---|---|---|
-| Passive data, `memory.init`, `data.drop` | Supported | Rejected |
-| Saturating float-to-integer conversions | Supported | Rejected |
-| `f32`/`f64` `nearest`, `min`, `max` | Rejected | Supported |
+| Feature | C | Zig | Odin |
+|---|---|---|---|
+| Passive data, `memory.init`, `data.drop` | Supported | Rejected | Rejected |
+| Saturating float-to-integer conversions | Supported | Rejected | Rejected |
+| `uniform_set_*` wrappers | Supported | Not yet | Not yet |
+
+All three backends skip custom sections such as `name`, `producers` and
+`target_features`, since they don't affect behaviour, so unstripped builds
+translate without running `wasm-strip` first.
 
 Unsupported sections and instructions fail closed. Each translator's source
 file starts with its complete supported and disabled feature list.
@@ -88,11 +100,14 @@ calls. Generated code instead bounds direct and indirect call nesting with a
 runtime call-depth limit.
 
 The generated source targets little-endian systems. QIP tests native
-translation on x86-64 and AArch64; there is no byte-swapping path.
+translation on x86-64 and AArch64; there is no byte-swapping path. The Odin
+backend reads and writes memory through Odin's little-endian integer types, so
+its output should also be correct on big-endian hosts, but that is untested.
 
-The public API covers the Content `render` lifecycle. Neither backend yet
-publishes wrappers for optional `uniform_set_*` exports, so components that
-depend on host-configured uniforms need that API added before native use.
+The public API covers the Content `render` lifecycle. The C backend also
+publishes a wrapper for each [uniform](/docs/uniforms) setter (see
+[C](#c)). The Zig and Odin backends do not yet, so components that depend on
+host-configured uniforms need the C backend for native use.
 
 ## Workspace And Recipes
 
@@ -198,7 +213,32 @@ qip_wasm_ID_status qip_wasm_ID_render(
 ```
 
 Each header publishes hash-prefixed `INPUT_OFFSET`, `INPUT_CAPACITY`,
-`OUTPUT_CAPACITY`, and `MEMORY_SIZE` constants.
+`OUTPUT_CAPACITY`, `MEMORY_SIZE`, and `UNIFORM_COUNT` constants. Translation
+also checks that `render` has the Content signature `(i32) -> i64`.
+
+Each `uniform_set_<key>` export, with or without a `__` suffix, gets a wrapper
+named by its key. For `uniform_set_quality__0x64 (i32) -> i32`:
+
+```c
+qip_wasm_ID_status qip_wasm_ID_uniform_set_quality(
+    qip_wasm_ID_instance *,
+    uint32_t value,
+    uint32_t *applied);
+```
+
+The C types follow the setter: `uint32_t`, `uint64_t`, `float` or `double`.
+Call setters after `init` and before `render`, in sorted key order as the
+[host rules](/docs/uniforms#host-behavior) require. The wrapper stores the
+value the setter returned, after any clamping, in `applied` when it is not
+`NULL`. It returns the same invalid-argument, stale-instance and trap statuses
+as `render`. With `QIP_WASM_GENERIC_API`, each wrapper is also available as
+`qip_wasm_uniform_set_<key>`.
+
+The translator accepts the same setters the qip host calls. A setter that
+returns nothing, against the uniform contract, gets a wrapper without the
+`applied` argument; `tui/plist-viewer.wasm` has two. An export whose key breaks
+the key rules gets no wrapper, since no host calls it. Translation fails if two
+setters share a key or a setter does not take exactly one value.
 
 The C workspace allocation contains the Wasm-visible memory followed by a small
 private trailer holding the generation and dirty bitmap.
@@ -248,8 +288,40 @@ mode, turnover must clear the complete memory range outside the preserved input
 and can make previously untouched pages resident.
 
 Scalar loads and stores use fixed-size `memcpy`, which avoids unaligned pointer
-dereferences and C aliasing violations. The public render wrapper establishes a
-`setjmp` boundary for traps.
+dereferences and C aliasing violations. The public render and uniform wrappers
+establish a `setjmp` boundary for traps.
+
+`f32.min`, `f32.max`, `f64.min` and `f64.max` return NaN when either operand is
+NaN and treat `-0` as less than `+0`. `nearest` uses `nearbyintf`/`nearbyint`,
+which round half to even in the default rounding mode. Generated code never
+changes the rounding mode, so a host that calls `fesetround` must restore it
+before calling into a component.
+
+### Generated Code Shape
+
+Each translated function keeps its Wasm operand stack and locals in small
+`qip_val` arrays indexed by constants and a runtime `sp`. That looks expensive,
+but every index is known at translation time, so at `-O2` Clang's scalar
+replacement turns the arrays and `sp` into SSA values. In the optimized IR for
+CommonMark, PNG-to-BMP and HTML escape, no operand-stack or local array
+survives.
+
+What did survive was the argument arrays for direct calls, because their
+address was passed to the callee: 593 in CommonMark and 347 in the SVG
+rasterizer. Functions now take typed C parameters and return a typed result
+instead. `call_indirect` keeps its table, null and structural-type checks, then
+calls the matching function the same way. On one Apple Silicon machine with
+Clang `-O2` and dirty tracking enabled, this removed every remaining stack
+allocation and gave byte-identical output:
+
+| Component | Before | After | Machine code |
+|---|---|---|---|
+| CommonMark, 40 KB GFM input | 0.164 ms | 0.137 ms | −9.9% |
+| BMP to PNG | 49.4 ms | 34.6 ms | −3.6% |
+| PNG to BMP | 2.26 ms | 2.25 ms | −3.5% |
+
+Each time is the mean of three interleaved 3-second warmed runs of `init` plus
+`render`. Machine code is the object file's text size.
 
 ## Zig
 
@@ -335,6 +407,65 @@ block, `loop` a labeled `while`, `br` and `br_if` labeled `break` or
 values remain in an explicit `Val` stack so branches can carry a block result.
 Trapping helpers and generated functions return a small error union, which the
 public `render` wrapper converts to a specific `Status`.
+
+## Odin
+
+`qip-component-to-odin.wasm` is written in Odin and built for
+`freestanding_wasm32`; rebuild it with
+`make application/wasm/qip-component-to-odin.wasm`. Put each generated file
+in its own directory, because Odin packages are directories, and import it
+through a collection:
+
+```sh
+mkdir -p generated/trim
+npx qipdo qip.dev -i text/trim.wasm -o generated/trim/component.odin \
+  application/wasm/qip-component-to-odin.wasm
+odin build app.odin -file -o:speed -collection:generated=generated
+```
+
+The package is named `qip_component_` plus the first 12 hex digits of the
+source module's SHA-256. Odin uses package names as link-name prefixes and
+requires them to be unique, so the hash lets several translated components
+link into one program. Import each one under an alias:
+
+```odin
+import trim "generated:trim"
+
+memory := make([]u8, trim.MEMORY_SIZE)
+dirty := make([]u64, trim.required_dirty_words(len(memory)))
+workspace, status := trim.workspace_init(memory, dirty)
+if status != .Ok do return
+
+copy(workspace.memory[trim.INPUT_OFFSET:], input)
+instance: trim.Instance
+if trim.init(&instance, &workspace, u32(len(input))) != .Ok do return
+offset, size, render_status := trim.render(&instance, u32(len(input)))
+if render_status != .Ok do return
+output := workspace.memory[offset:][:size]
+```
+
+Each package publishes `MEMORY_SIZE`, `INPUT_OFFSET`, `INPUT_CAPACITY` and
+`OUTPUT_CAPACITY`, plus `Status`, `Workspace`, `Instance`, `workspace_init`,
+`init`, `render`, `dirty_page_count` and `clear_workspace`. The public
+procedures are `"contextless"`, so they can be called without an Odin
+context. `init` and `clear_workspace` take the workspace as a polymorphic
+`^$W`, so one component's `Workspace` can be shared by others in a recipe, as
+with Zig's `anytype`. Calling an earlier component's `render` after another
+component's `init` returns `.Stale_Instance`.
+
+The generated code has the same shape as the Zig backend's. Blocks become
+labelled blocks, loops labelled `for` loops, and `br_table` a `switch`.
+Operands live in a `Val` raw union array, which is sized to the function's
+maximum operand-stack height. Trapping helpers return `(value, ok)` and
+propagate with `or_return`. Data segments are emitted as string constants,
+because Odin compiles those much faster than large array literals. The
+translated CommonMark module is 1.3 MB of Odin and builds in about 3.5 s
+with `-o:speed`.
+
+`make test-qip-component-to-odin` runs the parity fixtures shared with the
+Zig backend. It also checks that a native CommonMark build produces the same
+bytes as `qip run` for every file in `docs/`. It needs the `odin` toolchain,
+so it isn't part of `make test`.
 
 ## Swift
 
@@ -459,8 +590,8 @@ translation profile. Generated source is also a poor interchange format when
 the application already embeds a mature Wasm engine: it increases build size
 and moves validation from runtime admission to the artifact-generation step.
 
-Use the Zig backend when Zig is the application's build boundary, and the C
-backend otherwise, including for Swift.
+Use the Zig backend when Zig is the application's build boundary, the Odin
+backend when Odin is, and the C backend otherwise, including for Swift.
 
 Generated source is intended for applications that need a fixed collection of
 reviewed QIP components compiled into the native binary.

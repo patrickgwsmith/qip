@@ -473,7 +473,9 @@ fn parseModule(wasm: []const u8) Error!void {
             last_non_custom = rank;
         }
         switch (id) {
-            0 => {},
+            // Custom sections (name, producers, target_features, ...) don't
+            // affect execution, so skip them like the Odin translator does.
+            0 => p.off = payload.len,
             1 => try parseTypeSection(&p),
             2 => if (try p.varU32() != 0) return Error.UnsupportedFeature,
             3 => try parseFunctionSection(&p),
@@ -1443,4 +1445,20 @@ export fn render(input_size: u32) packed struct(u64) {
         .output_ptr = @intCast(@intFromPtr(&output_buf)),
         .failed = 0,
     };
+}
+
+test "skip custom sections anywhere in the module" {
+    defer resetModule();
+    const wasm = [_]u8{
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x07, 0x04, 'n', 'a', 'm', 'e', 0xff, 0xff, // leading custom section
+        0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type: () -> ()
+        0x03, 0x02, 0x01, 0x00, // function: type 0
+        0x00, 0x03, 0x01, 'x', 0x00, // custom section between known sections
+        0x05, 0x04, 0x01, 0x01, 0x01, 0x01, // memory: min 1, max 1 page
+        0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b, // code: empty body
+        0x00, 0x05, 0x04, 't', 'a', 'r', 'g', // trailing custom section
+    };
+    try parseModule(&wasm);
+    try std.testing.expectEqual(@as(usize, 1), function_count);
 }

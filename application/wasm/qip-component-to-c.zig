@@ -5,8 +5,7 @@
 //!   fixed initial size and checks every memory access.
 //! - Core 1.0 structured control flow, scalar integer instructions, globals,
 //!   direct calls, and single-value function and block results.
-//! - Core 1.0 scalar floating-point instructions except `f32.nearest`,
-//!   `f64.nearest`, `f32.min`, `f64.min`, `f32.max`, and `f64.max`.
+//! - Core 1.0 scalar floating-point instructions.
 //! - One fixed funcref table, active function-index element segments, and
 //!   `call_indirect` with bounds, null, structural type, and call-depth checks.
 //! - Active and passive data segments, saturating float-to-integer conversions,
@@ -14,6 +13,9 @@
 //!   and `data.drop`.
 //! - Recoverable numeric and memory traps, caller-owned memory, shared-workspace
 //!   turnover, and optional dirty-page tracking.
+//! - Public wrappers for `uniform_set_<key>` setters.
+//! - Translation checks the type of every operand, so emitted C never reads a
+//!   `qip_val` member other than the one written.
 //!
 //! Explicitly disabled or not implemented:
 //! - Imports, WASI, host callbacks, and start functions.
@@ -22,17 +24,21 @@
 //!   general reference instructions, and externref.
 //! - Multi-value functions and blocks, and type-index block signatures.
 //! - SIMD and post-Core-2.0 features such as exceptions and tail calls.
-//! - The six floating-point operations named above.
 //!
 //! Unsupported sections and instructions fail closed. See
 //! docs/qip-component-to-native.md for the generated API and runtime contract.
 //!
 //! TODO(code-generation performance): treat the following as hypotheses and
-//! measure them independently. WABT's C writer gives the native compiler typed
-//! scalar stack variables and typed calls, while this implementation currently
-//! emits `qip_val` stack/local arrays plus a runtime `sp`. Clang may already
-//! remove part of that machinery, so generated-C shape alone is not evidence of
-//! a useful end-to-end improvement.
+//! measure them independently. Generated-C shape alone is not evidence of a
+//! useful end-to-end improvement.
+//!
+//! Measured so far ("Generated Code Shape" in docs/qip-component-to-native.md):
+//! the `qip_val` operand-stack and local arrays and the runtime `sp` are
+//! constant-indexed, so Clang -O2 promotes all of them to registers. Typed
+//! C locals or stack temporaries would change the source but not the optimized
+//! IR. The call argument arrays were the exception, because their address
+//! escaped; typed direct-call parameters removed them and made CommonMark 16%
+//! and BMP-to-PNG 30% faster.
 //!
 //! Measurement protocol:
 //! - Change one lowering decision at a time and retain the previous translator
@@ -54,25 +60,15 @@
 //!   simplify the generated runtime without weakening its checks.
 //!
 //! Candidate experiments:
-//! 1. Track the validated Wasm operand stack during translation and assign each
-//!    stack position a typed C temporary.
-//! 2. Replace union-backed Wasm locals with typed C locals. Initialize every
-//!    semantically observable local to zero, but omit unused locals and avoid
-//!    clearing parameters or dead storage.
-//! 3. Give direct calls typed C parameters and return values instead of copying
-//!    arguments through temporary `qip_val` arrays. Keep `call_indirect` type
-//!    validation and dispatch behavior unchanged.
-//! 4. Use the translated maximum stack depth, which now sizes each operand
-//!    array, to assign stack positions to C temporaries. At control-flow joins,
-//!    emit only the value moves required by block results and eliminate runtime
-//!    `sp` updates and normalization where the validated stack shape is static.
-//! 5. Measure whether inlining or specializing scalar load/store helpers lets
+//! 1. Check whether GCC promotes the operand-stack and local arrays as Clang
+//!    does. If not, emit typed C temporaries for stack positions and locals.
+//! 2. Measure whether inlining or specializing scalar load/store helpers lets
 //!    Clang remove repeated address arithmetic. Preserve complete widened range
 //!    checks before every access.
-//! 6. Measure cheaper representations of dirty-page marking separately from
+//! 3. Measure cheaper representations of dirty-page marking separately from
 //!    instruction lowering. Every possible write must remain tracked when dirty
 //!    tracking is enabled.
-//! 7. Measure alternative placements or inlining of call-depth accounting.
+//! 4. Measure alternative placements or inlining of call-depth accounting.
 //!    Preserve the same runtime limit and recoverable trap behavior, including
 //!    for indirect recursion.
 //!
@@ -92,6 +88,7 @@ const MAX_EXPORTS: usize = 512;
 const MAX_DATA_SEGMENTS: usize = 1024;
 const MAX_CONTROLS: usize = 4096;
 const MAX_STACK_VALUES: u32 = 65536;
+const MAX_LOCALS: u32 = 65536;
 const MAX_TABLE_ELEMENTS: usize = 16384;
 
 const INPUT_CONTENT_TYPE = "application/wasm";
@@ -138,6 +135,7 @@ const Error = error{
     InvalidControl,
     StackUnderflow,
     StackMismatch,
+    TypeMismatch,
     UnsupportedFeature,
     TooManyItems,
     MissingMemory,
@@ -154,6 +152,25 @@ const ValType = enum(u8) {
     f32 = 0x7d,
     f64 = 0x7c,
 };
+
+fn cType(t: ValType) []const u8 {
+    return switch (t) {
+        .i32 => "uint32_t",
+        .i64 => "uint64_t",
+        .f32 => "float",
+        .f64 => "double",
+    };
+}
+
+/// The `qip_val` union member that holds a value of this type.
+fn valField(t: ValType) []const u8 {
+    return switch (t) {
+        .i32 => "u32",
+        .i64 => "u64",
+        .f32 => "f32",
+        .f64 => "f64",
+    };
+}
 
 const FuncType = struct {
     params_off: u32,
@@ -318,6 +335,7 @@ fn resetModule() void {
     global_count = 0;
     export_count = 0;
     data_count = 0;
+    uniform_count = 0;
     memory_min_pages = 0;
     memory_max_pages = 0;
     table_size = 0;
@@ -530,7 +548,9 @@ fn parseModule(wasm: []const u8) Error!void {
             last_non_custom = rank;
         }
         switch (id) {
-            0 => {},
+            // Custom sections (name, producers, target_features, ...) don't
+            // affect execution, so skip them like the Odin translator does.
+            0 => p.off = payload.len,
             1 => try parseTypeSection(&p),
             2 => if (try p.varU32() != 0) return Error.UnsupportedFeature,
             3 => try parseFunctionSection(&p),
@@ -605,6 +625,58 @@ fn staticGetterValue(function_index: u32) Error!u32 {
     return value;
 }
 
+const Uniform = struct {
+    key: []const u8,
+    function_index: u32,
+    value_type: ValType,
+    /// The setter's result type. The uniform contract says setters return the
+    /// applied value, but the qip host ignores results, so `null` is accepted.
+    applied_type: ?ValType,
+};
+
+var uniforms: [MAX_EXPORTS]Uniform = undefined;
+var uniform_count: usize = 0;
+
+const UNIFORM_SETTER_PREFIX = "uniform_set_";
+
+/// Applies the key rules from docs/uniforms.md.
+fn isUniformKey(key: []const u8) bool {
+    if (key.len == 0 or key.len > 63) return false;
+    if (key[0] < 'a' or key[0] > 'z' or key[key.len - 1] == '_') return false;
+    for (key, 0..) |c, i| {
+        const ok = (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '_';
+        if (!ok) return false;
+        if (c == '_' and i + 1 < key.len and key[i + 1] == '_') return false;
+    }
+    return true;
+}
+
+/// Collects `uniform_set_<key>[__suffix]` setters with the same rules as the
+/// qip host: it only calls valid keys, so other names are skipped; a setter
+/// takes exactly one value; and two setters for one key are an error.
+fn readUniforms() Error!void {
+    uniform_count = 0;
+    for (exports[0..export_count]) |exp| {
+        if (!std.mem.startsWith(u8, exp.name, UNIFORM_SETTER_PREFIX)) continue;
+        if (exp.kind != 0 or exp.index >= function_count) return Error.InvalidContentContract;
+        const rest = exp.name[UNIFORM_SETTER_PREFIX.len..];
+        const key = if (std.mem.indexOf(u8, rest, "__")) |end| rest[0..end] else rest;
+        if (!isUniformKey(key)) continue;
+        const ft = types[functions[exp.index].type_index];
+        if (ft.params_len != 1) return Error.InvalidContentContract;
+        for (uniforms[0..uniform_count]) |existing| {
+            if (std.mem.eql(u8, existing.key, key)) return Error.InvalidContentContract;
+        }
+        uniforms[uniform_count] = .{
+            .key = key,
+            .function_index = exp.index,
+            .value_type = type_values[ft.params_off],
+            .applied_type = ft.result,
+        };
+        uniform_count += 1;
+    }
+}
+
 fn readContract() Error!Contract {
     var input_cap: ?u32 = null;
     input_cap = findFunctionExport("input_utf8_cap") catch null;
@@ -631,11 +703,19 @@ fn readContract() Error!Contract {
             return Error.InputDataOverlap;
         }
     }
+    const render_export = try findFunctionExport("render");
+    const render_type = types[functions[render_export].type_index];
+    if (render_type.params_len != 1 or type_values[render_type.params_off] != .i32 or
+        render_type.result != .i64)
+    {
+        return Error.InvalidContentContract;
+    }
+    try readUniforms();
     return .{
         .input_ptr = input_ptr_export,
         .input_cap = selected_input_cap,
         .output_cap = selected_output_cap,
-        .render = try findFunctionExport("render"),
+        .render = render_export,
         .input_offset = input_offset,
         .input_capacity = input_capacity,
         .output_capacity = output_capacity,
@@ -689,11 +769,31 @@ const StackControlKind = enum { function, block, loop, if_, else_ };
 const StackControl = struct {
     kind: StackControlKind,
     height: u32,
-    branch_arity: u1,
-    end_arity: u1,
+    /// Type consumed by a branch to this label. Loops take no values.
+    label: ?ValType,
+    /// Type left on the stack when the construct ends.
+    result: ?ValType,
     is_unreachable: bool = false,
 };
 
+/// Operand type, or `unknown` for a value produced in unreachable code.
+const StackType = enum(u8) {
+    unknown = 0,
+    i32 = 0x7f,
+    i64 = 0x7e,
+    f32 = 0x7d,
+    f64 = 0x7c,
+
+    fn of(t: ValType) StackType {
+        return @enumFromInt(@intFromEnum(t));
+    }
+};
+
+var stack_types: [MAX_STACK_VALUES]StackType = undefined;
+var local_types: [MAX_LOCALS]ValType = undefined;
+
+/// Checks every operand's type and records each function's maximum operand
+/// stack height. Translation only emits C for bodies this accepts.
 const StackValidator = struct {
     local_count: u32,
     height: u32 = 0,
@@ -701,42 +801,64 @@ const StackValidator = struct {
     controls: [MAX_CONTROLS]StackControl = undefined,
     control_count: usize = 0,
 
-    fn push(self: *StackValidator, count: u32) Error!void {
-        if (count > MAX_STACK_VALUES - self.height) return Error.TooManyItems;
-        self.height += count;
+    fn pushType(self: *StackValidator, t: StackType) Error!void {
+        if (self.height == MAX_STACK_VALUES) return Error.TooManyItems;
+        stack_types[self.height] = t;
+        self.height += 1;
         self.max_height = @max(self.max_height, self.height);
     }
 
-    fn pop(self: *StackValidator, count: u32) Error!void {
-        if (self.control_count == 0) return Error.InvalidControl;
-        const control = self.controls[self.control_count - 1];
-        var remaining = count;
-        while (remaining != 0) : (remaining -= 1) {
-            if (self.height == control.height) {
-                if (!control.is_unreachable) return Error.StackUnderflow;
-            } else {
-                self.height -= 1;
-            }
-        }
+    fn push(self: *StackValidator, t: ValType) Error!void {
+        try self.pushType(StackType.of(t));
     }
 
-    fn apply(self: *StackValidator, pops: u32, pushes: u32) Error!void {
-        try self.pop(pops);
-        try self.push(pushes);
+    fn pushOptional(self: *StackValidator, t: ?ValType) Error!void {
+        if (t) |value| try self.push(value);
+    }
+
+    fn popType(self: *StackValidator) Error!StackType {
+        if (self.control_count == 0) return Error.InvalidControl;
+        const control = self.controls[self.control_count - 1];
+        if (self.height == control.height) {
+            if (control.is_unreachable) return .unknown;
+            return Error.StackUnderflow;
+        }
+        self.height -= 1;
+        return stack_types[self.height];
+    }
+
+    fn pop(self: *StackValidator, expected: ValType) Error!void {
+        const actual = try self.popType();
+        if (actual != .unknown and actual != StackType.of(expected)) return Error.TypeMismatch;
+    }
+
+    fn popOptional(self: *StackValidator, expected: ?ValType) Error!void {
+        if (expected) |value| try self.pop(value);
+    }
+
+    fn unary(self: *StackValidator, operand: ValType, result: ValType) Error!void {
+        try self.pop(operand);
+        try self.push(result);
+    }
+
+    fn binary(self: *StackValidator, operand: ValType, result: ValType) Error!void {
+        try self.pop(operand);
+        try self.pop(operand);
+        try self.push(result);
     }
 
     fn pushControl(
         self: *StackValidator,
         kind: StackControlKind,
-        branch_arity: u1,
-        end_arity: u1,
+        label: ?ValType,
+        result: ?ValType,
     ) Error!void {
         if (self.control_count == MAX_CONTROLS) return Error.TooManyItems;
         self.controls[self.control_count] = .{
             .kind = kind,
             .height = self.height,
-            .branch_arity = branch_arity,
-            .end_arity = end_arity,
+            .label = label,
+            .result = result,
         };
         self.control_count += 1;
     }
@@ -744,7 +866,7 @@ const StackValidator = struct {
     fn popControl(self: *StackValidator) Error!StackControl {
         if (self.control_count == 0) return Error.InvalidControl;
         const control = self.controls[self.control_count - 1];
-        try self.pop(control.end_arity);
+        try self.popOptional(control.result);
         if (self.height != control.height) return Error.StackMismatch;
         self.control_count -= 1;
         return control;
@@ -761,18 +883,16 @@ const StackValidator = struct {
         return self.controls[self.control_count - 1 - depth];
     }
 
-    fn blockArity(r: *Reader) Error!u1 {
-        return switch (try r.byte()) {
-            0x40 => 0,
-            0x7f, 0x7e, 0x7d, 0x7c => 1,
-            else => Error.UnsupportedFeature,
-        };
+    fn blockType(r: *Reader) Error!?ValType {
+        const b = try r.byte();
+        if (b == 0x40) return null;
+        return valType(b) catch Error.UnsupportedFeature;
     }
 
-    fn localIndex(self: *const StackValidator, r: *Reader) Error!u32 {
+    fn localType(self: *const StackValidator, r: *Reader) Error!ValType {
         const index = try r.varU32();
         if (index >= self.local_count) return Error.InvalidIndex;
-        return index;
+        return local_types[index];
     }
 
     fn globalIndex(r: *Reader) Error!u32 {
@@ -782,82 +902,107 @@ const StackValidator = struct {
     }
 
     fn branch(self: *StackValidator, control: StackControl) Error!void {
-        try self.pop(control.branch_arity);
+        try self.popOptional(control.label);
         try self.markUnreachable();
+    }
+
+    fn popParams(self: *StackValidator, ft: FuncType) Error!void {
+        var p = ft.params_len;
+        while (p != 0) {
+            p -= 1;
+            try self.pop(type_values[ft.params_off + p]);
+        }
+    }
+
+    fn memarg(r: *Reader) Error!void {
+        _ = try r.varU32();
+        _ = try r.varU32();
     }
 
     fn bulkMemory(self: *StackValidator, r: *Reader) Error!void {
         switch (try r.varU32()) {
-            0...7 => try self.apply(1, 1),
+            0, 1 => try self.unary(.f32, .i32),
+            2, 3 => try self.unary(.f64, .i32),
+            4, 5 => try self.unary(.f32, .i64),
+            6, 7 => try self.unary(.f64, .i64),
             8 => {
                 if (try r.varU32() >= data_count or try r.varU32() != 0) return Error.InvalidIndex;
-                try self.pop(3);
+                try self.popThreeI32();
             },
             9 => if (try r.varU32() >= data_count) return Error.InvalidIndex,
             10 => {
                 if (try r.varU32() != 0 or try r.varU32() != 0) return Error.InvalidIndex;
-                try self.pop(3);
+                try self.popThreeI32();
             },
             11 => {
                 if (try r.varU32() != 0) return Error.InvalidIndex;
-                try self.pop(3);
+                try self.popThreeI32();
             },
             else => return Error.UnsupportedFeature,
         }
     }
 
-    fn validate(self: *StackValidator, r: *Reader, result_arity: u1) Error!u32 {
-        try self.pushControl(.function, result_arity, result_arity);
+    fn popThreeI32(self: *StackValidator) Error!void {
+        try self.pop(.i32);
+        try self.pop(.i32);
+        try self.pop(.i32);
+    }
+
+    fn validate(self: *StackValidator, r: *Reader, result: ?ValType) Error!u32 {
+        try self.pushControl(.function, result, result);
         while (r.remaining() != 0) {
             const op = try r.byte();
             switch (op) {
                 0x00 => try self.markUnreachable(),
                 0x01 => {},
-                0x02, 0x03 => {
-                    const arity = try blockArity(r);
-                    try self.pushControl(if (op == 0x02) .block else .loop, if (op == 0x03) 0 else arity, arity);
+                0x02 => {
+                    const t = try blockType(r);
+                    try self.pushControl(.block, t, t);
                 },
+                0x03 => try self.pushControl(.loop, null, try blockType(r)),
                 0x04 => {
-                    try self.pop(1);
-                    const arity = try blockArity(r);
-                    try self.pushControl(.if_, arity, arity);
+                    try self.pop(.i32);
+                    const t = try blockType(r);
+                    try self.pushControl(.if_, t, t);
                 },
                 0x05 => {
                     const control = try self.popControl();
                     if (control.kind != .if_) return Error.InvalidControl;
-                    try self.pushControl(.else_, control.branch_arity, control.end_arity);
+                    try self.pushControl(.else_, control.label, control.result);
                 },
                 0x0b => {
                     const control = try self.popControl();
-                    if (control.kind == .if_ and control.end_arity != 0) return Error.InvalidControl;
-                    try self.push(control.end_arity);
+                    if (control.kind == .if_ and control.result != null) return Error.InvalidControl;
+                    try self.pushOptional(control.result);
                     if (self.control_count == 0) {
-                        if (r.remaining() != 0 or self.height != result_arity) return Error.StackMismatch;
+                        if (r.remaining() != 0) return Error.StackMismatch;
                         return self.max_height;
                     }
                 },
                 0x0c => try self.branch(try self.target(try r.varU32())),
                 0x0d => {
                     const control = try self.target(try r.varU32());
-                    try self.pop(1);
-                    try self.pop(control.branch_arity);
-                    try self.push(control.branch_arity);
+                    try self.pop(.i32);
+                    try self.popOptional(control.label);
+                    try self.pushOptional(control.label);
                 },
                 0x0e => {
                     const count = try r.varU32();
                     if (count > MAX_CONTROLS) return Error.TooManyItems;
-                    var expected_arity: ?u1 = null;
+                    const default_label = blk: {
+                        // Read every target first; the default comes last.
+                        var probe = r.*;
+                        var i: u32 = 0;
+                        while (i < count) : (i += 1) _ = try probe.varU32();
+                        break :blk (try self.target(try probe.varU32())).label;
+                    };
                     var i: u32 = 0;
                     while (i <= count) : (i += 1) {
-                        const arity = (try self.target(try r.varU32())).branch_arity;
-                        if (expected_arity) |expected| {
-                            if (arity != expected) return Error.StackMismatch;
-                        } else {
-                            expected_arity = arity;
-                        }
+                        const label = (try self.target(try r.varU32())).label;
+                        if (label != default_label) return Error.TypeMismatch;
                     }
-                    try self.pop(1);
-                    try self.pop(expected_arity orelse 0);
+                    try self.pop(.i32);
+                    try self.popOptional(default_label);
                     try self.markUnreachable();
                 },
                 0x0f => try self.branch(self.controls[0]),
@@ -865,72 +1010,112 @@ const StackValidator = struct {
                     const index = try r.varU32();
                     if (index >= function_count) return Error.InvalidIndex;
                     const ft = types[functions[index].type_index];
-                    try self.apply(ft.params_len, if (ft.result == null) 0 else 1);
+                    try self.popParams(ft);
+                    try self.pushOptional(ft.result);
                 },
                 0x11 => {
                     const type_index = try r.varU32();
                     if (type_index >= type_count or try r.varU32() != 0 or table_size == 0) return Error.InvalidIndex;
                     const ft = types[type_index];
-                    try self.apply(ft.params_len + 1, if (ft.result == null) 0 else 1);
+                    try self.pop(.i32);
+                    try self.popParams(ft);
+                    try self.pushOptional(ft.result);
                 },
-                0x1a => try self.pop(1),
-                0x1b => try self.apply(3, 1),
-                0x20 => {
-                    _ = try self.localIndex(r);
-                    try self.push(1);
+                0x1a => _ = try self.popType(),
+                0x1b => {
+                    try self.pop(.i32);
+                    const b = try self.popType();
+                    const a = try self.popType();
+                    if (a != .unknown and b != .unknown and a != b) return Error.TypeMismatch;
+                    try self.pushType(if (a == .unknown) b else a);
                 },
-                0x21 => {
-                    _ = try self.localIndex(r);
-                    try self.pop(1);
-                },
+                0x20 => try self.push(try self.localType(r)),
+                0x21 => try self.pop(try self.localType(r)),
                 0x22 => {
-                    _ = try self.localIndex(r);
-                    try self.apply(1, 1);
+                    const t = try self.localType(r);
+                    try self.unary(t, t);
                 },
-                0x23 => {
-                    _ = try globalIndex(r);
-                    try self.push(1);
-                },
+                0x23 => try self.push(globals[try globalIndex(r)].value_type),
                 0x24 => {
                     const index = try globalIndex(r);
                     if (!globals[index].mutable) return Error.InvalidIndex;
-                    try self.pop(1);
+                    try self.pop(globals[index].value_type);
                 },
                 0x28...0x35 => {
-                    _ = try r.varU32();
-                    _ = try r.varU32();
-                    try self.apply(1, 1);
+                    try memarg(r);
+                    const loaded: ValType = switch (op) {
+                        0x28, 0x2c...0x2f => .i32,
+                        0x29, 0x30...0x35 => .i64,
+                        0x2a => .f32,
+                        else => .f64,
+                    };
+                    try self.unary(.i32, loaded);
                 },
                 0x36...0x3e => {
-                    _ = try r.varU32();
-                    _ = try r.varU32();
-                    try self.pop(2);
+                    try memarg(r);
+                    const stored: ValType = switch (op) {
+                        0x36, 0x3a, 0x3b => .i32,
+                        0x37, 0x3c...0x3e => .i64,
+                        0x38 => .f32,
+                        else => .f64,
+                    };
+                    try self.pop(stored);
+                    try self.pop(.i32);
                 },
                 0x3f => {
                     if (try r.byte() != 0) return Error.InvalidIndex;
-                    try self.push(1);
+                    try self.push(.i32);
                 },
                 0x40 => return Error.UnsupportedFeature,
                 0x41 => {
                     _ = try r.s32();
-                    try self.push(1);
+                    try self.push(.i32);
                 },
                 0x42 => {
                     _ = try r.s64();
-                    try self.push(1);
+                    try self.push(.i64);
                 },
                 0x43 => {
                     _ = try r.fixedU32();
-                    try self.push(1);
+                    try self.push(.f32);
                 },
                 0x44 => {
                     _ = try r.fixedU64();
-                    try self.push(1);
+                    try self.push(.f64);
                 },
-                0x45, 0x50, 0x67...0x69, 0x79...0x7b, 0x8b...0x8f, 0x91, 0x99...0x9d, 0x9f, 0xa7...0xbf, 0xc0...0xc4 => try self.apply(1, 1),
-                0x46...0x4f, 0x51...0x66, 0x6a...0x78, 0x7c...0x8a, 0x92...0x95, 0x98, 0xa0...0xa3, 0xa6 => try self.apply(2, 1),
+                0x45 => try self.unary(.i32, .i32),
+                0x46...0x4f => try self.binary(.i32, .i32),
+                0x50 => try self.unary(.i64, .i32),
+                0x51...0x5a => try self.binary(.i64, .i32),
+                0x5b...0x60 => try self.binary(.f32, .i32),
+                0x61...0x66 => try self.binary(.f64, .i32),
+                0x67...0x69 => try self.unary(.i32, .i32),
+                0x6a...0x78 => try self.binary(.i32, .i32),
+                0x79...0x7b => try self.unary(.i64, .i64),
+                0x7c...0x8a => try self.binary(.i64, .i64),
+                0x8b...0x91 => try self.unary(.f32, .f32),
+                0x92...0x98 => try self.binary(.f32, .f32),
+                0x99...0x9f => try self.unary(.f64, .f64),
+                0xa0...0xa6 => try self.binary(.f64, .f64),
+                0xa7 => try self.unary(.i64, .i32),
+                0xa8, 0xa9 => try self.unary(.f32, .i32),
+                0xaa, 0xab => try self.unary(.f64, .i32),
+                0xac, 0xad => try self.unary(.i32, .i64),
+                0xae, 0xaf => try self.unary(.f32, .i64),
+                0xb0, 0xb1 => try self.unary(.f64, .i64),
+                0xb2, 0xb3 => try self.unary(.i32, .f32),
+                0xb4, 0xb5 => try self.unary(.i64, .f32),
+                0xb6 => try self.unary(.f64, .f32),
+                0xb7, 0xb8 => try self.unary(.i32, .f64),
+                0xb9, 0xba => try self.unary(.i64, .f64),
+                0xbb => try self.unary(.f32, .f64),
+                0xbc => try self.unary(.f32, .i32),
+                0xbd => try self.unary(.f64, .i64),
+                0xbe => try self.unary(.i32, .f32),
+                0xbf => try self.unary(.i64, .f64),
+                0xc0, 0xc1 => try self.unary(.i32, .i32),
+                0xc2...0xc4 => try self.unary(.i64, .i64),
                 0xfc => try self.bulkMemory(r),
-                0xfd => return Error.UnsupportedFeature,
                 else => return Error.UnsupportedFeature,
             }
         }
@@ -1084,27 +1269,34 @@ const FunctionEmitter = struct {
         try self.out.print("  s[sp - 2].f64 = s[sp - 2].f64 {s} s[sp - 1].f64; --sp;\n", .{operator});
     }
 
+    /// Writes `prefix_fN(i, s[base].x, ...)` reading arguments from the
+    /// operand stack slots that the call consumes.
+    fn writeCallExpression(self: *FunctionEmitter, function_index: u32, ft: FuncType, base: []const u8) Error!void {
+        try self.out.print("{s}_f{d}(i", .{ self.prefix, function_index });
+        var p: u32 = 0;
+        while (p < ft.params_len) : (p += 1) {
+            try self.out.print(", s[{s} + {d}u].{s}", .{ base, p, valField(type_values[ft.params_off + p]) });
+        }
+        try self.out.write(")");
+    }
+
     fn emitCall(self: *FunctionEmitter, index: u32) Error!void {
         if (index >= function_count) return Error.InvalidIndex;
         const ft = types[functions[index].type_index];
         const call_id = self.next_call;
         self.next_call += 1;
-        if (ft.params_len != 0) {
-            try self.out.print("  {s}_val a{d}[{d}]; sp -= {d};\n", .{ self.prefix, call_id, ft.params_len, ft.params_len });
-            var p: u32 = 0;
-            while (p < ft.params_len) : (p += 1) {
-                try self.out.print("  a{d}[{d}] = s[sp + {d}];\n", .{ call_id, p, p });
-            }
+        try self.out.print("  {{ uint32_t cb{d} = sp - {d}u;", .{ call_id, ft.params_len });
+        var base_buf: [32]u8 = undefined;
+        const base = std.fmt.bufPrint(&base_buf, "cb{d}", .{call_id}) catch return Error.TooManyItems;
+        if (ft.result) |result| {
+            try self.out.print(" s[cb{d}].{s} = ", .{ call_id, valField(result) });
+            try self.writeCallExpression(index, ft, base);
+            try self.out.print("; sp = cb{d} + 1u; }}\n", .{call_id});
+        } else {
+            try self.out.write(" ");
+            try self.writeCallExpression(index, ft, base);
+            try self.out.print("; sp = cb{d}; }}\n", .{call_id});
         }
-        if (ft.result != null) try self.out.write("  s[sp++] = ");
-        try self.out.print("{s}_f{d}(i, {s});\n", .{
-            self.prefix,
-            index,
-            if (ft.params_len == 0) "NULL" else blk: {
-                var buf: [32]u8 = undefined;
-                break :blk std.fmt.bufPrint(&buf, "a{d}", .{call_id}) catch return Error.TooManyItems;
-            },
-        });
     }
 
     fn emitCallIndirect(self: *FunctionEmitter, r: *Reader) Error!void {
@@ -1115,41 +1307,33 @@ const FunctionEmitter = struct {
         const call_id = self.next_call;
         self.next_call += 1;
         try self.out.print(
-            "  {{ uint32_t ti{d} = s[--sp].u32, fi{d}; {s}_val a{d}[{d}];\n",
-            .{ call_id, call_id, self.prefix, call_id, @max(ft.params_len, 1) },
+            "  {{ uint32_t ti{d} = s[--sp].u32, fi{d}, cb{d};\n",
+            .{ call_id, call_id, call_id },
         );
         try self.out.print(
             "    if (ti{d} >= {d}u) {s}_trap(i, {s}_TRAP_TABLE_OOB); fi{d} = i->table[ti{d}];\n",
             .{ call_id, table_size, self.prefix, self.prefix, call_id, call_id },
         );
         try self.out.print(
-            "    if (fi{d} == UINT32_MAX) {s}_trap(i, {s}_TRAP_INDIRECT_NULL); sp -= {d}u;\n",
-            .{ call_id, self.prefix, self.prefix, ft.params_len },
+            "    if (fi{d} == UINT32_MAX) {s}_trap(i, {s}_TRAP_INDIRECT_NULL); cb{d} = sp - {d}u;\n",
+            .{ call_id, self.prefix, self.prefix, call_id, ft.params_len },
         );
-        var p: u32 = 0;
-        while (p < ft.params_len) : (p += 1) {
-            try self.out.print("    a{d}[{d}] = s[sp + {d}u];\n", .{ call_id, p, p });
-        }
+        var base_buf: [32]u8 = undefined;
+        const base = std.fmt.bufPrint(&base_buf, "cb{d}", .{call_id}) catch return Error.TooManyItems;
         try self.out.print("    switch (fi{d}) {{\n", .{call_id});
         var function_index: u32 = 0;
         while (function_index < function_count) : (function_index += 1) {
             if (!sameFunctionType(type_index, functions[function_index].type_index)) continue;
-            if (ft.result == null) {
-                try self.out.print("    case {d}u: (void){s}_f{d}(i, a{d}); break;\n", .{
-                    function_index, self.prefix, function_index, call_id,
-                });
-            } else {
-                try self.out.print("    case {d}u: s[sp] = {s}_f{d}(i, a{d}); break;\n", .{
-                    function_index, self.prefix, function_index, call_id,
-                });
-            }
+            try self.out.print("    case {d}u: ", .{function_index});
+            if (ft.result) |result| try self.out.print("s[cb{d}].{s} = ", .{ call_id, valField(result) });
+            try self.writeCallExpression(function_index, ft, base);
+            try self.out.write("; break;\n");
         }
         try self.out.print(
-            "    default: {s}_trap(i, {s}_TRAP_INDIRECT_TYPE); }}",
+            "    default: {s}_trap(i, {s}_TRAP_INDIRECT_TYPE); }}\n",
             .{ self.prefix, self.prefix },
         );
-        if (ft.result != null) try self.out.write(" ++sp;");
-        try self.out.write(" }\n");
+        try self.out.print("    sp = cb{d}{s}; }}\n", .{ call_id, if (ft.result != null) " + 1u" else "" });
     }
 
     fn emitBrTable(self: *FunctionEmitter, r: *Reader) Error!void {
@@ -1390,22 +1574,28 @@ const FunctionEmitter = struct {
                 0x8d => try self.out.write("  s[sp - 1].f32 = ceilf(s[sp - 1].f32);\n"),
                 0x8e => try self.out.write("  s[sp - 1].f32 = floorf(s[sp - 1].f32);\n"),
                 0x8f => try self.out.write("  s[sp - 1].f32 = truncf(s[sp - 1].f32);\n"),
+                0x90 => try self.out.print("  s[sp - 1].f32 = {s}_nearest_f32(s[sp - 1].f32);\n", .{self.prefix}),
                 0x91 => try self.out.write("  s[sp - 1].f32 = sqrtf(s[sp - 1].f32);\n"),
                 0x92 => try self.emitF32Binary("+"),
                 0x93 => try self.emitF32Binary("-"),
                 0x94 => try self.emitF32Binary("*"),
                 0x95 => try self.emitF32Binary("/"),
+                0x96 => try self.out.print("  s[sp - 2].f32 = {s}_min_f32(s[sp - 2].f32, s[sp - 1].f32); --sp;\n", .{self.prefix}),
+                0x97 => try self.out.print("  s[sp - 2].f32 = {s}_max_f32(s[sp - 2].f32, s[sp - 1].f32); --sp;\n", .{self.prefix}),
                 0x98 => try self.out.write("  s[sp - 2].f32 = copysignf(s[sp - 2].f32, s[sp - 1].f32); --sp;\n"),
                 0x99 => try self.out.write("  s[sp - 1].u64 &= UINT64_C(0x7fffffffffffffff);\n"),
                 0x9a => try self.out.write("  s[sp - 1].u64 ^= UINT64_C(0x8000000000000000);\n"),
                 0x9b => try self.out.write("  s[sp - 1].f64 = ceil(s[sp - 1].f64);\n"),
                 0x9c => try self.out.write("  s[sp - 1].f64 = floor(s[sp - 1].f64);\n"),
                 0x9d => try self.out.write("  s[sp - 1].f64 = trunc(s[sp - 1].f64);\n"),
+                0x9e => try self.out.print("  s[sp - 1].f64 = {s}_nearest_f64(s[sp - 1].f64);\n", .{self.prefix}),
                 0x9f => try self.out.write("  s[sp - 1].f64 = sqrt(s[sp - 1].f64);\n"),
                 0xa0 => try self.emitF64Binary("+"),
                 0xa1 => try self.emitF64Binary("-"),
                 0xa2 => try self.emitF64Binary("*"),
                 0xa3 => try self.emitF64Binary("/"),
+                0xa4 => try self.out.print("  s[sp - 2].f64 = {s}_min_f64(s[sp - 2].f64, s[sp - 1].f64); --sp;\n", .{self.prefix}),
+                0xa5 => try self.out.print("  s[sp - 2].f64 = {s}_max_f64(s[sp - 2].f64, s[sp - 1].f64); --sp;\n", .{self.prefix}),
                 0xa6 => try self.out.write("  s[sp - 2].f64 = copysign(s[sp - 2].f64, s[sp - 1].f64); --sp;\n"),
                 0xa7 => try self.out.write("  s[sp - 1].u32 = (uint32_t)s[sp - 1].u64;\n"),
                 0xa8 => try self.out.print("  s[sp - 1].u32 = {s}_trunc_i32_f32_s(i, s[sp - 1].f32);\n", .{self.prefix}),
@@ -1624,6 +1814,14 @@ fn writePreamble(out: *Writer, prefix: []const u8, hash_hex: []const u8, contrac
         \\    uint32_t *output_offset,
         \\    uint32_t *output_size);
         \\
+    );
+    try out.print("#define {s}_UNIFORM_COUNT {d}u\n", .{ prefix, uniform_count });
+    for (uniforms[0..uniform_count]) |uniform| {
+        try writeUniformSignature(out, prefix, uniform);
+        try out.write(";\n");
+    }
+    try out.prefixed(prefix,
+        \\
         \\#ifdef QIP_WASM_GENERIC_API
         \\typedef {P}_instance qip_wasm_instance;
         \\typedef {P}_status qip_wasm_status;
@@ -1643,6 +1841,13 @@ fn writePreamble(out: *Writer, prefix: []const u8, hash_hex: []const u8, contrac
         \\#define QIP_WASM_TRAP_TABLE_OOB {P}_TRAP_TABLE_OOB
         \\#define QIP_WASM_TRAP_INDIRECT_NULL {P}_TRAP_INDIRECT_NULL
         \\#define QIP_WASM_TRAP_INDIRECT_TYPE {P}_TRAP_INDIRECT_TYPE
+        \\#define QIP_WASM_UNIFORM_COUNT {P}_UNIFORM_COUNT
+        \\
+    );
+    for (uniforms[0..uniform_count]) |uniform| {
+        try out.print("#define qip_wasm_uniform_set_{s} {s}_uniform_set_{s}\n", .{ uniform.key, prefix, uniform.key });
+    }
+    try out.prefixed(prefix,
         \\#endif
         \\
         \\#ifdef QIP_WASM_IMPLEMENTATION
@@ -1749,6 +1954,15 @@ fn writeRuntime(out: *Writer, prefix: []const u8) Error!void {
         \\static float {P}_from_bits_f32(uint32_t x) { float r; memcpy(&r, &x, 4); return r; }
         \\static double {P}_from_bits_f64(uint64_t x) { double r; memcpy(&r, &x, 8); return r; }
         \\
+        \\/* Wasm min/max return NaN when either operand is NaN and order -0 below +0. */
+        \\static float {P}_min_f32(float a, float b) { if (isnan(a) || isnan(b)) return a + b; if (a == b) return signbit(a) ? a : b; return a < b ? a : b; }
+        \\static float {P}_max_f32(float a, float b) { if (isnan(a) || isnan(b)) return a + b; if (a == b) return signbit(a) ? b : a; return a > b ? a : b; }
+        \\static double {P}_min_f64(double a, double b) { if (isnan(a) || isnan(b)) return a + b; if (a == b) return signbit(a) ? a : b; return a < b ? a : b; }
+        \\static double {P}_max_f64(double a, double b) { if (isnan(a) || isnan(b)) return a + b; if (a == b) return signbit(a) ? b : a; return a > b ? a : b; }
+        \\/* Round half to even. The generated code never changes the rounding mode. */
+        \\static float {P}_nearest_f32(float x) { return nearbyintf(x); }
+        \\static double {P}_nearest_f64(double x) { return nearbyint(x); }
+        \\
         \\static uint32_t {P}_sat_i32_f32_s(float x) { if (isnan(x)) return 0; if (x <= -2147483648.0f) return UINT32_C(0x80000000); if (x >= 2147483648.0f) return UINT32_C(0x7fffffff); return (uint32_t)(int32_t)x; }
         \\static uint32_t {P}_sat_i32_f32_u(float x) { if (isnan(x) || x <= 0) return 0; if (x >= 4294967296.0f) return UINT32_MAX; return (uint32_t)x; }
         \\static uint32_t {P}_sat_i32_f64_s(double x) { if (isnan(x)) return 0; if (x <= -2147483648.0) return UINT32_C(0x80000000); if (x >= 2147483648.0) return UINT32_C(0x7fffffff); return (uint32_t)(int32_t)x; }
@@ -1770,6 +1984,18 @@ fn writeRuntime(out: *Writer, prefix: []const u8) Error!void {
     );
 }
 
+fn writeSignature(out: *Writer, prefix: []const u8, index: u32) Error!void {
+    const ft = types[functions[index].type_index];
+    try out.print("static {s} {s}_f{d}({s}_instance *i", .{
+        if (ft.result) |result| cType(result) else "void", prefix, index, prefix,
+    });
+    var p: u32 = 0;
+    while (p < ft.params_len) : (p += 1) {
+        try out.print(", {s} p{d}", .{ cType(type_values[ft.params_off + p]), p });
+    }
+    try out.write(")");
+}
+
 fn writeFunctionDeclarations(out: *Writer, prefix: []const u8) Error!void {
     var d: usize = 0;
     while (d < data_count) : (d += 1) {
@@ -1777,9 +2003,10 @@ fn writeFunctionDeclarations(out: *Writer, prefix: []const u8) Error!void {
             prefix, d, @max(data_segments[d].bytes.len, 1),
         });
     }
-    var i: usize = 0;
+    var i: u32 = 0;
     while (i < function_count) : (i += 1) {
-        try out.print("static {s}_val {s}_f{d}({s}_instance *, const {s}_val *);\n", .{ prefix, prefix, i, prefix, prefix });
+        try writeSignature(out, prefix, i);
+        try out.write(";\n");
     }
     try out.write("\n");
 }
@@ -1790,30 +2017,36 @@ fn writeFunction(out: *Writer, prefix: []const u8, index: u32) Error!void {
     var r = Reader.init(function.body);
     const groups = try r.varU32();
     var local_count: u32 = ft.params_len;
+    var p: u32 = 0;
+    while (p < ft.params_len) : (p += 1) local_types[p] = type_values[ft.params_off + p];
     var g: u32 = 0;
     while (g < groups) : (g += 1) {
         const count = try r.varU32();
-        _ = try valType(try r.byte());
-        if (count > 65536 - local_count) return Error.TooManyItems;
+        const t = try valType(try r.byte());
+        if (count > MAX_LOCALS - local_count) return Error.TooManyItems;
+        @memset(local_types[local_count .. local_count + count], t);
         local_count += count;
     }
 
     var validation_reader = r;
     var validator = StackValidator{ .local_count = local_count };
-    const max_stack = try validator.validate(&validation_reader, if (ft.result == null) 0 else 1);
+    const max_stack = try validator.validate(&validation_reader, ft.result);
 
+    // Clang and GCC promote these fixed-index arrays to registers at -O2;
+    // see "Generated Code Shape" in docs/qip-component-to-native.md.
+    try writeSignature(out, prefix, index);
     try out.print(
-        \\static {s}_val {s}_f{d}({s}_instance *i, const {s}_val *args) {{
-        \\  {s}_val s[{d}], v[{d}], z;
+        \\ {{
+        \\  {s}_val s[{d}], v[{d}];
         \\  uint32_t sp = 0;
-        \\  memset(v, 0, sizeof(v)); memset(&z, 0, sizeof(z));
-        \\  (void)args; if (0) goto f_return;
+        \\  memset(v, 0, sizeof(v));
+        \\  (void)s; (void)sp; if (0) goto f_return;
         \\  if (++i->call_depth > {s}_CALL_DEPTH_LIMIT) {s}_trap(i, {s}_TRAP_CALL_DEPTH);
         \\
-    , .{ prefix, prefix, index, prefix, prefix, prefix, @max(max_stack, 1), @max(local_count, 1), prefix, prefix, prefix });
-    var p: u32 = 0;
+    , .{ prefix, @max(max_stack, 1), @max(local_count, 1), prefix, prefix, prefix });
+    p = 0;
     while (p < ft.params_len) : (p += 1) {
-        try out.print("  v[{d}] = args[{d}];\n", .{ p, p });
+        try out.print("  v[{d}].{s} = p{d};\n", .{ p, valField(type_values[ft.params_off + p]), p });
     }
     const function_control = Control{
         .kind = .function,
@@ -1832,10 +2065,10 @@ fn writeFunction(out: *Writer, prefix: []const u8, index: u32) Error!void {
     if (r.remaining() != 0) return Error.InvalidSection;
     try out.write("f_return: ;\n");
     try out.write("  --i->call_depth;\n");
-    if (ft.result == null) {
-        try out.write("  return z;\n}\n\n");
+    if (ft.result) |result| {
+        try out.print("  return s[sp - 1].{s};\n}}\n\n", .{valField(result)});
     } else {
-        try out.write("  return s[sp - 1];\n}\n\n");
+        try out.write("}\n\n");
     }
 }
 
@@ -1908,7 +2141,6 @@ fn writeWrapper(out: *Writer, prefix: []const u8, contract: Contract) Error!void
         \\{s}_status {s}_render(
         \\    {s}_instance *i, uint32_t input_size,
         \\    uint32_t *output_offset, uint32_t *output_size) {{
-        \\  {s}_val arg, result;
         \\  qip_render_workspace_private *private_data;
         \\  uint64_t render_result;
         \\  uint32_t output_ptr, n;
@@ -1921,9 +2153,7 @@ fn writeWrapper(out: *Writer, prefix: []const u8, contract: Contract) Error!void
         \\  trapped = setjmp(i->trap_target);
         \\  if (trapped) {{ i->trap_active = 0; i->call_depth = 0; return ({s}_status)trapped; }}
         \\  {s}_mark_dirty(i, {s}_INPUT_OFFSET, input_size);
-        \\  arg.u32 = input_size;
-        \\  result = {s}_f{d}(i, &arg);
-        \\  render_result = result.u64;
+        \\  render_result = {s}_f{d}(i, input_size);
         \\  n = (uint32_t)render_result;
         \\  if (render_result >> 63) {{
         \\    *output_offset = 0;
@@ -1943,6 +2173,13 @@ fn writeWrapper(out: *Writer, prefix: []const u8, contract: Contract) Error!void
         \\  return {s}_OK;
         \\}}
         \\
+        \\
+    , .{
+        prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, prefix, contract.render, prefix, prefix, prefix, prefix, prefix,
+    });
+    var u: usize = 0;
+    while (u < uniform_count) : (u += 1) try writeUniformWrapper(out, prefix, uniforms[u]);
+    try out.write(
         \\#if defined(__clang__)
         \\#pragma clang diagnostic pop
         \\#elif defined(__GNUC__)
@@ -1950,17 +2187,48 @@ fn writeWrapper(out: *Writer, prefix: []const u8, contract: Contract) Error!void
         \\#endif
         \\#endif /* QIP_WASM_IMPLEMENTATION */
         \\#ifdef __cplusplus
-        \\}}
+        \\}
         \\#endif
         \\#endif
         \\
-    , .{
-        prefix,          prefix, prefix, prefix,
-        prefix,          prefix, prefix, prefix,
-        prefix,          prefix, prefix, prefix,
-        contract.render, prefix, prefix, prefix,
-        prefix,          prefix,
+    );
+}
+
+fn writeUniformSignature(out: *Writer, prefix: []const u8, uniform: Uniform) Error!void {
+    try out.print("{s}_status {s}_uniform_set_{s}({s}_instance *i, {s} value", .{
+        prefix, prefix, uniform.key, prefix, cType(uniform.value_type),
     });
+    if (uniform.applied_type) |t| try out.print(", {s} *applied", .{cType(t)});
+    try out.write(")");
+}
+
+/// Calls a uniform setter with the same instance checks and recoverable trap
+/// handling as `render`. Hosts call these after `init` and before `render`.
+fn writeUniformWrapper(out: *Writer, prefix: []const u8, uniform: Uniform) Error!void {
+    try writeUniformSignature(out, prefix, uniform);
+    try out.print(
+        \\ {{
+        \\  qip_render_workspace_private *private_data;
+        \\  int trapped;
+        \\  if (!i || !i->workspace || !i->memory) return {s}_INVALID_ARGUMENT;
+        \\  private_data = qip_render_workspace_private_data(i->workspace);
+        \\  if (i->workspace_generation != private_data->generation) return {s}_STALE_INSTANCE;
+        \\  i->call_depth = 0; i->trap_active = 1;
+        \\  trapped = setjmp(i->trap_target);
+        \\  if (trapped) {{ i->trap_active = 0; i->call_depth = 0; return ({s}_status)trapped; }}
+        \\
+    , .{ prefix, prefix, prefix });
+    if (uniform.applied_type) |t| {
+        try out.print(
+            \\  {{ {s} result = {s}_f{d}(i, value);
+            \\    i->trap_active = 0;
+            \\    if (applied) *applied = result; }}
+            \\
+        , .{ cType(t), prefix, uniform.function_index });
+    } else {
+        try out.print("  {s}_f{d}(i, value);\n  i->trap_active = 0;\n", .{ prefix, uniform.function_index });
+    }
+    try out.print("  return {s}_OK;\n}}\n\n", .{prefix});
 }
 
 fn generate(wasm: []const u8) Error!usize {
@@ -2014,10 +2282,10 @@ fn expectInvalidIndexInstruction(bytes: []const u8, local_count: u32) !void {
     try std.testing.expectEqual(@as(usize, 0), out.pos);
 }
 
-fn validateTestStack(bytes: []const u8, result_arity: u1) Error!u32 {
+fn validateTestStack(bytes: []const u8, result: ?ValType) Error!u32 {
     var reader = Reader.init(bytes);
     var validator = StackValidator{ .local_count = 0 };
-    return validator.validate(&reader, result_arity);
+    return validator.validate(&reader, result);
 }
 
 test "reject out-of-range local instruction indices before emitting C" {
@@ -2061,12 +2329,12 @@ test "reject writes to immutable globals before emitting C" {
 
 test "reject operand stack underflow" {
     const body = [_]u8{ 0x6a, 0x0b }; // i32.add; end
-    try std.testing.expectError(Error.StackUnderflow, validateTestStack(&body, 0));
+    try std.testing.expectError(Error.StackUnderflow, validateTestStack(&body, null));
 }
 
 test "reject extra operand stack values at function end" {
     const body = [_]u8{ 0x41, 0x00, 0x0b }; // i32.const 0; end
-    try std.testing.expectError(Error.StackMismatch, validateTestStack(&body, 0));
+    try std.testing.expectError(Error.StackMismatch, validateTestStack(&body, null));
 }
 
 test "do not consume values below a block stack boundary" {
@@ -2078,7 +2346,7 @@ test "do not consume values below a block stack boundary" {
         0x1a, // drop
         0x0b, // end function
     };
-    try std.testing.expectError(Error.StackUnderflow, validateTestStack(&body, 0));
+    try std.testing.expectError(Error.StackUnderflow, validateTestStack(&body, null));
 }
 
 test "accept balanced polymorphic dead code" {
@@ -2088,7 +2356,7 @@ test "accept balanced polymorphic dead code" {
         0x1a, // drop
         0x0b, // end function
     };
-    try std.testing.expectEqual(@as(u32, 1), try validateTestStack(&body, 0));
+    try std.testing.expectEqual(@as(u32, 1), try validateTestStack(&body, null));
 }
 
 test "compute the exact maximum operand stack height" {
@@ -2098,7 +2366,7 @@ test "compute the exact maximum operand stack height" {
         0x6a, // i32.add
         0x0b, // end function
     };
-    try std.testing.expectEqual(@as(u32, 2), try validateTestStack(&body, 1));
+    try std.testing.expectEqual(@as(u32, 2), try validateTestStack(&body, .i32));
 }
 
 test "size generated C operand arrays from maximum stack height" {
@@ -2120,11 +2388,144 @@ test "size generated C operand arrays from maximum stack height" {
 
     var out = Writer{};
     try writeFunction(&out, "test", 0);
-    try std.testing.expect(std.mem.indexOf(u8, output_buf[0..out.pos], "test_val s[2], v[1], z;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output_buf[0..out.pos], "test_val s[2], v[1];") != null);
 }
 
 test "reject operand stacks above the translation limit" {
-    var validator = StackValidator{ .local_count = 0 };
-    try validator.push(MAX_STACK_VALUES);
-    try std.testing.expectError(Error.TooManyItems, validator.push(1));
+    var validator = StackValidator{ .local_count = 0, .height = MAX_STACK_VALUES };
+    try std.testing.expectError(Error.TooManyItems, validator.push(.i32));
+}
+
+test "reject mismatched operand types" {
+    const cases = [_][]const u8{
+        &.{ 0x41, 0x01, 0x42, 0x02, 0x6a, 0x1a, 0x0b }, // i32.add on i32, i64
+        &.{ 0x43, 0, 0, 0, 0, 0x45, 0x1a, 0x0b }, // i32.eqz on f32
+        &.{ 0x41, 0x00, 0x42, 0x00, 0x41, 0x01, 0x1b, 0x1a, 0x0b }, // select i32, i64
+        &.{ 0x42, 0x00, 0x04, 0x40, 0x0b, 0x0b }, // if on i64
+        &.{ 0x42, 0x00, 0x28, 0x02, 0x00, 0x1a, 0x0b }, // i32.load from an i64 address
+        &.{ 0x41, 0x00, 0x42, 0x00, 0x36, 0x02, 0x00, 0x0b }, // i32.store of an i64
+    };
+    for (cases) |body| {
+        try std.testing.expectError(Error.TypeMismatch, validateTestStack(body, null));
+    }
+    // A function result must have the declared type.
+    try std.testing.expectError(Error.TypeMismatch, validateTestStack(&.{ 0x42, 0x00, 0x0b }, .i32));
+}
+
+test "check local types, block results and branch labels" {
+    local_types[0] = .f64;
+    var reader = Reader.init(&.{ 0x41, 0x00, 0x21, 0x00, 0x0b }); // local.set f64 from i32
+    var validator = StackValidator{ .local_count = 1 };
+    try std.testing.expectError(Error.TypeMismatch, validator.validate(&reader, null));
+
+    // block (result i32) i64.const 0 end
+    try std.testing.expectError(Error.TypeMismatch, validateTestStack(&.{ 0x02, 0x7f, 0x42, 0x00, 0x0b, 0x1a, 0x0b }, null));
+    // block (result i32) block (result i64) i32.const 0 br_table 0 1 end
+    try std.testing.expectError(Error.TypeMismatch, validateTestStack(&.{
+        0x02, 0x7f, 0x02, 0x7e, 0x42, 0x00, 0x41, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x41, 0x00, 0x0b, 0x1a, 0x0b,
+    }, null));
+    // block (result f32) f32.const 0 i32.const 1 br_if 0 end drop
+    try std.testing.expectEqual(@as(u32, 2), try validateTestStack(&.{
+        0x02, 0x7d, 0x43, 0, 0, 0, 0, 0x41, 0x01, 0x0d, 0x00, 0x0b, 0x1a, 0x0b,
+    }, null));
+}
+
+test "unreachable code accepts any operand type" {
+    // unreachable; f32.neg; drop
+    try std.testing.expectEqual(@as(u32, 1), try validateTestStack(&.{ 0x00, 0x8c, 0x1a, 0x0b }, null));
+    // unreachable; select; i32.eqz; drop
+    try std.testing.expectEqual(@as(u32, 1), try validateTestStack(&.{ 0x00, 0x1b, 0x45, 0x1a, 0x0b }, null));
+}
+
+test "validate uniform keys" {
+    try std.testing.expect(isUniformKey("quality"));
+    try std.testing.expect(isUniformKey("color_rgba"));
+    try std.testing.expect(isUniformKey("r2"));
+    try std.testing.expect(!isUniformKey(""));
+    try std.testing.expect(!isUniformKey("2r"));
+    try std.testing.expect(!isUniformKey("Quality"));
+    try std.testing.expect(!isUniformKey("bad_"));
+    try std.testing.expect(!isUniformKey("a__b"));
+    try std.testing.expect(!isUniformKey("a-b"));
+    try std.testing.expect(!isUniformKey("a" ** 64));
+}
+
+fn setUpUniformExport(name: []const u8, param: ValType, result: ?ValType) void {
+    resetModule();
+    type_values[0] = param;
+    type_value_count = 1;
+    types[0] = .{ .params_off = 0, .params_len = 1, .result = result };
+    type_count = 1;
+    functions[0] = .{ .type_index = 0 };
+    function_count = 1;
+    exports[0] = .{ .name = name, .kind = 0, .index = 0 };
+    export_count = 1;
+}
+
+test "collect uniform setters by key" {
+    defer resetModule();
+    setUpUniformExport("uniform_set_quality__0x64", .i32, .i32);
+    try readUniforms();
+    try std.testing.expectEqual(@as(usize, 1), uniform_count);
+    try std.testing.expectEqualStrings("quality", uniforms[0].key);
+    try std.testing.expectEqual(ValType.i32, uniforms[0].value_type);
+
+    // The qip host ignores setter results, so setters that return nothing work.
+    setUpUniformExport("uniform_set_columns", .i32, null);
+    try readUniforms();
+    try std.testing.expectEqual(@as(usize, 1), uniform_count);
+    try std.testing.expectEqual(@as(?ValType, null), uniforms[0].applied_type);
+
+    // The host never calls a setter whose key is invalid.
+    setUpUniformExport("uniform_set_Amount", .f32, .f32);
+    try readUniforms();
+    try std.testing.expectEqual(@as(usize, 0), uniform_count);
+
+    setUpUniformExport("uniform_set_amount", .f32, .f32);
+    exports[1] = .{ .name = "uniform_set_amount__1", .kind = 0, .index = 0 };
+    export_count = 2;
+    try std.testing.expectError(Error.InvalidContentContract, readUniforms());
+}
+
+test "emit typed parameters and results for direct calls" {
+    resetModule();
+    defer resetModule();
+    type_values[0] = .i64;
+    type_values[1] = .f32;
+    type_value_count = 2;
+    types[0] = .{ .params_off = 0, .params_len = 2, .result = .f64 };
+    types[1] = .{ .params_off = 0, .params_len = 0, .result = null };
+    type_count = 2;
+    functions[0] = .{ .type_index = 0, .body = &.{ 0x00, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b } };
+    functions[1] = .{ .type_index = 1, .body = &.{
+        0x00, 0x42, 0x01, 0x43, 0, 0, 0, 0, 0x10, 0x00, 0x1a, 0x0b,
+    } };
+    function_count = 2;
+
+    var out = Writer{};
+    try writeFunction(&out, "test", 0);
+    try writeFunction(&out, "test", 1);
+    const c = output_buf[0..out.pos];
+    try std.testing.expect(std.mem.indexOf(u8, c, "static double test_f0(test_instance *i, uint64_t p0, float p1) {") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c, "  v[0].u64 = p0;\n  v[1].f32 = p1;\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c, "  return s[sp - 1].f64;\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c, "static void test_f1(test_instance *i) {") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c, "s[cb0].f64 = test_f0(i, s[cb0 + 0u].u64, s[cb0 + 1u].f32);") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c, "_val a") == null);
+}
+
+test "skip custom sections anywhere in the module" {
+    defer resetModule();
+    const wasm = [_]u8{
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x07, 0x04, 'n', 'a', 'm', 'e', 0xff, 0xff, // leading custom section
+        0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type: () -> ()
+        0x03, 0x02, 0x01, 0x00, // function: type 0
+        0x00, 0x03, 0x01, 'x', 0x00, // custom section between known sections
+        0x05, 0x04, 0x01, 0x01, 0x01, 0x01, // memory: min 1, max 1 page
+        0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b, // code: empty body
+        0x00, 0x05, 0x04, 't', 'a', 'r', 'g', // trailing custom section
+    };
+    try parseModule(&wasm);
+    try std.testing.expectEqual(@as(usize, 1), function_count);
 }

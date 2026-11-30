@@ -1,4 +1,4 @@
-.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
+.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
 
 default: qip compliance components recipes
 
@@ -615,6 +615,12 @@ application/wasm/qip-component-to-c.wasm: application/wasm/qip-component-to-c.zi
 application/wasm/qip-component-to-zig.wasm: ZIG_WASM_MAX_MEMORY = 41943040
 application/wasm/qip-component-to-zig.wasm: application/wasm/qip-component-to-zig.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
+
+# Written in Odin. Bounds checks stay on because the translator parses
+# untrusted modules: a bug traps instead of emitting wrong code.
+application/wasm/qip-component-to-odin.wasm: ODIN_WASM_MAX_MEMORY = 41943040
+application/wasm/qip-component-to-odin.wasm: application/wasm/qip-component-to-odin.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -o:size -extra-linker-flags:"-z stack-size=1048576 --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
 application/wasm/qip-component-to-swift.wasm: ZIG_WASM_MAX_MEMORY = 41943040
 application/wasm/qip-component-to-swift.wasm: application/wasm/qip-component-to-swift.zig
@@ -1357,6 +1363,7 @@ test-markdown-pathological: qip text/markdown/gfm-commonmark.0.31.2.wasm
 
 test-qip-component-to-c: qip application/wasm/qip-component-to-c.wasm
 	wat2wasm test/fixtures/qip-component-to-c-traps.wat -o test/fixtures/qip-component-to-c-traps.wasm
+	wat2wasm test/fixtures/qip-component-to-c-floats.wat -o test/fixtures/qip-component-to-c-floats.wasm
 	QIP_BIN=$(QIP_BIN) sh test/qip-component-to-c.sh
 
 test-qip-component-to-zig: qip application/wasm/qip-component-to-zig.wasm
@@ -1366,6 +1373,15 @@ test-qip-component-to-zig: qip application/wasm/qip-component-to-zig.wasm
 	wat2wasm test/fixtures/qip-component-to-zig-float-traps.wat -o test/fixtures/qip-component-to-zig-float-traps.wasm
 	wat2wasm test/fixtures/qip-component-to-zig-indirect.wat -o test/fixtures/qip-component-to-zig-indirect.wasm
 	QIP_BIN=$(QIP_BIN) ZIG_TEST_FLAGS="$(ZIG_TEST_FLAGS)" sh test/qip-component-to-zig.sh
+
+# Needs the `odin` toolchain, so it is not part of `make test`.
+test-qip-component-to-odin: qip application/wasm/qip-component-to-odin.wasm
+	wat2wasm test/fixtures/qip-component-to-zig-traps.wat -o test/fixtures/qip-component-to-zig-traps.wasm
+	wat2wasm test/fixtures/qip-component-to-zig-direct.wat -o test/fixtures/qip-component-to-zig-direct.wasm
+	wat2wasm test/fixtures/qip-component-to-zig-floats.wat -o test/fixtures/qip-component-to-zig-floats.wasm
+	wat2wasm test/fixtures/qip-component-to-zig-float-traps.wat -o test/fixtures/qip-component-to-zig-float-traps.wasm
+	wat2wasm test/fixtures/qip-component-to-zig-indirect.wat -o test/fixtures/qip-component-to-zig-indirect.wasm
+	QIP_BIN=$(QIP_BIN) sh test/qip-component-to-odin.sh
 
 test-qip-component-to-swift: qip application/wasm/qip-component-to-swift.wasm
 	wat2wasm test/fixtures/qip-component-to-zig-traps.wat -o test/fixtures/qip-component-to-zig-traps.wasm

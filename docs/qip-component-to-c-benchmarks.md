@@ -133,8 +133,10 @@ retain three memories totaling 437.9 MiB.
 That memory saving has a throughput cost. Default guard-page wasm2c is 1.73×
 faster and V8 is 1.68× faster than QIP generated C on this pipeline. With the
 same explicit-bounds strategy, wasm2c is about 10.5% faster. The remaining gap
-includes WABT's stronger stack-to-local lowering, QIP's write tracking, and the
-workspace turnover between stages. Node and wasm2c retain three initialized
+includes WABT's typed call lowering, QIP's write tracking, and the workspace
+turnover between stages. These runs predate typed direct-call parameters, which
+made BMP to PNG about 30% faster on its own (see
+[Generated Code Shape](/docs/qip-component-to-native#generated-code-shape)). Node and wasm2c retain three initialized
 instances; the shared QIP allocation must clear the prior component's dirty
 bytes, preserve the relocated input, and initialize the next component.
 

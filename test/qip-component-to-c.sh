@@ -89,4 +89,22 @@ for dirty_tracking in 0 1; do
     "$tmp_dir/traps-$dirty_tracking"
 done
 
+# Float nearest/min/max and uniform setter wrappers, compared with qip run.
+"$qip_bin" run -i test/fixtures/qip-component-to-c-floats.wasm \
+    -o "$tmp_dir/floats.h" "$translator"
+"$cc_bin" -std=c11 -O2 -Wall -Wextra -Werror \
+    "-DQIP_WASM_GENERATED_HEADER=\"$tmp_dir/floats.h\"" \
+    test/qip-component-to-c-floats.c -lm -o "$tmp_dir/floats"
+# 0.5 1.5 2.5 -0.5 -2.5 0 -0 3.7 -3.2 nan inf -inf 1e30 0.49999997 4.5 -1.25
+printf '\000\000\000\077\000\000\300\077\000\000\040\100\000\000\000\277\000\000\040\300\000\000\000\000\000\000\000\200\315\314\154\100\315\314\114\300\000\000\300\177\000\000\200\177\000\000\200\377\312\362\111\161\377\377\377\076\000\000\220\100\000\000\240\277' \
+    > "$tmp_dir/floats.bin"
+for uniforms in "1 0 0" "2.5 -3 4" "0.5 7 0"; do
+    set -- $uniforms
+    "$qip_bin" run -i "$tmp_dir/floats.bin" -o "$tmp_dir/floats.qip" \
+        test/fixtures/qip-component-to-c-floats.wasm \
+        -u "scale=$1" -u "bias=$2" -u "shift=$3"
+    "$tmp_dir/floats" "$1" "$2" "$3" < "$tmp_dir/floats.bin" > "$tmp_dir/floats.native"
+    cmp "$tmp_dir/floats.qip" "$tmp_dir/floats.native"
+done
+
 echo "qip-component-to-c native parity tests passed"
