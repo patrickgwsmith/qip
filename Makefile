@@ -374,6 +374,12 @@ image/ktx2/ktx2-rgba32float-rotate-and-flip.wasm: image/ktx2/ktx2-rgba32float-ro
 image/ktx2/ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.wasm image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm: image/ktx2/%.wasm: image/ktx2/%.zig image/lib/ktx2-rgba8-srgb.zig image/lib/ktx2-rgba32float.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba8_srgb --dep ktx2_rgba32float -Mroot=$< -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig -femit-bin=$@
 
+image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm: ZIG_WASM_MAX_MEMORY = 75497472
+image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm: image/ktx2/%.wasm: image/ktx2/%.zig image/ktx2/lib/ktx2-diff.zig image/lib/ktx2-rgba8-srgb.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba8_srgb --dep ktx2_diff -Mroot=$< --dep ktx2_rgba8_srgb -Mktx2_diff=image/ktx2/lib/ktx2-diff.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -femit-bin=$@
+
+application/json/diff-score-combine.wasm: ZIG_WASM_MAX_MEMORY = 2097152
+
 image/png/png-to-bmp-b8g8r8a8-srgb-simd.wasm: image/png/png-to-bmp-b8g8r8a8-srgb-simd.zig image/png/png-to-bmp-b8g8r8a8-srgb.zig
 	$(ZIG_ENV) zig build-exe $< -target wasm32-freestanding -O ReleaseFast -fstrip -fno-entry -rdynamic --max-memory=$(ZIG_WASM_MAX_MEMORY) -mcpu=generic+simd128 -femit-bin=$@
 
@@ -1461,6 +1467,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/time-series-polylines.mjs
 	node --test test/fiscal-quarter-bars.mjs
 	node --test test/svg-to-pdf-inter-font.mjs
+	node --test test/ktx2-diff.mjs
 	node --test test/svg-rasterizer-rgba32float-simd.mjs
 	node --test test/svg-rasterizer-features.mjs
 	node --test test/svg-rasterizer-thorvg.mjs
@@ -1622,6 +1629,14 @@ test-wasm-bounded-output: application/wasm/wasm-bounded-output.wasm
 
 test-wasm-memory-resumable: application/wasm/wasm-memory-resumable.wasm
 	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) application/wasm/wasm-memory-resumable.zig
+
+.PHONY: test-ktx2-diff
+test-ktx2-diff: qip image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm application/json/diff-score-combine.wasm image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm image/svg+xml/svg-rasterize-thorvg-to-ktx2-r8g8b8a8-srgb.wasm image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb-simd.wasm
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_diff -Mroot=image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.zig --dep ktx2_rgba8_srgb -Mktx2_diff=image/ktx2/lib/ktx2-diff.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_diff -Mroot=image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.zig --dep ktx2_rgba8_srgb -Mktx2_diff=image/ktx2/lib/ktx2-diff.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_diff -Mroot=image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.zig --dep ktx2_rgba8_srgb -Mktx2_diff=image/ktx2/lib/ktx2-diff.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) application/json/diff-score-combine.zig
+	node --test test/ktx2-diff.mjs
 
 fuzz-zlib: bytes/zlib-compress.wasm bytes/zlib-compress-fixed-huffman.wasm bytes/zlib-compress-dynamic-huffman.wasm bytes/zlib-compress-dynamic-huffman-opt.wasm bytes/zlib-decompress.wasm
 	node tools/fuzz-zlib.mjs 20000
@@ -1872,6 +1887,8 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
 		elif [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_rgba32float -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig || status=1; \
+		elif [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.zig" ] || [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.zig" ] || [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.zig" ]; then \
+			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_diff -Mroot="$$f" --dep ktx2_rgba8_srgb -Mktx2_diff=image/ktx2/lib/ktx2-diff.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
 		elif [ "$$f" = "image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep png_encoder_impl -Mroot="$$f" --dep ktx2_rgba8_srgb --dep ktx2_bgra8_srgb -Mpng_encoder_impl=image/bmp/bmp-to-png.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_bgra8_srgb=image/lib/ktx2-bgra8-srgb.zig || status=1; \
 		else \

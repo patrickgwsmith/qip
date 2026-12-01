@@ -318,3 +318,71 @@ The RGBA8 sRGB payload costs 4 bytes per pixel. Use it for general 8-bit image
 content and GPU upload, but not between operations that need linear light or
 more than 8-bit precision. The RGBA8/float converters share their input and
 output buffer and reserve 512 MiB for the 25 MP RGBA32F limit.
+
+## Diff and compare
+
+Three canonical RGBA8 sRGB diff components accept two `image/ktx2` images packed
+as `multipart/related;type="image/ktx2";boundary=uuid-00000000-0000-0000-0000-000000000000`
+(actual image as the root part, expected image as the second part, raw binary
+parts with `Content-Transfer-Encoding` rejected). Each component has a 64 MiB
+combined input cap (`72 MiB` max Wasm memory, `1152` pages) and rejects
+malformed framing with failure mode `0` and mismatched dimensions with failure
+mode `1`:
+
+- `ktx2-r8g8b8a8-srgb-diff-pixel.wasm` outputs `application/json` with
+  `score` (`1 - mismatch_ratio`), exact and direct-tolerance pixel counts,
+  symmetric neighborhood anti-aliasing counts (`aa_tolerated_pixels`),
+  `mismatched_pixels`, `first_mismatch_x`/`y`, `max_channel_diff`,
+  `max_neighborhood_diff`, `mae`, `rmse`, and `psnr_db`. Uniforms:
+  `channel_tolerance` (`0..255`, default `2`), `neighborhood_radius` (`0..2`,
+  default `1` for a 3×3 window), and `premultiply_alpha` (`0|1`, default `1`).
+- `ktx2-r8g8b8a8-srgb-diff-ssim.wasm` computes Structural Similarity (SSIM, a
+  perceptual measure of local luminance, contrast, and structure) over tiled
+  blocks across Rec.709 `Y`, `Cb`, `Cr`, and `A`. It outputs `application/json`
+  with `score` (`clamp(ssim, 0, 1)`), channel SSIM values, and the worst block
+  (`min_block_ssim`, `worst_block_x`, `worst_block_y`). Uniforms: `window_size`
+  (`2..16`, default `8`) and `premultiply_alpha` (`0|1`, default `1`).
+- `ktx2-r8g8b8a8-srgb-diff-image.wasm` writes a diagnostic canonical RGBA8 sRGB
+  KTX2 image in place using a 4-row rolling staging buffer. Uniforms: `mode`
+  (`0` = classified overlay with dimmed reference, cyan AA-tolerated edges, and
+  magenta/red mismatches; `1` = amplified absolute channel diff; `2` = binary
+  mismatch mask), `channel_tolerance`, `neighborhood_radius`,
+  `premultiply_alpha`, and `amplify` (`1..64`, default `4`).
+
+Both JSON diff components emit `"metric"` and `"score"` in `[0, 1]`, so they
+compose with `application/json/diff-score-combine.wasm` (`256 KiB` input cap,
+`2 MiB` max memory). `diff-score-combine.wasm` accepts either one report object
+or a JSON array of up to 64 reports, combines them with `mode` (`0` = weighted
+mean, `1` = minimum, `2` = weighted geometric mean) and optional `w0`..`w3`
+weight overrides, and recoverably rejects results below `min_score` (mode `1`)
+or `min_each` (mode `2`).
+
+Run a pixel diff piped directly into a pass/fail score gate:
+
+```sh
+qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -- \
+  image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm \
+  application/json/diff-score-combine.wasm -u min_score=0.98
+```
+
+Combine both pixel and SSIM scores with custom weights, and render a visual diff
+PNG when a check fails:
+
+```sh
+qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o pixel.json -- \
+  image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm
+qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o ssim.json -- \
+  image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm
+printf '[%s,%s]\n' "$(cat pixel.json)" "$(cat ssim.json)" | \
+  qip run application/json/diff-score-combine.wasm -u w0=0.4 -u w1=0.6 -u min_score=0.95
+
+qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o diff.png -- \
+  image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm \
+  image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm
+```
+
+Run the Zig unit tests and Node integration suite with:
+
+```sh
+make -j test-ktx2-diff
+```

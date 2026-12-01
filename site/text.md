@@ -50,6 +50,7 @@ Related tools: [syntax highlighter](/syntax-highlight) and [HTML accessibility t
 ## JSON (`application/json`)
 
 - [`json-prettify.wasm`](/application/json/json-prettify.wasm) formats JSON with indentation and line breaks.
+- [`diff-score-combine.wasm`](/application/json/diff-score-combine.wasm) combines one or more JSON diff reports containing `[0, 1]` `"score"` fields using weighted mean, minimum, or geometric mean, and optionally rejects results below `min_score` or `min_each`.
 - [`json-schema-2020-12-must-be-valid.wasm`](/application/json/json-schema-2020-12-must-be-valid.wasm) validates a document against a JSON Schema draft 2020-12 schema. It takes `{"schema": …, "instance": …, "schemas": {…}}` and outputs the document unchanged when it conforms.
 - [`json-schema-to-wasm.wasm`](/application/json/json-schema-to-wasm.wasm) compiles a draft 2020-12 schema into a validator component that takes bare documents. It returns `application/wasm`.
 

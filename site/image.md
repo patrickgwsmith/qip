@@ -115,6 +115,12 @@ omitted, and recoverably reject the opposite scaling direction.
 Both components accept `rotation_degrees=0|90|180|270`, `flip_horizontal=0|1`,
 and `flip_vertical=0|1`. Rotation is clockwise and happens before either flip.
 
+### Compare and diff
+
+- [`ktx2-r8g8b8a8-srgb-diff-pixel.wasm`](/image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm) compares two canonical RGBA8 sRGB KTX2 images (`multipart/related`) with exact, per-channel tolerance, and symmetric anti-aliasing neighborhood checks, returning JSON metrics (`score`, `mismatched_pixels`, `aa_tolerated_pixels`, `mae`, `rmse`, `psnr_db`).
+- [`ktx2-r8g8b8a8-srgb-diff-ssim.wasm`](/image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm) computes block-based Structural Similarity (SSIM) across Rec.709 luminance, chroma, and alpha for two canonical RGBA8 sRGB KTX2 images, returning JSON metrics including `score` and the worst local block (`min_block_ssim`, `worst_block_x`, `worst_block_y`).
+- [`ktx2-r8g8b8a8-srgb-diff-image.wasm`](/image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm) renders a diagnostic canonical RGBA8 sRGB KTX2 diff image in place (classified overlay, amplified channel difference, or binary mismatch mask) that pipes directly into PNG or WebP encoders.
+
 Related tool: [resize image](/image/resize).
 
 ### Decode and encode
