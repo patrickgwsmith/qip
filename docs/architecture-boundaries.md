@@ -32,13 +32,16 @@ component where it would otherwise call a library function.
 
 ## Components get only what the host passes
 
-A normal QIP component receives no ambient filesystem, network, environment,
-clock, DOM, database, or secrets. Its host imports define what it can do.
-Without additional imports, a component cannot directly:
+A normal QIP component is plain Core WebAssembly that runs synchronously over
+bounded byte buffers. QIP purposefully omits WASI, the WebAssembly Component
+Model, streaming I/O, network protocols, file I/O, and `async`/`await`. A
+component receives no ambient filesystem, network, environment, clock, DOM,
+database, or secrets. Its host imports define what it can do. Without
+additional imports, a component cannot directly:
 
 - read application secrets or environment variables;
 - query a database;
-- open files or sockets;
+- open files, streams, or sockets;
 - inspect process globals or the DOM;
 - install or load packages; or
 - call platform APIs.
@@ -54,9 +57,13 @@ QIP design:        host ──→ bytes, uniforms, Time, Events ──→ compon
 This is the main reason to add the boundary. Code that cannot reach secrets,
 files, the network, or the DOM is easier to approve, including generated or
 third-party code that you did not write. Review becomes concrete: inspect the
-imports and the bytes supplied at each call. Fixed memory and proven loop
-bounds also limit resource use, and explicit capabilities make a component easier to
-run in another host.
+imports and the bytes supplied at each call. Static bytecode checks (`wasm-strict-profile.wasm`,
+`wasm-bounded-loops.wasm`, `wasm-nontrapping-divides.wasm`, and
+`wasm-memory-resumable.wasm`) can inspect a module before the host loads it,
+and language-independent Compliance oracles (`qip comply`) let test suites
+outlive any single implementation. Fixed memory and proven loop bounds also
+limit resource use, and explicit capabilities make a component easier to run in
+another host.
 
 Content components receive input bytes and uniforms. A host can add the Time
 and Events capabilities for retained state. Compliance oracles receive only the
@@ -302,9 +309,10 @@ already trusted, local, and tightly coupled to one host.
 
 ### When not to use QIP
 
-Keep work in normal host code when it needs live database access, open-ended
-networking, secrets, platform UI APIs, framework lifecycle hooks, background
-services, or large shared mutable state.
+Keep work in normal host code when it needs streaming I/O, network protocols or
+open-ended sockets, direct file I/O, `async`/`await` concurrency, live database
+access, secrets, platform UI APIs, framework lifecycle hooks, background
+services, or large unbounded shared mutable state.
 
 Do not split a coherent operation into many components only to maximize the
 number of boundaries. Each boundary should identify useful data, isolate code
