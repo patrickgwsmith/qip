@@ -21,6 +21,20 @@ const META_KEYSYMS = new Set([
   ...[..."ACVXZTacvxzt"].map((c) => c.charCodeAt(0)),
 ]);
 
+// Wraps a component's exports so every function call is appended to `log` as
+// [name, args]. Components are deterministic, so replaying the log into a
+// fresh instance of the same module reproduces the live instance's state.
+function recordedExports(exportsObj, log) {
+  const recorded = {};
+  for (const [name, value] of Object.entries(exportsObj)) {
+    recorded[name] = typeof value !== "function" ? value : (...args) => {
+      log.push([name, args]);
+      return value.apply(exportsObj, args);
+    };
+  }
+  return recorded;
+}
+
 const formatMS = (ms) => ms.toFixed(1);
 const formatCount = (count) => String(count).padStart(3, " ");
 
@@ -135,9 +149,11 @@ class QIPPlayElement extends HTMLElement {
   _isIntersecting = true; _intersectionObserver = null; _documentAbort = null;
   // Component
   _exports = null; _session = null; _memory = null; _uniforms = []; _sourceElement = null;
+  // The primary module and every call made into it, for renderOutput's replay.
+  _module = null; _callLog = [];
   _steps = []; _postStages = []; _inputSize = 0; _outputCapacity = 0; _wasmByteLength = 0;
   // Presentation
-  _canvas = null; _presentationElement = null; _contentType = ""; _relatedDelimiter = null;
+  _canvas = null; _presentationElement = null; _contentType = ""; _outputType = ""; _relatedDelimiter = null;
   _inlineSVG = false; _noTextSelection = false; _svgBlobURL = ""; _svgLoadGeneration = 0;
   _ctx = null; _imageData = null; _presentationConvert = null; _presentationSourceProfileKey = "";
   _presentationN = 0; _outputProfile = null; _canvasProfile = null; _hasRenderedFrame = false;
@@ -194,7 +210,7 @@ class QIPPlayElement extends HTMLElement {
     if (!(exportsObj.memory instanceof WebAssembly.Memory)) throw new Error("qip-play module must export memory");
     return {
       sourceElement, sourceURL, sourceLabel: sourceLabel(sourceElement), moduleBytes: moduleBytes.byteLength,
-      exports: exportsObj, memory: exportsObj.memory, outputCapacity: 0, renderN: 0, lastRenderMS: 0,
+      module: instantiated.module, exports: exportsObj, memory: exportsObj.memory, outputCapacity: 0, renderN: 0, lastRenderMS: 0,
     };
   }
 
@@ -220,7 +236,9 @@ class QIPPlayElement extends HTMLElement {
     }
 
     const primary = loaded[0];
-    const exportsObj = primary.exports;
+    this._module = primary.module;
+    this._callLog = [];
+    const exportsObj = recordedExports(primary.exports, this._callLog);
     for (const name of ["output_content_type_ptr", "output_content_type_size", "begin_update_at", "finish_update", "render"]) {
       if (!(name in exportsObj)) throw new Error("qip-play module missing export " + name);
     }
@@ -249,6 +267,7 @@ class QIPPlayElement extends HTMLElement {
     await this._setupInitialInput(inputSource, inputElement);
 
     this._outputCapacity = primary.outputCapacity;
+    this._outputType = outputType;
     let contentType = mediaTypeOf(outputType);
     this._relatedDelimiter = null;
     if (contentType === "multipart/related") {
@@ -296,6 +315,35 @@ class QIPPlayElement extends HTMLElement {
       this._documentAbort = new AbortController();
       document.addEventListener("visibilitychange", this, { signal: this._documentAbort.signal });
     }
+  }
+
+  /**
+   * Resolves to a Blob of the pipeline's output for the current state, rendered
+   * with `uniforms` overriding the live values. Because components are
+   * deterministic, this replays the input and every call made so far into a
+   * fresh instance of the same module, then sets the overrides and renders
+   * once. The live instance and what's on screen are untouched. For example, a
+   * page can export an editor's document with `renderOutput({ editing: 0 })`.
+   */
+  async renderOutput(uniforms = {}) {
+    if (!this._module || !this._hasRenderedFrame) throw new Error("qip-play has not rendered yet");
+    const overrides = Object.entries(uniforms).map(([key, value]) => ({ key, value: String(value).trim() }));
+    // Snapshot first: the live instance keeps running while this instantiates.
+    const calls = this._callLog.slice();
+    const instance = await WebAssembly.instantiate(this._module, {});
+    const exportsObj = instance.exports;
+    for (const [name, args] of calls) {
+      if (name === "input") readSlice(exportsObj.memory, args[0], args[1].byteLength, "replayed input").set(args[1]);
+      else exportsObj[name](...args);
+    }
+    for (const uniform of overrides) applyUniform(exportsObj, uniform);
+    const step = { exports: exportsObj, memory: exportsObj.memory, outputCapacity: this._outputCapacity };
+    const rendered = this._runPostStages(this._decodeRenderResult(exportsObj.render(0), step));
+    if (rendered.outputLen < 0 || rendered.outputLen > rendered.outputCapacity) {
+      throw new Error("qip-play render returned output outside its output capacity");
+    }
+    const bytes = readSlice(rendered.memory, rendered.outputPtr, rendered.outputLen, "output_ptr/output capacity");
+    return new Blob([bytes.slice()], { type: this._outputType });
   }
 
   _setupIntersectionObserver() {
@@ -480,6 +528,8 @@ class QIPPlayElement extends HTMLElement {
     const capSlice = readSlice(this._memory, inputPtr, inputCap, `input_ptr/${capName}`);
     capSlice.fill(0);
     capSlice.set(bytes, 0);
+    // A fresh instance's memory is already zeroed, so only the bytes are kept.
+    this._callLog.push(["input", [inputPtr, bytes.slice()]]);
     this._inputSize = bytes.length;
     // Keep qip-play contract-simple: write input bytes only. Modules read the
     // initial source during their first Content render.
@@ -586,13 +636,17 @@ class QIPPlayElement extends HTMLElement {
     const pipelineStart = performance.now();
     this._applyUniforms();
     const primaryStart = performance.now();
-    let rendered = this._decodeRenderResult(this._exports.render(inputSize), this._steps[0] || null);
+    const primary = this._decodeRenderResult(this._exports.render(inputSize), this._steps[0] || null);
     if (this._steps[0]) {
       this._steps[0].renderN++;
       this._steps[0].lastRenderMS = performance.now() - primaryStart;
     }
-    if (this._primaryContentType) this._recordPointerSize(rendered);
+    if (this._primaryContentType) this._recordPointerSize(primary);
+    const rendered = this._runPostStages(primary);
+    return { rendered, renderMS: performance.now() - pipelineStart };
+  }
 
+  _runPostStages(rendered) {
     for (const stage of this._postStages) {
       if (rendered.outputLen < 0 || rendered.outputLen > rendered.outputCapacity) {
         throw new Error("qip-play pipeline output exceeds the preceding step capacity");
@@ -625,7 +679,7 @@ class QIPPlayElement extends HTMLElement {
       if (!accepted) throw new Error("qip-play post-processing step " + stage.label + " was rejected by every source");
       rendered = accepted;
     }
-    return { rendered, renderMS: performance.now() - pipelineStart };
+    return rendered;
   }
 
   // Steps after the first component may resize its image, so pointer events

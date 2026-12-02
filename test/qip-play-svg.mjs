@@ -271,3 +271,52 @@ test("no-text-selection lets inline SVG card labels start a captured drag", () =
   assert.deepEqual(element._canvas.captured, [9]);
   assert.equal(element._pendingEvents[0].buttonMask, 1);
 });
+
+test("renderOutput replays the session into a fresh instance with uniforms overridden", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const moduleBytes = await readFile("gui/svg-path-editor.wasm");
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 800 600"><path d="M100 100 L200 100"/></svg>';
+  const source = (attrs) => ({
+    localName: "source", getAttributeNames: () => Object.keys(attrs), getAttribute: (name) => attrs[name] ?? null,
+  });
+  const element = new QIPPlayElement();
+  element.children = [
+    source({ name: "input", src: "/drawing.svg", type: "image/svg+xml" }),
+    source({ src: "/editor.wasm", type: "application/wasm" }),
+  ];
+  Object.assign(element, {
+    replaceChildren() {}, appendChild() {}, _resumeLoop() {},
+    getAttribute(name) { return this._attrs.get(name) ?? null; },
+  });
+  await assert.rejects(element.renderOutput({ editing: 0 }), /has not rendered yet/);
+
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    async arrayBuffer() { return url.endsWith(".wasm") ? moduleBytes.buffer.slice(0) : new TextEncoder().encode(svg).buffer; },
+  });
+  try { await element._init(); } finally { globalThis.fetch = oldFetch; }
+  element._runBootstrapUpdate();
+
+  // Click the first anchor, then nudge it right with the arrow key.
+  element._queuePointerEvent(1, 100, 100, 1);
+  element._queuePointerEvent(0, 100, 100, 1);
+  element._queueKeyEvent(0xff53, 1, 2);
+  element._queueKeyEvent(0xff53, 0, 3);
+  element._runUpdate(5, false);
+  const live = () => {
+    const { rendered } = element._runPresentationPipeline(0);
+    return new TextDecoder().decode(new Uint8Array(rendered.memory.buffer, rendered.outputPtr, rendered.outputLen));
+  };
+  const before = live();
+  assert.match(before, /data-qip-editor-overlay/);
+  assert.match(before, /d="M101 100 L200 100"/);
+
+  const blob = await element.renderOutput({ editing: 0 });
+  assert.equal(blob.type, "image/svg+xml");
+  assert.equal(await blob.text(), svg.replace("M100 100", "M101 100"));
+  // The live instance was never given the override.
+  assert.equal(live(), before);
+
+  await assert.rejects(element.renderOutput({ zoom: 2 }), /missing export uniform_set_zoom/);
+});
