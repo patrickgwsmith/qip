@@ -786,6 +786,7 @@ application/warc/warc-add-open-graph-image-meta.wasm application/warc/warc-add-o
 image/gif/gifsicle-optimize.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 image/bmp/bmp-rgb-metrics.wasm: ZIG_WASM_MAX_MEMORY = 142606336
 multipart/form-data/form-data-to-tar.wasm: ZIG_WASM_MAX_MEMORY = 142606336
+multipart/form-data/site-multipart-add-view-source.wasm: ZIG_WASM_MAX_MEMORY = 226492416
 image/bmp/bmp-to-png.wasm: ZIG_WASM_MAX_MEMORY = 369098752
 image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm: ZIG_WASM_MAX_MEMORY = 369098752
 # Full 25 MP level-9 VP8L encoding needs a 1.25 GiB reclaiming arena in
@@ -1629,6 +1630,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/webp-bmp.mjs
 	node --test test/bmp-rgb-metrics.mjs
 	node --test test/form-data-to-tar.mjs
+	node --test test/site-multipart-add-view-source.mjs
 	node --test test/aws-sigv4-sign.mjs
 	node --test test/wasm-trap-instance-continues.mjs
 
