@@ -2307,10 +2307,18 @@ export async function createQIPRouter(options = {}) {
     return concat(records);
   }
 
+  // HEAD is GET without the body. Every response, including redirects and
+  // errors, goes through headResponse so it keeps the GET body's
+  // Content-Length and returns no body.
   async function resolveRequest(method, requestTarget) {
+    if (method !== "GET" && method !== "HEAD") return makeResponse(405, "text/plain", "Method Not Allowed\n");
+    const response = await resolveGet(requestTarget);
+    return method === "HEAD" ? headResponse(response) : response;
+  }
+
+  async function resolveGet(requestTarget) {
     const current = generation;
     const url = new URL(requestTarget, "http://qip.local");
-    if (method !== "GET" && method !== "HEAD") return makeResponse(405, "text/plain", "Method Not Allowed\n");
     const canonical = canonicalPath(url.pathname);
     if (canonical === null) return makeResponse(400, "text/plain", "Bad Request\n");
     if (canonical !== url.pathname) {
@@ -2323,13 +2331,13 @@ export async function createQIPRouter(options = {}) {
         await build;
         const derived = current.derived.responses.get(canonical);
         if (!derived) throw new Error(`full-site WARC did not produce discovered route ${canonical}`);
-        return method === "HEAD" ? headResponse(derived) : derived;
+        return derived;
       }
     }
     let response = await baseResponse(canonical, current);
     if (!response) {
       const missing = await resolveMissing(current, canonical);
-      if (missing) return method === "HEAD" ? headResponse(missing) : missing;
+      if (missing) return missing;
       return makeResponse(404, "text/plain", "404 page not found\n");
     }
     if (current.recipes.has("application/warc") && !current.components.has(canonical) && !current.sourceMultiparts.has(canonical) && !current.elements.has(canonical)) {
@@ -2340,7 +2348,7 @@ export async function createQIPRouter(options = {}) {
       if (!transformed) throw new Error(`application/warc recipe removed ${targetURI}`);
       response = transformed.response;
     }
-    return method === "HEAD" ? headResponse(response) : response;
+    return response;
   }
 
   // Reruns the application/warc recipes for each page with only that page's

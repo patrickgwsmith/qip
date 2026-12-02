@@ -8,7 +8,6 @@ import { createQIPRouter } from "../npm/qip-router/qip-router.mjs";
 import { buildSiteMultipart, collectSiteFiles } from "../tools/site-to-multipart.mjs";
 import { ContentComponentHost } from "./lib/content-component-host.mjs";
 
-const componentPath = "application/wasm/qip-router-get.wasm";
 const boundary = "uuid-00000000-0000-0000-0000-000000000000";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -78,7 +77,8 @@ async function writeSite(root, files) {
   }
 }
 
-const host = new ContentComponentHost(await readFile(componentPath), { label: "qip-router-get" });
+const host = new ContentComponentHost(await readFile("application/wasm/qip-router-get-body.wasm"), { label: "qip-router-get-body" });
+const responseHost = new ContentComponentHost(await readFile("application/wasm/qip-router-get.wasm"), { label: "qip-router-get" });
 
 // Serves the same site entries from a directory with the Node router. Returns
 // the response, or { error } when the router throws, which is how it rejects
@@ -96,7 +96,7 @@ async function nodeGet(entries, path) {
   }
 }
 
-// Asserts the Node router gives the same body as qip-router-get, or rejects
+// Asserts the Node router gives the same body as qip-router-get-body, or rejects
 // where it rejected.
 async function assertNodeMatches(entries, path, result, label = path) {
   const response = await nodeGet(entries, path);
@@ -108,9 +108,17 @@ async function assertNodeMatches(entries, path, result, label = path) {
   assert.deepEqual(Buffer.from(response.body), Buffer.from(result.output), `${label}: Node router body`);
 }
 
+/** Runs qip-router-get-body: the body alone, rejecting statuses of 400 or more. */
 function get(siteBytes, path, uniforms = {}) {
   const request = multipart([["site", siteBytes], [":path", path]]);
-  const result = host.run(request.bytes, { uniforms: { include_headers: 0, instruction_budget: 1_000_000_000, ...uniforms } });
+  const result = host.run(request.bytes, { uniforms: { instruction_budget: 1_000_000_000, ...uniforms } });
+  return { result, request };
+}
+
+/** Runs qip-router-get: the whole HTTP response, for every status. */
+function getResponse(siteBytes, path, uniforms = {}) {
+  const request = multipart([["site", siteBytes], [":path", path]]);
+  const result = responseHost.run(request.bytes, { uniforms: { instruction_budget: 1_000_000_000, ...uniforms } });
   return { result, request };
 }
 
@@ -193,7 +201,7 @@ test("matches the Node router's get for every kind of route", async () => {
   ];
   for (const path of paths) {
     const want = await router.get(path);
-    const { result } = get(fixtureSite, path, { include_headers: 1 });
+    const { result } = getResponse(fixtureSite, path);
     assert.equal(result.status, "accepted", `${path}: ${JSON.stringify(result)}`);
     const got = parseResponse(result.output);
     assert.equal(got.status, want.status, `${path} status`);
@@ -204,7 +212,7 @@ test("matches the Node router's get for every kind of route", async () => {
   }
 });
 
-test("writes only the body by default, and rejects error statuses", async () => {
+test("qip-router-get-body writes only the body, and rejects error statuses", async () => {
   const want = await router.get("/docs/router");
   const page = get(fixtureSite, "/docs/router");
   assert.equal(page.result.status, "accepted");
@@ -216,6 +224,105 @@ test("writes only the body by default, and rejects error statuses", async () => 
   assert.equal(missing.result.status, "rejected");
   assert.equal(missing.result.failureMode, MODE.httpError);
   assert.equal(missing.result.inputOffset, missing.request.offsets[":path"]);
+
+  const bad = get(fixtureSite, "/%zz");
+  assert.equal(bad.result.status, "rejected");
+  assert.equal(bad.result.failureMode, MODE.httpError);
+
+  // A redirect has an empty body.
+  const redirect = get(fixtureSite, "/docs/");
+  assert.equal(redirect.result.status, "accepted");
+  assert.equal(redirect.result.output.length, 0);
+});
+
+test("qip-router-get returns every status as a message/http response, with the body qip-router-get-body writes", () => {
+  for (const [path, status] of [["/docs/router", 200], ["/docs/", 308], ["/%zz", 400], ["/missing", 404]]) {
+    const { result } = getResponse(fixtureSite, path);
+    assert.equal(result.status, "accepted", `${path}: ${JSON.stringify(result)}`);
+    const got = parseResponse(result.output);
+    assert.equal(got.status, status, path);
+    assert.equal(Number(got.headers.get("content-length")), got.body.length, `${path} content length`);
+    const body = get(fixtureSite, path).result;
+    if (status < 400) assert.deepEqual(got.body, Buffer.from(body.output), `${path} body`);
+  }
+});
+
+test("declares message/http for qip-router-get and application/octet-stream for qip-router-get-body", async () => {
+  const declared = async (file) => {
+    const { instance } = await WebAssembly.instantiate(await readFile(file));
+    const { memory, output_content_type_ptr: ptr, output_content_type_size: size } = instance.exports;
+    return decoder.decode(new Uint8Array(memory.buffer, ptr(), size()));
+  };
+  assert.equal(await declared("application/wasm/qip-router-get.wasm"), "message/http");
+  assert.equal(await declared("application/wasm/qip-router-head.wasm"), "message/http");
+  assert.equal(await declared("application/wasm/qip-router-get-body.wasm"), "application/octet-stream");
+});
+
+test("qip-router-get has no include_headers uniform", async () => {
+  const { instance } = await WebAssembly.instantiate(await readFile("application/wasm/qip-router-get.wasm"));
+  assert.equal(instance.exports.uniform_set_include_headers, undefined);
+});
+
+const headHost = new ContentComponentHost(await readFile("application/wasm/qip-router-head.wasm"), { label: "qip-router-head" });
+
+function head(siteBytes, path, uniforms = {}) {
+  const request = multipart([["site", siteBytes], [":path", path]]);
+  const result = headHost.run(request.bytes, { uniforms: { instruction_budget: 1_000_000_000, ...uniforms } });
+  return { result, request };
+}
+
+test("qip-router-head outputs qip-router-get's response head, matching the Node router's head", async () => {
+  const paths = [
+    "/",
+    "/docs/",
+    "/docs/router",
+    "/docs/router.md",
+    "/docs/../docs/router?x=1#top",
+    "/start.uri",
+    "/images/logo.png",
+    "/styles.css",
+    "/elements/copy-code.js",
+    "/text/rgb-to-hex.wasm",
+    "/missing",
+    "/%zz",
+  ];
+  for (const path of paths) {
+    const { result } = head(fixtureSite, path);
+    assert.equal(result.status, "accepted", `${path}: ${JSON.stringify(result)}`);
+    const output = Buffer.from(result.output);
+    assert.equal(output.indexOf("\r\n\r\n"), output.length - 4, `${path}: head ends at the blank line`);
+
+    // Byte for byte the start of qip-router-get's whole response.
+    const full = Buffer.from(getResponse(fixtureSite, path).result.output);
+    assert.deepEqual(output, full.subarray(0, output.length), `${path}: prefix of get`);
+    const got = parseResponse(output);
+    assert.equal(Number(got.headers.get("content-length")), full.length - output.length, `${path}: content length`);
+
+    const want = await router.head(path);
+    assert.equal(got.status, want.status, `${path} status`);
+    for (const name of ["content-type", "location"]) {
+      assert.equal(got.headers.get(name), want.headers.get(name) ?? undefined, `${path} ${name}`);
+    }
+    assert.equal(got.headers.get("content-length"), want.headers.get("content-length"), `${path} content-length`);
+    assert.equal(want.body.byteLength, 0, `${path}: Node head has no body`);
+  }
+});
+
+test("qip-router-head rejects the requests and sites qip-router-get rejects", () => {
+  const relative = head(fixtureSite, "docs/router");
+  assert.equal(relative.result.status, "rejected");
+  assert.equal(relative.result.failureMode, MODE.invalidRequest);
+  assert.equal(relative.result.inputOffset, relative.request.offsets[":path"]);
+
+  const notMultipart = head(Buffer.from("not a site"), "/");
+  assert.equal(notMultipart.result.status, "rejected");
+  assert.equal(notMultipart.result.failureMode, MODE.invalidSite);
+
+  const starved = head(fixtureSite, "/docs/router", { instruction_budget: 1000 });
+  assert.equal(starved.result.status, "rejected");
+  assert.equal(starved.result.failureMode, MODE.budgetExhausted);
+  const starvedGet = get(fixtureSite, "/docs/router", { instruction_budget: 1000 });
+  assert.equal(starved.result.inputOffset, starvedGet.result.inputOffset);
 });
 
 test("runs float and SIMD instructions as V8 does", async () => {
@@ -272,8 +379,8 @@ test("site-to-multipart's body serves the same as a hand-built site", async () =
   for (const file of siteFiles) file.body = await readFile(file.path);
   const built = buildSiteMultipart(siteFiles).body;
   for (const path of ["/", "/docs", "/docs/", "/docs/router", "/start", "/page", "/data.txt", "/images/logo.png", "/elements/copy-code.js", "/text/rgb-to-hex.wasm", "/missing", "/%zz"]) {
-    const fromHand = get(fixtureSite, path, { include_headers: 1 });
-    const fromTool = get(built, path, { include_headers: 1 });
+    const fromHand = getResponse(fixtureSite, path);
+    const fromTool = getResponse(built, path);
     assert.equal(fromTool.result.status, "accepted", `${path}: ${JSON.stringify(fromTool.result)}`);
     assert.deepEqual(Buffer.from(fromTool.result.output), Buffer.from(fromHand.result.output), path);
   }

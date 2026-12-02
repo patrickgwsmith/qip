@@ -6,7 +6,7 @@
 // (itself a multipart body, one part per file named by its path with a
 // leading `/`) and a `:path`. An accepted case expects the exact response body; a rejected case
 // expects the request to fail instead of serving the page. The target is
-// `application/wasm/qip-router-get.wasm`, or an adapter that gives another
+// `application/wasm/qip-router-get-body.wasm`, or an adapter that gives another
 // router the same request and returns its body.
 //
 // Expected bytes are written by hand. Nothing here is copied from a router's

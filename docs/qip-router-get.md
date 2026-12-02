@@ -2,7 +2,7 @@
 
 `qip-router-get.wasm` does what `qip-router get` does, as a Content component.
 It takes a whole site and a request path, resolves the path as the
-[router](/docs/router-spec) does, and returns the response body. Every recipe
+[router](/docs/router-spec) does, and returns the HTTP response. Every recipe
 runs in the bounded Zig interpreter that
 [`qip-content-interpreter.wasm`](/docs/qip-content-interpreter) uses, so the
 result needs no host runtime beyond the one running this component.
@@ -11,10 +11,27 @@ result needs no host runtime beyond the one running this component.
 make -j application/wasm/qip-router-get.wasm
 
 node tools/site-to-multipart.mjs site > site.multipart
-qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm > router.html
+qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm
 ```
 
-The output is byte-identical to `qip-router get -C site /docs/router`.
+The output is `message/http`: the status line, headers, a blank line and the
+body. Every status is a response, so a redirect shows its `Location` and a 404
+shows its body.
+
+There are three components, all taking the same request:
+
+| Component | Output | Content type | 400 or more |
+| --- | --- | --- | --- |
+| `qip-router-get.wasm` | The whole response | `message/http` | Output as a response |
+| `qip-router-get-body.wasm` | The body alone | `application/octet-stream` | Rejected with mode 2 |
+| `qip-router-head.wasm` | The response head | `message/http` | Output as a response |
+
+`qip-router-get-body.wasm` writes what `qip-router get -C site /docs/router`
+writes, byte for byte:
+
+```sh
+qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get-body.wasm > router.html
+```
 
 The request has two multipart fields:
 
@@ -41,13 +58,54 @@ site file can never collide with `:path`, and the outer body keeps QIP's usual
 `uuid-` boundary while the site keeps its own. Because `qipx` reads a field from
 stdin, the site can also be piped in: `-F site=@- -F :path=/docs/router`.
 
-Set the `include_headers` uniform to 1 to get the whole HTTP response instead:
-the status line, headers, a blank line and the body. Use it to see a redirect's
-`Location`, or the body of a 404.
+## HEAD
+
+`qip-router-head.wasm` takes the same request and outputs only the response
+head: the status line, headers and the blank line that ends them. Its output is
+exactly the start of what `qip-router-get.wasm` writes, and `Content-Length`
+gives the length of the body a GET would send.
 
 ```sh
-qipx run -F site=@site.multipart -F :path=/docs/ application/wasm/qip-router-get.wasm -u include_headers=1
+make -j application/wasm/qip-router-head.wasm
+qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-head.wasm
 ```
+
+As with HTTP HEAD, the body is still built to find its length and final
+`Content-Type`, so a recipe page costs as much as a GET. Error statuses such as
+404 are output rather than rejected, as with `qip-router-get.wasm`. The other
+failure modes are the same.
+
+All three components are thin roots over `application/wasm/lib/qip-router.zig`, which
+holds the router. They differ only in what they output.
+
+## View source
+
+The router has no `/view-source` of its own. Instead,
+[`site-multipart-add-view-source.wasm`](/multipart/form-data/site-multipart-add-view-source.wasm)
+adds view-source pages to the site multipart before it is routed:
+
+```sh
+node tools/site-to-multipart.mjs site |
+  qipx run multipart/form-data/site-multipart-add-view-source.wasm > site.multipart
+qipx run -F site=@site.multipart -F :path=/view-source application/wasm/qip-router-get.wasm
+```
+
+It keeps every part and appends, with the same boundary:
+
+- `/view-source/index.html`, served at `/view-source`. It lists the Markdown
+  content files, the recipe files and the components, and its bytes match the
+  Go router's `--view-source` index.
+- A copy of each `_recipes` file at `/view-source/recipes/<path>`, and of each
+  component source file at `/view-source/components/<path>`. Hidden paths,
+  Cargo `target/` folders and files over 1 MiB are left out. Components link to
+  their `.wasm` route instead of a copy.
+
+The index needs no request path, so the pages are the same for every request.
+They are ordinary site files, so the site's recipes apply to them: the index
+goes through the `application/warc` layer like any page, and a Markdown source
+also gets a rendered pretty route, while its `.md` route stays raw. It rejects a
+site that already has a `/view-source/` file. On this site the copies add about
+23 MB, giving a 121 MB site, which still fits the 128 MiB input.
 
 ## What it resolves
 
@@ -74,7 +132,7 @@ rather than serve modules it has not checked.
 
 ## Server-rendered partial blocks
 
-In any `200 OK` `text/html` content response, `qip-router-get.wasm` replaces
+In any `200 OK` `text/html` content response, the router replaces
 each `<?start ...?>...<?end?>` block with the output of its component pipeline
 before building the WARC archive. Each step runs directly in the top-level
 interpreter alongside content and WARC recipes, so nested interpreters are not
@@ -135,13 +193,13 @@ router does not implement `<?start ...?>` blocks yet.
 
 `compliance/qip-router-partial-blocks.comply.wasm` is the
 [Compliance oracle](/docs/comply) for these blocks. It declares 98 cases, and
-this component passes them all:
+`qip-router-get-body.wasm` passes them all:
 
 ```sh
-qip comply application/wasm/qip-router-get.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
+qip comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 ```
 
-Each case is a whole request for this component: a small multipart site and
+Each case is a whole request for that component: a small multipart site and
 a `:path`. A case either expects the exact response body or expects the request
 to be rejected. The cases cover each input form, step order, uniforms,
 `<source>` alternatives, media types, the three output forms, where a block
@@ -161,7 +219,7 @@ the files of each request's `site` into a folder, asks its router for
 body. A router error is a rejection. The Node router passes all 98 cases
 through the adapter in `test/qip-router-partial-blocks-node.mjs`. The oracle cannot check which failure
 mode or offset a rejection reports; `test/qip-router-get.mjs` checks those
-for this component.
+for the components.
 
 ## Budget and limits
 
@@ -177,15 +235,15 @@ target page up to 32 MiB. The component itself needs up to 2 GiB of memory.
 
 ## Failures
 
-A failure is a Content rejection with seven failure modes. The offset is a
-byte offset in this component's input, so for a site problem it points at the
+A failure is a Content rejection with seven failure modes, the same for all
+three components. The offset is a byte offset in the component's input, so for a site problem it points at the
 `--boundary` line of a part in the `site` field.
 
 | Mode | Cause | Offset |
 | --- | --- | --- |
 | 0 | Malformed multipart, a missing part, an unknown or repeated part, or a `:path` that does not start with `/`. | The part, or the input start. |
 | 1 | Invalid site: malformed multipart, a part name without a leading `/` or with an empty, `.` or `..` segment, a repeated part name, duplicate routes, a bad recipe filename, a duplicate recipe order, or a `_wasm_checks` directory. | The `--boundary` line that opens the file's part. |
-| 2 | The response status is 400 or more. Set `include_headers` to 1 to receive the response instead. | The `:path` part. |
+| 2 | `qip-router-get-body` only: the response status is 400 or more. Use `qip-router-get` to receive the response instead. | The `:path` part. |
 | 3 | A recipe or partial step trapped, rejected its input, has an invalid uniform, declares an input type that does not match, returned non-UTF-8 non-image output, or returned an invalid WARC archive. | The recipe's or component's part. |
 | 4 | The instruction budget ran out. | The part of the recipe or component that was running. |
 | 5 | A response, archive or path exceeded the component's buffers. | Varies. |

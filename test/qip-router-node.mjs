@@ -67,6 +67,16 @@ test("Node router handles canonical redirects, HEAD, and reload discovery", asyn
   assert.equal(head.headers.get("content-length"), "11");
   assert.equal(head.body.byteLength, 0);
 
+  // Redirects and errors are HEAD responses too: GET's Content-Length, no body.
+  for (const [path, status, length] of [["/docs/guide/", 308, "0"], ["/%zz", 400, "12"], ["/nope", 404, "19"]]) {
+    const get = await router.resolve("GET", path);
+    const response = await router.resolve("HEAD", path);
+    assert.equal(response.status, status, path);
+    assert.equal(get.body.byteLength, Number(length), `${path} GET body`);
+    assert.equal(response.headers.get("content-length"), length, path);
+    assert.equal(response.body.byteLength, 0, path);
+  }
+
   await writeFile(join(contentRoot, "new.md"), "# Newly discovered\n");
   assert.equal((await router.resolve("GET", "/new")).status, 404);
   await router.reload();

@@ -1,7 +1,7 @@
 // Runs the partial-block Compliance oracle against the Node router.
 //
 // compliance/qip-router-partial-blocks.comply.wasm declares each case as a
-// request for qip-router-get.wasm: a multipart body with a `site` part (a
+// request for qip-router-get-body.wasm: a multipart body with a `site` part (a
 // multipart body with one part per file, named `/path`) and a `:path`. This
 // adapter writes the site's files into a directory, asks createQIPRouter for
 // the path, and compares the body. A thrown error or a status of 400 or

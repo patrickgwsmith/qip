@@ -467,9 +467,12 @@ application/wasm/qip-content-interpreter.wasm application/wasm/qip-interpret-mem
 
 # A 768 MiB interpreter machine for WARC recipes' large memories, plus a
 # 128 MiB site input, three 64 MiB archive buffers and the 32 MiB target body.
-application/wasm/qip-router-get.wasm: ZIG_WASM_MAX_MEMORY = 2147483648
-application/wasm/qip-router-get.wasm: application/wasm/qip-router-get.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
-	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep wasm_interpreter --dep content_interpreter_request -Mroot=$< --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -femit-bin=$@
+# qip-router-get, qip-router-get-body and qip-router-head are thin roots over
+# lib/qip-router.zig.
+QIP_ROUTER_ZIG_MODULES = --dep qip_router -Mroot=$< --dep wasm_interpreter --dep content_interpreter_request -Mqip_router=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig
+application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm: ZIG_WASM_MAX_MEMORY = 2147483648
+application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm: application/wasm/%.wasm: application/wasm/%.zig application/wasm/lib/qip-router.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(QIP_ROUTER_ZIG_MODULES) -femit-bin=$@
 
 # Interpreter memory, plus 32 tiles of per-byte counters and the KTX2 output.
 application/wasm/qip-interpret-memory-thermal-ktx2.wasm: ZIG_WASM_MAX_MEMORY = 536870912
@@ -1665,7 +1668,7 @@ test-deno: qip components
 	deno run --allow-read test/qip-runner-smoke.mjs
 	deno test --allow-read --allow-write --allow-run --allow-sys --allow-env test/qip-play-debug-stats.mjs test/qip-edit-stats.mjs test/sudoku-ui.mjs test/html-id-validator.mjs test/html-adjacent.mjs test/html-to-accessibility-tree.mjs test/luhn.mjs test/trace-with.mjs test/wasm-trap-instance-continues.mjs
 
-test-comply: qip components compliance application/wasm/qip-router-get.wasm
+test-comply: qip components compliance application/wasm/qip-router-get-body.wasm
 	$(QIP_BIN) comply text/html/html-code-syntax-highlight-tsx.wasm --suite compliance/syntax-highlight-javascript.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/javascript/js-syntax-highlight-html.wasm --suite compliance/syntax-highlight-javascript-semantic.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/html/html-code-syntax-highlight-html.wasm --suite compliance/syntax-highlight-html.comply.wasm --straight-line-oracles
@@ -1733,7 +1736,7 @@ test-comply: qip components compliance application/wasm/qip-router-get.wasm
 	$(QIP_BIN) comply image/jpeg/jpeg-to-bmp-b8g8r8a8-srgb.wasm --suite compliance/jpeg-to-bmp-b8g8r8a8-srgb.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply image/bmp/bmp-b8g8r8a8-icc-to-srgb.wasm --suite compliance/bmp-b8g8r8a8-icc-to-srgb.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/uri-list/data-uri-to-css-url.wasm --suite compliance/data-uri-to-css-url.comply.wasm
-	$(QIP_BIN) comply application/wasm/qip-router-get.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
+	$(QIP_BIN) comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 
 test-snapshot: qip components
 	@mkdir -p test
@@ -1829,9 +1832,14 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter -Mroot="$$f" -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 		elif [ "$$f" = "tui/epub-reader.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep zip -Mroot="$$f" --dep inflate -Mzip=application/zip/lib/zip.zig -Minflate=bytes/lib/inflate.zig || status=1; \
-		elif [ "$$f" = "application/wasm/qip-content-interpreter.zig" ] || [ "$$f" = "application/wasm/qip-interpret-memory-page-writes-csv.zig" ] || [ "$$f" = "application/wasm/qipok.zig" ] || [ "$$f" = "application/wasm/qip-router-get.zig" ]; then \
+		elif [ "$$f" = "application/wasm/qip-content-interpreter.zig" ] || [ "$$f" = "application/wasm/qip-interpret-memory-page-writes-csv.zig" ] || [ "$$f" = "application/wasm/qipok.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request -Mroot="$$f" --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter -Mroot=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
+		elif [ "$$f" = "application/wasm/qip-router-get.zig" ] || [ "$$f" = "application/wasm/qip-router-get-body.zig" ] || [ "$$f" = "application/wasm/qip-router-head.zig" ]; then \
+			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep qip_router -Mroot="$$f" --dep wasm_interpreter --dep content_interpreter_request -Mqip_router=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
+			if [ "$$f" = "application/wasm/qip-router-get.zig" ]; then \
+				$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request -Mroot=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
+			fi; \
 		elif [ "$$f" = "application/wasm/qip-interpret-memory-thermal-ktx2.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request --dep ktx2_rgba8_srgb -Mroot="$$f" --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
 		elif [ "$$f" = "text/html/html-to-svg-inter-paths.zig" ]; then \

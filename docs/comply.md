@@ -91,7 +91,7 @@ qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compl
 qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12-interoperable-regex.comply.wasm
 
 # Runs 98 whole router requests that check how <?start ...?> blocks are found, rendered and rejected.
-qip comply application/wasm/qip-router-get.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
+qip comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 ```
 
 ## Browse Oracle Cases
