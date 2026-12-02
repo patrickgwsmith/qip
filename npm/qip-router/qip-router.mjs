@@ -5,7 +5,7 @@ import { createServer, STATUS_CODES } from "node:http";
 import { realpathSync, statSync } from "node:fs";
 import { readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { extname, join, posix, resolve } from "node:path";
+import { extname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
@@ -14,7 +14,8 @@ const encoder = new TextEncoder();
 // The root CNAME file names the site's domain for warc. Like the project
 // directories, it is not content. Keep in sync with internal/router.go.
 const hostFile = "CNAME";
-const reservedDirectories = new Set(["_recipes", "_components", "_elements", hostFile]);
+const wasmChecksDirectory = "_wasm_checks";
+const reservedDirectories = new Set(["_recipes", "_components", "_elements", wasmChecksDirectory, hostFile]);
 
 // Keep in sync with sourceMIMETypes in internal/routing.go.
 const mimeTypes = new Map([
@@ -110,7 +111,8 @@ function declaredType(exports, prefix) {
 }
 
 async function loadStage(spec) {
-  const wasm = await readFile(spec.filePath);
+  // Wasm checks read each recipe's bytes first, so compile those same bytes.
+  const wasm = spec.bytes ?? await readFile(spec.filePath);
   const module = await WebAssembly.compile(wasm);
   const imports = WebAssembly.Module.imports(module);
   if (imports.length !== 0) {
@@ -242,7 +244,10 @@ function describeWasmOffset(module, offset) {
   }
 }
 
-function runStage(stage, input) {
+// Writes input into a stage and renders it. beforeRender, when given, runs
+// after the input is written, to set uniforms. A rejection throws an error
+// with qipRejected set.
+function runStage(stage, input, beforeRender) {
   const { exports } = stage;
   const inputPointer = exportedValue(exports, "input_ptr");
   const inputCapacity = exportedValue(exports, stage.inputCapName);
@@ -250,6 +255,7 @@ function runStage(stage, input) {
     throw new RangeError(`${stage.label} input exceeds its capacity`);
   }
   new Uint8Array(exports.memory.buffer, inputPointer, input.byteLength).set(input);
+  beforeRender?.();
   const renderResult = exports.render(input.byteLength);
   if (typeof renderResult !== "bigint") {
     throw new TypeError(`${stage.label} render export must have signature render(i32) -> i64`);
@@ -261,13 +267,18 @@ function runStage(stage, input) {
       throw new TypeError(`${stage.label} returned failure without failure_modes_per_input_offset`);
     }
     const modes = exportedValue(exports, "failure_modes_per_input_offset");
-    if (modes === 0) throw new Error(`${stage.label} rejected input`);
-    const position = Math.floor(outputLength / modes);
-    const mode = outputLength % modes;
-    const location = stage.inputType === "application/wasm" ? describeWasmOffset(input, position) : "";
-    throw new Error(modes === 1
-      ? `${stage.label} rejected input at input offset ${position}${location}`
-      : `${stage.label} rejected input at input offset ${position} with mode ${mode}${location}`);
+    let error;
+    if (modes === 0) error = new Error(`${stage.label} rejected input`);
+    else {
+      const position = Math.floor(outputLength / modes);
+      const mode = outputLength % modes;
+      const location = stage.inputType === "application/wasm" ? describeWasmOffset(input, position) : "";
+      error = new Error(modes === 1
+        ? `${stage.label} rejected input at input offset ${position}${location}`
+        : `${stage.label} rejected input at input offset ${position} with mode ${mode}${location}`);
+    }
+    error.qipRejected = true;
+    throw error;
   }
   const outputPointer = Number((bits >> 32n) & 0x7fff_ffffn);
   const outputCapacity = exportedValue(exports, stage.outputCapName);
@@ -277,7 +288,101 @@ function runStage(stage, input) {
   return new Uint8Array(exports.memory.buffer, outputPointer, outputLength).slice();
 }
 
-async function walkFiles(root, { skipReserved = false } = {}) {
+// Request paths of the opt-in source bodies added by --include-multipart-source.
+// Keep in sync with loadSourceMultipartAssets in router_state.go.
+const componentsSourceMultipartPath = "/_components.multipart";
+const recipesSourceMultipartPath = "/_recipes.multipart";
+// Skips large generated data files. Matches maxViewSourceFileSize in
+// internal/viewsource.go.
+const maxSourceFileSize = 1 << 20;
+
+// Builds the --include-multipart-source bodies. Each is added only when its
+// directory exists. Values are { body, contentType }.
+async function loadSourceMultiparts(componentsRoot, recipesRoot) {
+  const [hasComponents, hasRecipes] = await Promise.all([isDirectoryAsync(componentsRoot), isDirectoryAsync(recipesRoot)]);
+  if (!hasComponents && !hasRecipes) {
+    throw new Error("--include-multipart-source requires a recipes or components directory (--recipes <dir> or --components <dir>)");
+  }
+  const multiparts = new Map();
+  // Component .wasm is already served at its own path.
+  if (hasComponents) multiparts.set(componentsSourceMultipartPath, buildSourceMultipart(await collectSourceFiles(componentsRoot, (relPath) => extname(relPath).toLowerCase() !== ".wasm")));
+  if (hasRecipes) multiparts.set(recipesSourceMultipartPath, buildSourceMultipart(await collectSourceFiles(recipesRoot, () => true)));
+  return multiparts;
+}
+
+async function isDirectoryAsync(path) {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Collects the same files /view-source serves in the Go router: symlinks are
+// followed, and hidden paths, Cargo target/ folders and files over 1 MiB are
+// skipped. Keep in sync with collectViewSourceAssets in internal/viewsource.go.
+async function collectSourceFiles(root, keep) {
+  const out = [];
+  for (const { relPath, filePath } of await walkFiles(root, { entryKind: "source" })) {
+    const info = await stat(filePath);
+    if (info.size > maxSourceFileSize) continue;
+    if (relPath.split("/").some((part) => part.startsWith("."))) continue;
+    if (await isInsideCargoTarget(root, relPath)) continue;
+    if (!keep(relPath)) continue;
+    out.push({ name: relPath, body: new Uint8Array(await readFile(filePath)) });
+  }
+  // Byte order, as Go sorts strings.
+  return out.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+}
+
+async function isInsideCargoTarget(root, relPath) {
+  const parts = relPath.split("/");
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    if (parts[index] !== "target") continue;
+    try {
+      if ((await stat(join(root, ...parts.slice(0, index), "Cargo.toml"))).isFile()) return true;
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") throw error;
+    }
+  }
+  return false;
+}
+
+// Writes a deterministic multipart/form-data body: one part per file, in
+// byte order of name, each with only a Content-Disposition header. The
+// boundary is "qip-" plus the SHA-256 of every part's escaped name, LF, byte
+// length in decimal, LF and bytes. Keep in sync with BuildSourceMultipart in
+// internal/viewsource.go and "Source Multipart" in docs/router-spec.md.
+function buildSourceMultipart(files) {
+  const digest = createHash("sha256");
+  const parts = files.map(({ name, body }) => {
+    const escaped = Buffer.from(escapeMultipartName(name), "utf8");
+    digest.update(escaped).update(`\n${body.byteLength}\n`).update(body);
+    return { escaped, body };
+  });
+  const boundary = `qip-${digest.digest("hex")}`;
+  const delimiter = Buffer.from(`--${boundary}`, "latin1");
+  const chunks = [];
+  for (const { escaped, body } of parts) {
+    if (Buffer.from(body.buffer, body.byteOffset, body.byteLength).includes(delimiter)) {
+      throw new Error(`source file "${escaped}" contains the multipart boundary "${boundary}"`);
+    }
+    chunks.push(delimiter, Buffer.from('\r\nContent-Disposition: form-data; name="', "latin1"), escaped, Buffer.from('"\r\n\r\n', "latin1"), body, Buffer.from("\r\n", "latin1"));
+  }
+  chunks.push(delimiter, Buffer.from("--\r\n", "latin1"));
+  return {
+    body: concat(chunks.map((chunk) => new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+// Escapes a part name as the WHATWG multipart/form-data encoding does.
+function escapeMultipartName(name) {
+  return name.replace(/[\n\r"]/g, (char) => (char === "\n" ? "%0A" : char === "\r" ? "%0D" : "%22"));
+}
+
+async function walkFiles(root, { skipReserved = false, entryKind = "content" } = {}) {
   const files = [];
   const activeDirectories = new Set();
   async function walk(directory, relDirectory) {
@@ -297,9 +402,9 @@ async function walkFiles(root, { skipReserved = false } = {}) {
           const info = await stat(filePath);
           if (info.isFile()) files.push({ relPath, filePath });
           else if (info.isDirectory()) await walk(filePath, relPath);
-          else throw new Error(`content entry ${filePath} must be a regular file`);
+          else throw new Error(`${entryKind} entry ${filePath} must be a regular file`);
         } else {
-          throw new Error(`content entry ${filePath} must be a regular file`);
+          throw new Error(`${entryKind} entry ${filePath} must be a regular file`);
         }
       }
     } finally {
@@ -453,11 +558,11 @@ async function discoverRecipeSpecs(recipesRoot) {
   return specs;
 }
 
-async function createRecipeRuntime(recipesRoot) {
-  const specs = await discoverRecipeSpecs(recipesRoot);
+async function createRecipeRuntime(specs) {
   const chains = new Map();
   for (const [sourceType, chainSpecs] of specs) {
     const chain = await Promise.all(chainSpecs.map(loadStage));
+    for (const spec of chainSpecs) delete spec.bytes;
     let type = sourceType;
     for (const stage of chain) {
       if (stage.inputType && stage.inputType !== type) {
@@ -490,6 +595,122 @@ async function createRecipeRuntime(recipesRoot) {
       return (chains.get(sourceType)?.stages ?? []).map(({ sourceType, order, label, module }) => ({ sourceType, order, label, module }));
     },
   });
+}
+
+function sha256Hex(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function displayPath(filePath) {
+  const path = relative(process.cwd(), filePath);
+  return path && !path.startsWith("..") ? path : filePath;
+}
+
+// Lists the active checks in a flat _wasm_checks directory, sorted by
+// filename. A leading - disables a check. Subdirectories fail, so a site
+// written for scoped checks is never served by a router that skips them.
+async function discoverWasmCheckFiles(checksRoot) {
+  let entries;
+  try {
+    entries = await readdir(checksRoot, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
+  const files = [];
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const filePath = join(checksRoot, entry.name);
+    const info = entry.isSymbolicLink() ? await stat(filePath) : entry;
+    if (info.isDirectory()) {
+      throw new Error(`Wasm checks directory ${displayPath(checksRoot)} must be flat, but has subdirectory ${entry.name}`);
+    }
+    if (!info.isFile() || !entry.name.endsWith(".wasm") || entry.name.startsWith("-")) continue;
+    files.push({ name: entry.name, filePath });
+  }
+  return files;
+}
+
+// Loads the Wasm checks for one generation. Every recipe and component
+// module must pass every check: render must succeed and return its input
+// unchanged. passes remembers "<check sha256> <module sha256>" pairs that
+// passed, shared across reloads, since a verdict depends only on the bytes.
+async function loadWasmChecks(checksRoot, { passes, compiled }) {
+  const files = await discoverWasmCheckFiles(checksRoot);
+  const checks = [];
+  for (const file of files) {
+    const wasm = new Uint8Array(await readFile(file.filePath));
+    const sha = sha256Hex(wasm);
+    const spec = { label: file.name, filePath: file.filePath };
+    try {
+      let module = compiled.get(sha);
+      if (!module) {
+        module = await WebAssembly.compile(wasm);
+        const imports = WebAssembly.Module.imports(module);
+        if (imports.length !== 0) throw new Error(`imports ${imports[0].module}.${imports[0].name}`);
+        compiled.set(sha, module);
+      }
+      const stage = instantiateStage(spec, module);
+      if (stage.inputType && stage.inputType !== "application/wasm") {
+        throw new Error(`declares input ${stage.inputType}, not application/wasm`);
+      }
+      checks.push({ spec, module, sha, stage });
+    } catch (error) {
+      throw new Error(`Wasm check ${displayPath(file.filePath)} does not load: ${error.message ?? error}`);
+    }
+  }
+
+  // Returns an error message, or "" when the check passes the module.
+  function run(check, wasm, sha) {
+    const key = `${check.sha} ${sha}`;
+    if (passes.has(key)) return "";
+    let message = "";
+    try {
+      check.stage ??= instantiateStage(check.spec, check.module);
+      const output = runStage(check.stage, wasm);
+      if (Buffer.compare(output, wasm) !== 0) {
+        message = `${check.spec.label} returned different bytes; a Wasm check must return its input unchanged`;
+      }
+    } catch (error) {
+      message = error instanceof WebAssembly.RuntimeError
+        ? `${check.spec.label} trapped: ${error.message}`
+        : String(error.message ?? error);
+    }
+    if (message) {
+      // A failure may leave the instance unusable, so start the next run fresh.
+      check.stage = null;
+      return message;
+    }
+    passes.add(key);
+    return "";
+  }
+
+  // Runs every check over every module and throws one error listing every
+  // failure. modules holds { filePath, bytes, sha }; identical bytes run once.
+  function checkAll(modules) {
+    const bySha = new Map();
+    for (const module of modules) {
+      const group = bySha.get(module.sha);
+      if (group) group.paths.push(module.filePath);
+      else bySha.set(module.sha, { bytes: module.bytes, paths: [module.filePath] });
+    }
+    const failures = [];
+    for (const check of checks) {
+      for (const [sha, { bytes, paths }] of bySha) {
+        const message = run(check, bytes, sha);
+        if (!message) continue;
+        for (const path of paths) failures.push({ path, check, message });
+      }
+    }
+    if (failures.length === 0) return;
+    failures.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || (a.check.spec.label < b.check.spec.label ? -1 : 1));
+    const lines = failures.map(({ path, check, message }) =>
+      `  ${displayPath(path)}: ${message}\n` +
+      `    qip run -i ${displayPath(path)} -- ${displayPath(check.spec.filePath)}`);
+    const count = failures.length === 1 ? "1 Wasm check failure" : `${failures.length} Wasm check failures`;
+    throw new Error(`${count} in ${displayPath(checksRoot)}:\n${lines.join("\n")}`);
+  }
+
+  return { active: checks.length > 0, checkAll };
 }
 
 function renderChain(stages, sourceType, input) {
@@ -848,6 +1069,737 @@ function htmlDependencyPaths(body, basePath) {
   return paths;
 }
 
+// ---------------------------------------------------------------------------
+// Server-rendered partial blocks: <?start name="..."?> ... <?end?>
+//
+// In a 200 text/html content response, each block is replaced with the output
+// of its component pipeline, before the application/warc layer. Keep in sync
+// with renderPartialUpdates in application/wasm/qip-router-get.zig; the shared
+// oracle is compliance/qip-router-partial-blocks.comply.wasm.
+//
+// The scanner reads the page as latin1, one character per byte, so the bytes
+// outside blocks pass through untouched, even when they are not UTF-8.
+
+const maxPartialBlockCacheEntries = 256;
+
+function latin1(bytes) {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
+}
+
+function latin1Bytes(text) {
+  return new Uint8Array(Buffer.from(text, "latin1"));
+}
+
+function validUTF8(bytes) {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function asciiLetter(character) {
+  return character !== undefined && /[A-Za-z]/.test(character);
+}
+
+// decodeHTMLAttribute over latin1 text: numeric references become their UTF-8
+// bytes, so the result is latin1 text too.
+function decodeLatin1References(value) {
+  return value.replace(/&(?:amp|quot|apos|lt|gt|#(?:[0-9]+|x[0-9a-fA-F]+));/g, (reference) => {
+    if (reference === "&amp;") return "&";
+    if (reference === "&quot;") return '"';
+    if (reference === "&apos;") return "'";
+    if (reference === "&lt;") return "<";
+    if (reference === "&gt;") return ">";
+    const hexadecimal = reference[2] === "x";
+    const codePoint = Number.parseInt(reference.slice(hexadecimal ? 3 : 2, -1), hexadecimal ? 16 : 10);
+    const scalar = codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff) ? 0xfffd : codePoint;
+    return Buffer.from(String.fromCodePoint(scalar), "utf8").toString("latin1");
+  });
+}
+
+function validMediaType(value) {
+  return value.length <= 127 && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(value);
+}
+
+function validUniformKey(key) {
+  return /^[a-z][a-z0-9_]{0,62}$/.test(key) && !key.endsWith("_") && !key.includes("__");
+}
+
+// Resolves a block's src attribute against the page and returns the canonical
+// path of a same-origin reference, or null.
+function blockReferencePath(raw, basePath) {
+  const reference = decoder.decode(latin1Bytes(decodeLatin1References(raw)));
+  try {
+    const url = new URL(reference, `http://qip.local${basePath}`);
+    if (url.origin !== "http://qip.local") return null;
+    return canonicalPath(url.pathname);
+  } catch {
+    return null;
+  }
+}
+
+// Decodes a data: URL as the Zig router does: an optional lowercase media type,
+// percent escapes, or strict padded base64. Returns null when it is invalid.
+function decodeDataURL(url) {
+  if (url.length < 5 || url.slice(0, 5).toLowerCase() !== "data:") return null;
+  const comma = url.indexOf(",", 5);
+  if (comma === -1) return null;
+  const trim = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+  let meta = trim(url.slice(5, comma));
+  const payload = url.slice(comma + 1);
+  let base64 = false;
+  const semicolon = meta.lastIndexOf(";");
+  if (semicolon !== -1) {
+    if (trim(meta.slice(semicolon + 1)).toLowerCase() === "base64") {
+      base64 = true;
+      meta = trim(meta.slice(0, semicolon));
+    }
+  } else if (meta.toLowerCase() === "base64") {
+    return null;
+  }
+  const firstSemicolon = meta.indexOf(";");
+  const rawType = trim(meta.slice(0, firstSemicolon === -1 ? meta.length : firstSemicolon));
+  let type = "";
+  if (rawType) {
+    type = rawType.toLowerCase();
+    if (!validMediaType(type)) return null;
+  }
+  if (base64) {
+    const cleaned = payload.replace(/[\t\n\f\r ]/g, "");
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(cleaned)) return null;
+    const decoded = Buffer.from(cleaned, "base64");
+    // Unused bits in the last character must be zero.
+    if (decoded.toString("base64") !== cleaned) return null;
+    return { bytes: new Uint8Array(decoded), type };
+  }
+  const text = payload.replace(/%([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return { bytes: latin1Bytes(text), type };
+}
+
+// Integer uniforms: decimal, 0x hexadecimal (as raw bits) or negative
+// decimal, with underscores allowed between digits, as Zig's std.fmt parses
+// them. Returns a BigInt of the given width, or null.
+function parseUniformInteger(raw, bits) {
+  const digits = (value, hex) => {
+    const pattern = hex ? /^[0-9a-fA-F]+(?:_+[0-9a-fA-F]+)*$/ : /^[0-9]+(?:_+[0-9]+)*$/;
+    return pattern.test(value) ? BigInt(`${hex ? "0x" : ""}${value.replaceAll("_", "")}`) : null;
+  };
+  const range = 1n << BigInt(bits);
+  if (/^0[xX]/.test(raw)) {
+    const value = digits(raw.slice(2), true);
+    return value !== null && value < range ? BigInt.asIntN(bits, value) : null;
+  }
+  if (raw.startsWith("-")) {
+    const value = digits(raw.slice(1), false);
+    return value !== null && value <= range / 2n ? -value : null;
+  }
+  const value = digits(raw, false);
+  return value !== null && value < range ? BigInt.asIntN(bits, value) : null;
+}
+
+function parseUniformFloat(raw, single) {
+  const decimal = "[0-9]+(?:_[0-9]+)*";
+  const hex = "[0-9a-fA-F]+(?:_[0-9a-fA-F]+)*";
+  let value = null;
+  let match;
+  if (new RegExp(`^[+-]?(?:${decimal}(?:\\.(?:${decimal})?)?|\\.${decimal})(?:[eE][+-]?${decimal})?$`).test(raw)) {
+    value = Number(raw.replaceAll("_", ""));
+  } else if ((match = new RegExp(`^([+-]?)0[xX](?:(${hex})(?:\\.(${hex})?)?|\\.(${hex}))(?:[pP]([+-]?${decimal}))?$`).exec(raw))) {
+    const whole = (match[2] ?? "").replaceAll("_", "");
+    const fraction = (match[3] ?? match[4] ?? "").replaceAll("_", "");
+    const exponent = Number((match[5] ?? "0").replaceAll("_", "")) - 4 * fraction.length;
+    value = Number(BigInt(`0x${whole}${fraction}`)) * 2 ** exponent;
+    if (match[1] === "-") value = -value;
+  }
+  if (value === null) return null;
+  if (single) value = Math.fround(value);
+  return Number.isFinite(value) ? value : null;
+}
+
+// The parameter and result types of each exported function, read from the
+// type, import, function and export sections. The JS API does not expose
+// signatures, and a setter's type decides how its uniform value is parsed.
+function exportedFunctionSignatures(wasm) {
+  let offset = 8;
+  const uleb = () => {
+    let value = 0;
+    let scale = 1;
+    let byte;
+    do {
+      byte = wasm[offset++];
+      if (byte === undefined) throw new Error("truncated Wasm module");
+      value += (byte & 0x7f) * scale;
+      scale *= 128;
+    } while (byte & 0x80);
+    return value;
+  };
+  const types = [];
+  const functionTypes = [];
+  const exports = [];
+  while (offset < wasm.length) {
+    const id = wasm[offset++];
+    const size = uleb();
+    const end = offset + size;
+    if (id === 1) {
+      for (let count = uleb(); count > 0; count -= 1) {
+        if (wasm[offset++] !== 0x60) throw new Error("unsupported Wasm type form");
+        const paramCount = uleb();
+        const params = [...wasm.subarray(offset, offset + paramCount)];
+        offset += paramCount;
+        const resultCount = uleb();
+        const results = [...wasm.subarray(offset, offset + resultCount)];
+        offset += resultCount;
+        types.push({ params, results });
+      }
+    } else if (id === 2) {
+      for (let count = uleb(); count > 0; count -= 1) {
+        offset += uleb();
+        offset += uleb();
+        const kind = wasm[offset++];
+        if (kind === 0) functionTypes.push(uleb());
+        else throw new Error("components must not import");
+      }
+    } else if (id === 3) {
+      for (let count = uleb(); count > 0; count -= 1) functionTypes.push(uleb());
+    } else if (id === 7) {
+      for (let count = uleb(); count > 0; count -= 1) {
+        const length = uleb();
+        const name = decoder.decode(wasm.subarray(offset, offset + length));
+        offset += length;
+        const kind = wasm[offset++];
+        const index = uleb();
+        exports.push({ name, signature: kind === 0 ? types[functionTypes[index]] ?? null : null });
+      }
+    }
+    offset = end;
+  }
+  return exports;
+}
+
+function escapeHTMLText(text) {
+  return text.replace(/[&<>]/g, (character) => (character === "&" ? "&amp;" : character === "<" ? "&lt;" : "&gt;"));
+}
+
+function escapeHTMLAttribute(text) {
+  return escapeHTMLText(text).replaceAll('"', "&quot;");
+}
+
+function isStartPIAt(html, position) {
+  if (!html.startsWith("<?start", position)) return false;
+  const after = html[position + 7];
+  return htmlSpace(after) || (after === "?" && html[position + 8] === ">");
+}
+
+function endPILength(html, position) {
+  if (!html.startsWith("<?end", position)) return null;
+  let cursor = position + 5;
+  while (htmlSpace(html[cursor])) cursor += 1;
+  return html[cursor] === "?" && html[cursor + 1] === ">" ? cursor + 2 - position : null;
+}
+
+// HTML only opens a tag when `<` is followed by a letter, or `</` by a letter.
+function tagNameStart(html, lessThan) {
+  if (asciiLetter(html[lessThan + 1])) return lessThan + 1;
+  if (html[lessThan + 1] === "/" && asciiLetter(html[lessThan + 2])) return lessThan + 2;
+  return null;
+}
+
+// The offset just past a tag whose name ends at start. A quote only opens a
+// value right after `=`, so an apostrophe elsewhere does not swallow markup.
+function skipTagRest(html, start) {
+  let cursor = start;
+  while (cursor < html.length) {
+    const character = html[cursor];
+    if (character === ">") return cursor + 1;
+    cursor += 1;
+    if (character !== "=") continue;
+    while (htmlSpace(html[cursor])) cursor += 1;
+    const quote = html[cursor];
+    if (quote === '"' || quote === "'") {
+      const close = html.indexOf(quote, cursor + 1);
+      if (close === -1) return html.length;
+      cursor = close + 1;
+    }
+  }
+  return html.length;
+}
+
+// Reads a quoted or unquoted attribute value at cursor, just after a name.
+// stop says where an unquoted value ends. Returns null for an unclosed quote.
+function readAttributeValue(html, cursor, stop) {
+  while (htmlSpace(html[cursor])) cursor += 1;
+  if (html[cursor] !== "=") return { value: "", cursor };
+  cursor += 1;
+  while (htmlSpace(html[cursor])) cursor += 1;
+  const quote = html[cursor];
+  if (quote === '"' || quote === "'") {
+    const close = html.indexOf(quote, cursor + 1);
+    if (close === -1) return null;
+    return { value: html.slice(cursor + 1, close), cursor: close + 1 };
+  }
+  const start = cursor;
+  while (cursor < html.length && !htmlSpace(html[cursor]) && !stop(cursor)) cursor += 1;
+  return { value: html.slice(start, cursor), cursor };
+}
+
+function parseStartPI(html, start, fail) {
+  let cursor = start + "<?start".length;
+  let name = null;
+  let alt = null;
+  while (cursor < html.length) {
+    while (htmlSpace(html[cursor])) cursor += 1;
+    if (html[cursor] === "?" && html[cursor + 1] === ">") {
+      // The name identifies the block, as in Declarative Partial Updates.
+      if (!name) fail("<?start ...?> needs a non-empty name attribute");
+      return { name, alt, next: cursor + 2 };
+    }
+    const attributeStart = cursor;
+    while (htmlNameCharacter(html[cursor])) cursor += 1;
+    if (attributeStart === cursor) fail("malformed <?start ...?>");
+    const attributeName = html.slice(attributeStart, cursor);
+    if (/[A-Z]/.test(attributeName)) fail(`uppercase attribute ${attributeName} on <?start ...?>`);
+    const read = readAttributeValue(html, cursor, (index) => html[index] === "?" && html[index + 1] === ">");
+    if (!read) fail("unclosed attribute value in <?start ...?>");
+    cursor = read.cursor;
+    if (attributeName === "name") {
+      if (name !== null) fail("<?start ...?> has two name attributes");
+      name = read.value;
+    } else if (attributeName === "alt") {
+      if (alt !== null) fail("<?start ...?> has two alt attributes");
+      alt = read.value;
+    } else {
+      fail(`<?start ...?> has unknown attribute ${attributeName}; only name and alt are allowed`);
+    }
+  }
+  fail("unclosed <?start ...?>");
+}
+
+function findMatchingEndPI(html, start, fail) {
+  let cursor = start;
+  while (cursor < html.length) {
+    const lessThan = html.indexOf("<", cursor);
+    if (lessThan === -1) break;
+    if (html.startsWith("<!--", lessThan)) {
+      const commentEnd = html.indexOf("-->", lessThan + 4);
+      if (commentEnd === -1) fail("unclosed comment inside the block");
+      cursor = commentEnd + 3;
+      continue;
+    }
+    const endLength = endPILength(html, lessThan);
+    if (endLength !== null) return { start: lessThan, after: lessThan + endLength };
+    if (isStartPIAt(html, lessThan)) fail("blocks cannot be nested");
+    const nameStart = tagNameStart(html, lessThan);
+    if (nameStart === null) {
+      cursor = lessThan + 1;
+      continue;
+    }
+    let nameEnd = nameStart;
+    while (htmlNameCharacter(html[nameEnd])) nameEnd += 1;
+    cursor = skipTagRest(html, nameEnd);
+  }
+  fail("<?start ...?> has no matching <?end?>");
+}
+
+function parseBlockTag(html, start, fail) {
+  let cursor = start + 1;
+  while (htmlNameCharacter(html[cursor])) cursor += 1;
+  if (cursor === start + 1) fail("expected an element inside the block");
+  const name = html.slice(start + 1, cursor);
+  if (/[A-Z]/.test(name)) fail(`uppercase element <${name}> inside the block`);
+  const attributes = new Map();
+  while (cursor < html.length) {
+    while (htmlSpace(html[cursor])) cursor += 1;
+    if (html[cursor] === "/" && html[cursor + 1] === ">") return { name, attributes, selfClosing: true, next: cursor + 2 };
+    if (html[cursor] === ">") return { name, attributes, selfClosing: false, next: cursor + 1 };
+    const attributeStart = cursor;
+    while (htmlNameCharacter(html[cursor])) cursor += 1;
+    if (attributeStart === cursor) fail(`malformed <${name}>`);
+    const attributeName = html.slice(attributeStart, cursor);
+    if (/[A-Z]/.test(attributeName)) fail(`uppercase attribute ${attributeName} on <${name}>`);
+    const read = readAttributeValue(html, cursor, (index) => html[index] === ">" || (html[index] === "/" && html[index + 1] === ">"));
+    if (!read) fail(`unclosed attribute value on <${name}>`);
+    cursor = read.cursor;
+    if (attributes.has(attributeName)) fail(`<${name}> has two ${attributeName} attributes`);
+    attributes.set(attributeName, read.value);
+  }
+  fail(`unclosed <${name}>`);
+}
+
+function skipSpaceAndComments(html, start, fail) {
+  let cursor = start;
+  while (cursor < html.length) {
+    while (htmlSpace(html[cursor])) cursor += 1;
+    if (!html.startsWith("<!--", cursor)) break;
+    const commentEnd = html.indexOf("-->", cursor + 4);
+    if (commentEnd === -1) fail("unclosed comment inside the block");
+    cursor = commentEnd + 3;
+  }
+  return cursor;
+}
+
+// Returns the offset after `</tagName>` at start, or null.
+function closingTagEnd(html, start, tagName) {
+  if (!html.startsWith(`</${tagName}`, start)) return null;
+  let cursor = start + 2 + tagName.length;
+  if (htmlNameCharacter(html[cursor])) return null;
+  while (htmlSpace(html[cursor])) cursor += 1;
+  return html[cursor] === ">" ? cursor + 1 : null;
+}
+
+// Adds a tag's data-uniform-* attributes to uniforms, a Map from key to raw
+// value. A later attribute with the same key replaces the earlier one.
+function collectBlockUniforms(tag, uniforms, fail) {
+  for (const [name, value] of tag.attributes) {
+    if (!name.startsWith("data-uniform-")) continue;
+    const key = name.slice("data-uniform-".length);
+    if (!key) fail(`<${tag.name}> has an empty data-uniform- attribute`);
+    uniforms.set(key, value);
+  }
+}
+
+// Parses one block's markup into its input and steps, resolving every src.
+async function parsePartialBlock(inner, basePath, host, fail) {
+  let input = null;
+  const steps = [];
+  let cursor = 0;
+  const optionalClose = (tag, tagName) => {
+    if (tag.selfClosing) return tag.next;
+    return closingTagEnd(inner, skipSpaceAndComments(inner, tag.next, fail), tagName) ?? tag.next;
+  };
+  const resolveStep = async (src) => {
+    const pathname = blockReferencePath(src, basePath);
+    let component = null;
+    try {
+      if (pathname !== null) component = await host.component(pathname);
+    } catch (error) {
+      fail(`step ${src}: ${error.message ?? error}`);
+    }
+    if (!component) fail(`step ${src} is not a component or file in the site`);
+    return component;
+  };
+  while (true) {
+    cursor = skipSpaceAndComments(inner, cursor, fail);
+    if (cursor >= inner.length) break;
+    if (inner[cursor] !== "<") fail("text inside a block must be in <qip-input>");
+    const tag = parseBlockTag(inner, cursor, fail);
+    cursor = tag.next;
+    if (tag.name === "qip-input") {
+      if (input) fail("a block has at most one input");
+      for (const name of tag.attributes.keys()) {
+        if (name !== "src" && name !== "type" && name !== "name") fail(`<qip-input> has unknown attribute ${name}`);
+      }
+      const explicitType = tag.attributes.get("type");
+      if (explicitType !== undefined && !validMediaType(explicitType)) fail(`<qip-input> has invalid type ${explicitType}`);
+      input = { bytes: new Uint8Array(), type: "" };
+      const src = tag.attributes.get("src");
+      if (src !== undefined) {
+        const decoded = decodeLatin1References(src).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+        if (decoded.slice(0, 5).toLowerCase() === "data:") {
+          input = decodeDataURL(decoded);
+          if (!input) fail(`<qip-input> has an invalid data: URL`);
+        } else {
+          const pathname = blockReferencePath(src, basePath);
+          input = pathname === null ? null : await host.file(pathname);
+          if (!input) fail(`input ${src} is not a file in the site`);
+        }
+        cursor = optionalClose(tag, "qip-input");
+      } else if (!tag.selfClosing) {
+        const close = inner.indexOf("</qip-input", cursor);
+        const after = close === -1 ? null : closingTagEnd(inner, close, "qip-input");
+        if (after === null) fail("<qip-input> is not closed");
+        input.bytes = latin1Bytes(decodeLatin1References(inner.slice(cursor, close)));
+        cursor = after;
+      }
+      if (explicitType !== undefined) input.type = explicitType;
+    } else if (tag.name === "input") {
+      if (input) fail("a block has at most one input");
+      if (tag.attributes.get("name") !== "input") fail(`an <input> in a block must have name="input"`);
+      const inputType = tag.attributes.get("type");
+      if (inputType !== undefined && inputType !== "hidden" && inputType !== "text") fail(`<input type="${inputType}"> cannot be a block input`);
+      input = { bytes: new Uint8Array(), type: "" };
+      const dataType = tag.attributes.get("data-type");
+      if (dataType !== undefined) {
+        if (!validMediaType(dataType)) fail(`<input> has invalid data-type ${dataType}`);
+        input.type = dataType;
+      }
+      const value = tag.attributes.get("value");
+      if (value !== undefined) input.bytes = latin1Bytes(decodeLatin1References(value));
+    } else if (tag.name === "qip-step") {
+      const stepType = tag.attributes.get("type");
+      if (stepType !== undefined && stepType !== "application/wasm") fail(`<qip-step> has type ${stepType}, not application/wasm`);
+      const defaults = new Map();
+      collectBlockUniforms(tag, defaults, fail);
+      const sources = [];
+      const src = tag.attributes.get("src");
+      if (src !== undefined) {
+        sources.push({ src, component: await resolveStep(src), uniforms: defaults });
+        cursor = optionalClose(tag, "qip-step");
+      } else {
+        if (tag.selfClosing) fail("<qip-step> needs a src attribute or <source> children");
+        while (true) {
+          cursor = skipSpaceAndComments(inner, cursor, fail);
+          if (cursor >= inner.length) fail("<qip-step> is not closed");
+          const after = closingTagEnd(inner, cursor, "qip-step");
+          if (after !== null) {
+            cursor = after;
+            break;
+          }
+          if (inner[cursor] !== "<") fail("text inside <qip-step>");
+          const child = parseBlockTag(inner, cursor, fail);
+          cursor = child.next;
+          if (child.name !== "source") fail(`<${child.name}> inside <qip-step>; only <source> is allowed`);
+          const sourceType = child.attributes.get("type");
+          if (sourceType !== undefined && sourceType !== "application/wasm") fail(`<source> has type ${sourceType}, not application/wasm`);
+          const childSrc = child.attributes.get("src");
+          if (childSrc === undefined) fail("<source> inside <qip-step> needs a src attribute");
+          const uniforms = new Map(defaults);
+          collectBlockUniforms(child, uniforms, fail);
+          sources.push({ src: childSrc, component: await resolveStep(childSrc), uniforms });
+        }
+        if (sources.length === 0) fail("<qip-step> has no <source>");
+      }
+      steps.push(sources);
+    } else {
+      fail(`<${tag.name}> is not allowed in a block; use <qip-input> and <qip-step>`);
+    }
+  }
+  if (steps.length === 0) fail("a block needs at least one <qip-step>");
+  return { input: input ?? { bytes: new Uint8Array(), type: "" }, steps };
+}
+
+// Sets one data-uniform-* value through the component's uniform_set_<key>
+// setter, parsing the value for the setter's parameter type.
+function applyBlockUniform(stage, component, key, raw, label) {
+  if (!validUniformKey(key)) throw new Error(`${label} has invalid uniform key ${key}`);
+  const value = decodeLatin1References(raw).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+  if (!value) throw new Error(`${label} uniform ${key} is empty`);
+  const prefix = `uniform_set_${key}`;
+  const setters = component.exports.filter(({ name }) =>
+    name.startsWith(prefix) && (name.length === prefix.length || name.startsWith("__", prefix.length)));
+  if (setters.length !== 1) {
+    throw new Error(setters.length ? `${label} exports more than one setter for uniform ${key}` : `${label} does not export ${prefix}`);
+  }
+  const [{ name, signature }] = setters;
+  if (!signature || signature.params.length !== 1 || signature.results.length !== 1 ||
+    signature.results[0] !== signature.params[0] || typeof stage.exports[name] !== "function") {
+    throw new Error(`${label} ${name} must take and return one scalar`);
+  }
+  let argument = null;
+  switch (signature.params[0]) {
+    case 0x7f: {
+      const parsed = parseUniformInteger(value, 32);
+      argument = parsed === null ? null : Number(parsed);
+      break;
+    }
+    case 0x7e: argument = parseUniformInteger(value, 64); break;
+    case 0x7d: argument = parseUniformFloat(value, true); break;
+    case 0x7c: argument = parseUniformFloat(value, false); break;
+  }
+  if (argument === null) throw new Error(`${label} uniform ${key} has invalid value ${JSON.stringify(value)}`);
+  stage.exports[name](argument);
+}
+
+// Runs one <source> of a step in a fresh instance. Returns null when the
+// source may be skipped: alternatives are allowed and it rejected the input
+// or declares a different input type.
+function runBlockSource(source, input, type, allowSkip) {
+  const label = `step ${source.src}`;
+  const stage = instantiateStage({ label }, source.component.module);
+  if (stage.inputType && type && stage.inputType !== type) {
+    if (allowSkip) return null;
+    throw new Error(`${label} expects ${stage.inputType}, got ${type}`);
+  }
+  let bytes;
+  try {
+    bytes = runStage(stage, input, () => {
+      for (const [key, raw] of source.uniforms) applyBlockUniform(stage, source.component, key, raw, label);
+    });
+  } catch (error) {
+    if (allowSkip && error?.qipRejected) return null;
+    throw error;
+  }
+  const outputType = stage.outputType || (stage.clearsContentType ? "" : type);
+  return { bytes, type: outputType };
+}
+
+function runPartialPipeline(input, steps) {
+  let current = input;
+  for (const [index, sources] of steps.entries()) {
+    let accepted = null;
+    for (const source of sources) {
+      accepted = runBlockSource(source, current.bytes, current.type, sources.length > 1);
+      if (accepted) break;
+    }
+    if (!accepted) throw new Error(`every <source> of step ${index + 1} rejected its input`);
+    current = accepted;
+  }
+  return current;
+}
+
+function partialPipelineKey(input, steps) {
+  const hash = createHash("sha256").update("qip:partial-block:v1\0").update(input.type).update("\0").update(input.bytes);
+  for (const sources of steps) {
+    hash.update("\0step");
+    for (const source of sources) {
+      hash.update(`\0${source.component.sha}`);
+      for (const [key, value] of source.uniforms) hash.update(`\0${key}=${value}`);
+    }
+  }
+  return hash.digest("hex");
+}
+
+// Turns a pipeline's output into markup: text/html as is, image/* as an
+// <img> with a data: URL, and any other UTF-8 as escaped text.
+function partialBlockMarkup(output, alt, fail) {
+  const isImage = output.type.startsWith("image/");
+  if (alt !== null && !isImage) fail(`alt is only allowed when the output is an image, not ${output.type || "untyped bytes"}`);
+  if (isImage) {
+    let markup = `<img src="data:${output.type};base64,${Buffer.from(output.bytes).toString("base64")}"`;
+    if (alt !== null) markup += ` alt="${escapeHTMLAttribute(decodeLatin1References(alt))}"`;
+    return `${markup}>`;
+  }
+  if (!validUTF8(output.bytes)) fail(`output is not UTF-8 and its type ${output.type || "(none)"} is not image/*`);
+  const text = latin1(output.bytes);
+  return output.type === "text/html" ? text : escapeHTMLText(text);
+}
+
+// Resolves block inputs and steps against one router generation, compiles
+// each component once, and remembers pipeline results. Components are
+// deterministic, so a result depends only on the input, its type, and each
+// step's module bytes and uniforms; a block in a parent layout then runs once
+// rather than once per child page.
+function createPartialBlockHost(current) {
+  const modules = new Map();
+  const results = new Map();
+  return {
+    async file(pathname) {
+      const component = current.components.get(pathname);
+      if (component) return { bytes: new Uint8Array(await readFile(component.filePath)), type: "application/wasm" };
+      const element = current.elements.get(pathname);
+      if (element) return { bytes: new Uint8Array(await readFile(element.filePath)), type: "text/javascript" };
+      // The file as written, before content recipes.
+      const route = current.contextRoutes.get(pathname);
+      if (route) return { bytes: new Uint8Array(await readFile(route.filePath)), type: route.sourceType };
+      return null;
+    },
+    async component(pathname) {
+      const file = current.components.get(pathname) ?? current.contextRoutes.get(pathname);
+      if (!file) return null;
+      const wasm = new Uint8Array(await readFile(file.filePath));
+      const sha = sha256Hex(wasm);
+      // Content files are not checked at load, and components may have
+      // changed since; passing verdicts are cached, so this is cheap.
+      if (current.wasmChecks.active) current.wasmChecks.checkAll([{ filePath: file.filePath, bytes: wasm, sha }]);
+      let compiled = modules.get(sha);
+      if (!compiled) {
+        const module = await WebAssembly.compile(wasm);
+        const imports = WebAssembly.Module.imports(module);
+        if (imports.length !== 0) throw new Error(`imports ${imports[0].module}.${imports[0].name}`);
+        compiled = { module, sha, exports: exportedFunctionSignatures(wasm) };
+        modules.set(sha, compiled);
+      }
+      return compiled;
+    },
+    run(input, steps) {
+      const key = partialPipelineKey(input, steps);
+      let output = results.get(key);
+      if (!output) {
+        output = runPartialPipeline(input, steps);
+        if (results.size === maxPartialBlockCacheEntries) results.delete(results.keys().next().value);
+        results.set(key, output);
+      }
+      return output;
+    },
+  };
+}
+
+// Replaces every block in body. host resolves site files and components and
+// caches pipeline results; source is the page's file, used to say where a
+// failing block is. Returns body itself when it has no block.
+async function renderPartialBlocks(body, basePath, host, source) {
+  const html = latin1(body);
+  if (!html.includes("<?start") && !html.includes("<?end")) return body;
+  const sourceText = source ? latin1(source.bytes) : "";
+  let sourceCursor = 0;
+  // Where a block's opening instruction is in the page's file, when the file
+  // contains it verbatim. Blocks keep their order, so the search resumes.
+  const locate = (position) => {
+    const close = html.indexOf("?>", position);
+    const found = close === -1 ? -1 : sourceText.indexOf(html.slice(position, close + 2), sourceCursor);
+    if (found === -1) return basePath;
+    sourceCursor = found + close + 2 - position;
+    const line = sourceText.slice(0, found).split("\n").length;
+    return `${displayPath(source.filePath)}:${line}`;
+  };
+  const parts = [];
+  const names = new Set();
+  let copied = 0;
+  let offset = 0;
+  while (offset < html.length) {
+    const tagStart = html.indexOf("<", offset);
+    if (tagStart === -1) break;
+    if (html.startsWith("<!--", tagStart)) {
+      const commentEnd = html.indexOf("-->", tagStart + 4);
+      if (commentEnd === -1) break;
+      offset = commentEnd + 3;
+      continue;
+    }
+    const isStart = isStartPIAt(html, tagStart);
+    if (isStart || endPILength(html, tagStart) !== null) {
+      const where = locate(tagStart);
+      let label = "";
+      const fail = (message) => {
+        throw new Error(`${where}: ${label}${message}`);
+      };
+      if (!isStart) fail("<?end?> has no matching <?start ...?>");
+      const start = parseStartPI(html, tagStart, fail);
+      label = `block ${JSON.stringify(start.name)}: `;
+      if (names.has(start.name)) fail("another block on this page has the same name");
+      names.add(start.name);
+      const end = findMatchingEndPI(html, start.next, fail);
+      locate(end.start);
+      const block = await parsePartialBlock(html.slice(start.next, end.start), basePath, host, fail);
+      let output;
+      try {
+        output = host.run(block.input, block.steps);
+      } catch (error) {
+        fail(error instanceof WebAssembly.RuntimeError ? `trapped: ${error.message}` : error.message ?? String(error));
+      }
+      parts.push(html.slice(copied, tagStart), partialBlockMarkup(output, start.alt, fail));
+      copied = end.after;
+      offset = end.after;
+      continue;
+    }
+    const lead = html[tagStart + 1];
+    if (lead === "!" || lead === "?") {
+      const tagEnd = html.indexOf(">", tagStart + 1);
+      if (tagEnd === -1) break;
+      offset = tagEnd + 1;
+      continue;
+    }
+    const nameStart = tagNameStart(html, tagStart);
+    if (nameStart === null) {
+      offset = tagStart + 1;
+      continue;
+    }
+    let cursor = nameStart;
+    while (htmlNameCharacter(html[cursor])) cursor += 1;
+    const tagName = html.slice(nameStart, cursor);
+    offset = skipTagRest(html, cursor);
+    if (lead === "/") continue;
+    if (tagName === "plaintext") break;
+    if (rawTextTags.has(tagName)) {
+      const closingTag = rawTextEnd(html, tagName, offset);
+      if (closingTag === -1) break;
+      offset = closingTag;
+    }
+  }
+  parts.push(html.slice(copied));
+  return latin1Bytes(parts.join(""));
+}
+
 function headerEntries(headers) {
   return [...headers.entries()]
     .map(([name, value]) => [
@@ -1098,20 +2050,48 @@ export async function createQIPRouter(options = {}) {
   const recipesRoot = resolve(options.recipesRoot ?? join(contentRoot, "_recipes"));
   const componentsRoot = resolve(options.componentsRoot ?? join(contentRoot, "_components"));
   const elementsRoot = resolve(options.elementsRoot ?? join(contentRoot, "_elements"));
+  const wasmChecksRoot = resolve(options.wasmChecksRoot ?? join(contentRoot, wasmChecksDirectory));
+  await existingDirectory(wasmChecksRoot, "Wasm checks directory");
+  // Shared across reloads: passing check verdicts and compiled checks.
+  const wasmCheckCache = { passes: new Set(), compiled: new Map() };
   const contentFilter = createContentFilter({ include: options.include, exclude: options.exclude });
   let generation;
 
   async function loadGeneration() {
-    const [contextRoutes, components, elements, recipes] = await Promise.all([
+    const [contextRoutes, components, elements, recipeSpecs, wasmChecks, sourceMultiparts] = await Promise.all([
       discoverContentRoutes(contentRoot),
       discoverAssetRoutes(componentsRoot, "", (path) => path.endsWith(".wasm")),
       discoverAssetRoutes(elementsRoot, "/elements", (path) => path.endsWith(".js")),
-      createRecipeRuntime(recipesRoot),
+      discoverRecipeSpecs(recipesRoot),
+      loadWasmChecks(wasmChecksRoot, wasmCheckCache),
+      options.includeMultipartSource ? loadSourceMultiparts(componentsRoot, recipesRoot) : new Map(),
     ]);
+    // Check every module before any recipe is instantiated, and compile
+    // recipes from the bytes that were checked.
+    let checkedComponents = null;
+    if (wasmChecks.active) {
+      const modules = [];
+      for (const chain of recipeSpecs.values()) {
+        for (const spec of chain) {
+          spec.bytes = new Uint8Array(await readFile(spec.filePath));
+          modules.push({ filePath: spec.filePath, bytes: spec.bytes, sha: sha256Hex(spec.bytes) });
+        }
+      }
+      checkedComponents = new Map();
+      for (const component of components.values()) {
+        const bytes = new Uint8Array(await readFile(component.filePath));
+        const sha = sha256Hex(bytes);
+        checkedComponents.set(component.filePath, sha);
+        modules.push({ filePath: component.filePath, bytes, sha });
+      }
+      wasmChecks.checkAll(modules);
+    }
+    const recipes = await createRecipeRuntime(recipeSpecs);
     // routes are the routes the content filter allows. contextRoutes are all
     // content routes: parent pages outside the filter still supply layouts.
     const routes = filterContentRoutes(contextRoutes, contentFilter);
-    const current = { routes, contextRoutes, components, elements, recipes, derived: null };
+    const current = { routes, contextRoutes, components, elements, sourceMultiparts, recipes, wasmChecks, checkedComponents, derived: null };
+    current.partialBlocks = createPartialBlockHost(current);
     if (recipes.has("application/warc")) {
       const home = await baseResponseForGeneration("/", current, { parent: true });
       if (home) {
@@ -1135,7 +2115,18 @@ export async function createQIPRouter(options = {}) {
 
   async function baseResponseForGeneration(pathname, current, { parent = false } = {}) {
     const component = current.components.get(pathname);
-    if (component) return makeResponse(200, "application/wasm", await readFile(component.filePath), {}, false);
+    if (component) {
+      const body = await readFile(component.filePath);
+      // A component edited since load is checked again before it is served.
+      if (current.checkedComponents && current.checkedComponents.get(component.filePath) !== sha256Hex(body)) {
+        current.wasmChecks.checkAll([{ filePath: component.filePath, bytes: new Uint8Array(body), sha: sha256Hex(body) }]);
+      }
+      return makeResponse(200, "application/wasm", body, {}, false);
+    }
+
+    // --include-multipart-source bodies are stored bytes, like components.
+    const sourceMultipart = current.sourceMultiparts.get(pathname);
+    if (sourceMultipart) return makeResponse(200, sourceMultipart.contentType, sourceMultipart.body, {}, false);
 
     const element = current.elements.get(pathname);
     if (element) {
@@ -1153,14 +2144,25 @@ export async function createQIPRouter(options = {}) {
 
     const route = (parent ? current.contextRoutes : current.routes).get(pathname);
     if (!route) return null;
-    let body = new Uint8Array(await readFile(route.filePath));
+    const source = new Uint8Array(await readFile(route.filePath));
+    let body = source;
     let type = route.sourceType;
     if (!rawMarkdownRequest(pathname, route) && current.recipes.has(type)) {
       const rendered = await current.recipes.render(type, body);
       body = rendered.bytes;
       type = rendered.contentType || (route.sourceType === "text/markdown" ? "text/html" : type);
     }
-    return makeResponse(200, type, body);
+    const response = makeResponse(200, type, body);
+    if (type.startsWith("text/html")) {
+      const rendered = await renderPartialBlocks(body, pathname, current.partialBlocks, { bytes: source, filePath: route.filePath });
+      if (rendered !== body) {
+        response.body = rendered;
+        // Kindred Routes come from the page as authored: links a component
+        // writes into its output are not dependencies of the page.
+        response.authoredBody = body;
+      }
+    }
+    return response;
   }
 
   async function baseResponse(pathname, current = generation, resolveOptions) {
@@ -1210,6 +2212,7 @@ export async function createQIPRouter(options = {}) {
     const paths = new Set();
     for (const [pathname] of current.routes) paths.add(canonicalPath(pathname));
     for (const [pathname] of current.components) paths.add(pathname);
+    for (const [pathname] of current.sourceMultiparts) paths.add(pathname);
     for (const [pathname] of current.elements) paths.add(pathname);
     return [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
@@ -1283,7 +2286,7 @@ export async function createQIPRouter(options = {}) {
       }
     }
     if (target.status === 200 && target.headers.get("content-type")?.startsWith("text/html")) {
-      for (const sourcePath of htmlDependencyPaths(target.body, pathname)) {
+      for (const sourcePath of htmlDependencyPaths(target.authoredBody ?? target.body, pathname)) {
         if (seen.has(sourcePath)) continue;
         seen.add(sourcePath);
         const response = await resolveBase(sourcePath);
@@ -1329,7 +2332,7 @@ export async function createQIPRouter(options = {}) {
       if (missing) return method === "HEAD" ? headResponse(missing) : missing;
       return makeResponse(404, "text/plain", "404 page not found\n");
     }
-    if (current.recipes.has("application/warc") && !current.components.has(canonical) && !current.elements.has(canonical)) {
+    if (current.recipes.has("application/warc") && !current.components.has(canonical) && !current.sourceMultiparts.has(canonical) && !current.elements.has(canonical)) {
       const archive = await kindredArchive(canonical, response, current);
       const rendered = await current.recipes.render("application/warc", archive);
       const targetURI = `http://qip.local${canonical}`;
@@ -1399,6 +2402,7 @@ export async function createQIPRouter(options = {}) {
   const api = {
     contentRoot,
     recipesRoot,
+    wasmChecksRoot,
     async reload() {
       const next = await loadGeneration();
       generation = next;
@@ -1431,7 +2435,7 @@ export async function createQIPRouter(options = {}) {
         }
       }
       if (target.status === 200 && target.headers.get("content-type")?.startsWith("text/html")) {
-        for (const sourcePath of htmlDependencyPaths(target.body, canonical)) {
+        for (const sourcePath of htmlDependencyPaths(target.authoredBody ?? target.body, canonical)) {
           if (seen.has(sourcePath)) continue;
           seen.add(sourcePath);
           const response = await baseResponseForGeneration(sourcePath, current);
@@ -1452,6 +2456,8 @@ export async function createQIPRouter(options = {}) {
         entries.set(pathname, type);
       }
       for (const [pathname] of current.components) entries.set(pathname, "application/wasm");
+      // Media type only, as Go's list does, without the boundary.
+      for (const [pathname, { contentType }] of current.sourceMultiparts) entries.set(pathname, contentType.split(";")[0]);
       for (const [pathname] of current.elements) entries.set(pathname, current.recipes.outputType("text/javascript") || "text/javascript");
       return [...entries]
         .sort(([a], [b]) => a.localeCompare(b))
@@ -1639,6 +2645,12 @@ function usage() {
     `                   origin of every WARC-Target-URI, such as\n` +
     `                   https://example.com. Defaults to https:// plus the\n` +
     `                   domain in the site's CNAME file, or else qip.local\n` +
+    `  --wasm-checks <dir>  Check every recipe and component module with the\n` +
+    `                   pass-through checkers in this flat directory.\n` +
+    `                   Defaults to <content-directory>/_wasm_checks\n` +
+    `  --include-multipart-source  Add /_components.multipart and\n` +
+    `                   /_recipes.multipart holding the source files of the\n` +
+    `                   components and recipes directories\n` +
     `  --check-kindred  With warc, rerun each page's WARC recipes with only its\n` +
     `                   Kindred Routes and fail if any output differs. A page\n` +
     `                   that takes over 5s stops the check and fails it\n\n` +
@@ -1663,10 +2675,16 @@ function parseCLI(argv) {
     else if (arg === "--recipes") options.recipesRoot = rest[++index];
     else if (arg === "--components") options.componentsRoot = rest[++index];
     else if (arg === "--elements") options.elementsRoot = rest[++index];
+    else if (arg === "--wasm-checks") {
+      const value = rest[++index];
+      if (value === undefined) throw new Error(`${arg} requires a directory`);
+      options.wasmChecksRoot = value;
+    }
     else if (arg === "--host") options.hostname = rest[++index];
     else if (arg === "--port") options.port = Number(rest[++index]);
     else if (arg === "-o" || arg === "--output") options.output = rest[++index];
     else if (arg === "--check-kindred") options.checkKindred = true;
+    else if (arg === "--include-multipart-source") options.includeMultipartSource = true;
     else if (arg === "--include" || arg === "--exclude") {
       const value = rest[++index];
       if (value === undefined) throw new Error(`${arg} requires a path`);

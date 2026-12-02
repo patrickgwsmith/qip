@@ -23,12 +23,15 @@ type RouteWARCRequest struct {
 	RouteCount     int
 	RecipesRoot    string
 	ComponentsRoot string
+	WasmChecksRoot string
 	ModeRaw        string
 	Host           string
 	Verbose        bool
 	ViewSource     bool
-	CheckKindred   bool
-	ContentFilter  qinternal.ContentPathFilter
+	// IncludeMultipartSource adds /_components.multipart and /_recipes.multipart.
+	IncludeMultipartSource bool
+	CheckKindred           bool
+	ContentFilter          qinternal.ContentPathFilter
 }
 
 type RouteConfig struct {
@@ -78,10 +81,12 @@ func RunRoute(args []string, config RouteConfig) error {
 func runRouteWARC(args []string, config RouteConfig) error {
 	var recipesRoot string
 	var componentsRoot string
+	var wasmChecksRoot string
 	var modeRaw string
 	hostRaw := "qip.local"
 	outputPath := "-"
 	viewSource := false
+	includeMultipartSource := false
 	checkKindred := false
 	var filterFlags qinternal.ContentFilterFlags
 
@@ -92,11 +97,13 @@ func runRouteWARC(args []string, config RouteConfig) error {
 	fs.BoolVar(&verbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&recipesRoot, "recipes", "", "recipe QIP components root directory")
 	fs.StringVar(&componentsRoot, "components", "", "browser-loadable QIP components root directory")
+	fs.StringVar(&wasmChecksRoot, "wasm-checks", "", "Wasm checks directory that every recipe and component module must pass")
 	fs.StringVar(&modeRaw, "mode", config.DefaultMode, "runtime mode")
 	fs.StringVar(&hostRaw, "host", hostRaw, "WARC-Target-URI host")
 	fs.StringVar(&outputPath, "o", "-", "output WARC path ('-' for stdout)")
 	fs.StringVar(&outputPath, "output", "-", "output WARC path ('-' for stdout)")
 	fs.BoolVar(&viewSource, "view-source", false, "include /view-source plus recipe source files from --recipes")
+	fs.BoolVar(&includeMultipartSource, "include-multipart-source", false, "include /_components.multipart and /_recipes.multipart holding the source files of --components and --recipes")
 	fs.BoolVar(&checkKindred, "check-kindred", false, "rerun each page's WARC recipes with only its Kindred Routes and fail if any output differs")
 	var contentRoot string
 	qinternal.RegisterRouterCWDFlag(fs, &contentRoot)
@@ -145,25 +152,33 @@ func runRouteWARC(args []string, config RouteConfig) error {
 		ContentRoot:    contentRoot,
 		RecipesRoot:    recipesRoot,
 		ComponentsRoot: componentsRoot,
+		WasmChecksRoot: wasmChecksRoot,
 	})
 	if err != nil {
 		return err
 	}
 	recipesRoot = projectConfig.RecipesRoot
 	componentsRoot = projectConfig.ComponentsRoot
+	// wasmChecksRoot keeps only the flag's value: the host resolves the config
+	// again, and the default directory may not exist yet.
 	if viewSource && strings.TrimSpace(recipesRoot) == "" {
 		return errors.New("--view-source requires --recipes <recipes_dir>")
 	}
+	if includeMultipartSource && strings.TrimSpace(recipesRoot) == "" && strings.TrimSpace(componentsRoot) == "" {
+		return errors.New("--include-multipart-source requires --recipes <recipes_dir> or --components <components_dir>")
+	}
 	baseRequest := RouteWARCRequest{
-		ContentRoot:    contentRoot,
-		RecipesRoot:    recipesRoot,
-		ComponentsRoot: componentsRoot,
-		ModeRaw:        modeRaw,
-		Host:           host,
-		Verbose:        verbose,
-		ViewSource:     viewSource,
-		CheckKindred:   checkKindred,
-		ContentFilter:  contentFilter,
+		ContentRoot:            contentRoot,
+		RecipesRoot:            recipesRoot,
+		ComponentsRoot:         componentsRoot,
+		WasmChecksRoot:         wasmChecksRoot,
+		ModeRaw:                modeRaw,
+		Host:                   host,
+		Verbose:                verbose,
+		ViewSource:             viewSource,
+		IncludeMultipartSource: includeMultipartSource,
+		CheckKindred:           checkKindred,
+		ContentFilter:          contentFilter,
 	}
 
 	paths, err := config.ListWARCPaths(context.Background(), baseRequest)
@@ -302,12 +317,13 @@ func buildRouteWARCRequestURI(host string, requestPath string) string {
 
 func normalizeRouteWarcArgs(args []string) []string {
 	flagsWithValue := map[string]struct{}{
-		"--recipes":    {},
-		"--components": {},
-		"--mode":       {},
-		"--host":       {},
-		"-o":           {},
-		"--output":     {},
+		"--recipes":     {},
+		"--components":  {},
+		"--wasm-checks": {},
+		"--mode":        {},
+		"--host":        {},
+		"-o":            {},
+		"--output":      {},
 	}
 	for _, name := range qinternal.ContentFilterFlagNames {
 		flagsWithValue[name] = struct{}{}

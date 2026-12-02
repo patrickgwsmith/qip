@@ -40,6 +40,9 @@ site/
   _elements/
     qip-edit.js
     qip-search.js
+  _wasm_checks/
+    wasm-bounded-loops.wasm
+    wasm-strict-profile.wasm
 ```
 
 `index.md` becomes `/`. Markdown pages also get extensionless pretty routes, such as `about.md` becoming `/about`. Static assets keep their file paths, such as `/images/logo.png`, `/robots.txt`, and `/styles.css`.
@@ -48,11 +51,12 @@ This repository's site is a working reference: <https://github.com/royalicing/qi
 
 ## Project Directories
 
-The router reserves three exact top-level directory names:
+The router reserves four exact top-level directory names:
 
 - `_recipes`: content and archive recipe components
 - `_components`: browser-loadable QIP components
 - `_elements`: browser custom-element modules
+- `_wasm_checks`: checker components that every recipe and component module must pass
 
 The root `CNAME` file is also reserved; see [Site Domain](#site-domain). Reserved project directories must not be routed as content: `site/_recipes/text/markdown/10-render.wasm` is not a content route, so `/_recipes/text/markdown/10-render.wasm` returns `404 Not Found`. Other underscore paths, such as `_og/card.png`, are ordinary content unless a future spec reserves them.
 
@@ -63,8 +67,9 @@ The router auto-discovers these project directories under the site root:
 | Recipes | `<site>/_recipes` | `--recipes <dir>` |
 | Components | `<site>/_components` | `--components <dir>` |
 | Elements | `<site>/_elements` | `--elements <dir>` |
+| Wasm checks | `<site>/_wasm_checks` | `--wasm-checks <dir>` |
 
-The recipe and component flags override auto-discovery. Element modules always belong to the site because they define site-owned browser behavior. This keeps the common command short while allowing shared recipe and component directories:
+The recipe, component and Wasm check flags override auto-discovery. Element modules always belong to the site because they define site-owned browser behavior. This keeps the common command short while allowing shared recipe and component directories:
 
 ```sh
 npx qip-router dev -C ./site
@@ -73,7 +78,7 @@ npx qip-router dev -C ./site --recipes ../shared-recipes
 
 Local project directories may be real directories or symlinks. Symlinks are the preferred way to share recipes across sites without introducing a config file. Remote object stores such as S3 do not have symlinks, so shared project directories must be copied or handled by future remote-root support.
 
-Nested `_recipes`, `_components`, and `_elements` directories are reserved for future path-scoped behavior. The router must not use nested project directories in this version.
+Nested `_recipes`, `_components`, `_elements`, and `_wasm_checks` directories are reserved for future path-scoped behavior. The router must not use nested project directories in this version.
 
 ## Site Domain
 
@@ -329,6 +334,26 @@ Direct paths let a qipx host map `text/markdown/render.wasm` to `https://example
 
 Component assets must use `application/wasm`. They are not content pages and should not run content recipes.
 
+### Source Multipart
+
+With the opt-in `--include-multipart-source` flag, the Go router (`qip router`) and the Node router (`npx qip-router`) also serve the source files of the project directories as two `multipart/form-data` routes, so a WARC recipe can build pages such as view-source from them:
+
+- `/_components.multipart`: the files under the components root, except `.wasm`, which is already served at its own path.
+- `/_recipes.multipart`: the files under the recipes root, including recipe `.wasm`.
+
+Symlinks are followed, and hidden paths, Cargo `target/` directories and files over 1 MiB are skipped. A body is added only when its root is configured, and the flag is an error when neither is. The Node router defaults the roots to `_components` and `_recipes` in the content directory, so there a body is added only when its directory exists.
+
+The body is deterministic, so `dev`, `get` and `warc` in both routers give identical bytes for identical files:
+
+- There is one part per file, in byte order of the path relative to the root.
+- Each part has exactly one header, `Content-Disposition: form-data; name="<path>"`, and no `filename`, `Content-Type`, size or timestamp. As in the WHATWG `multipart/form-data` encoding, LF, CR and `"` in the path are written as `%0A`, `%0D` and `%22`; other bytes, including non-ASCII UTF-8, are written as they are.
+- The boundary is `qip-` followed by the lowercase hex SHA-256 of, for each part in order, the escaped name, LF, the byte length of the file in decimal, LF, and the file's bytes. With no files it is the SHA-256 of nothing.
+- The body is, for each part, `--<boundary>` CRLF, the header line, CRLF, CRLF, the file's bytes and CRLF, followed by `--<boundary>--` CRLF. There is no preamble.
+- The route's `Content-Type` is `multipart/form-data; boundary=<boundary>`. Route lists show only `multipart/form-data`.
+- If a file contains `--<boundary>`, loading the router fails. Because the boundary is a hash of the files, this does not happen in practice.
+
+Like component assets, these routes run no recipes. They are archived by `warc`, and a page that references one from a `src` attribute or an eligible `<link href>`, such as `<link rel="prefetch" href="/_recipes.multipart">`, gets it as a Kindred Route.
+
 ## Element Modules
 
 JavaScript files under `site/_elements` are served at matching paths under `/elements`:
@@ -341,6 +366,42 @@ site/_elements/lib/dom.js   -> /elements/lib/dom.js
 Each file runs the site's `text/javascript` recipe chain before it is served or archived. This is where a site can minify, check, or otherwise transform its custom-element code.
 
 A top-level filename containing a hyphen is an element entrypoint: `copy-code.js` corresponds to `<copy-code>`. Nested files remain importable dependencies but do not imply custom-element names. The router only provides the routes; selective script insertion is performed by an application-WARC recipe such as `warc-add-custom-element-scripts.wasm`.
+
+## Wasm Checks
+
+Wasm checks are admission rules for the site's own modules. They are discovered as a flat directory:
+
+```txt
+site/_wasm_checks/*.wasm
+```
+
+If `--wasm-checks <dir>` is provided, the router must use `<dir>/*.wasm` instead. A shared policy directory can be a symlink, as with recipes.
+
+Each check is a pass-through Content component that takes `application/wasm`, such as [`wasm-bounded-loops.wasm`](/docs/provable-loops), `wasm-strict-profile.wasm`, `wasm-nontrapping-divides.wasm` or [`wasm-memory-resumable.wasm`](/docs/hard-limits#memory-resumable). A check passes a module when `render` succeeds and returns exactly the input bytes.
+
+The router must check these modules:
+
+- every active recipe module under the recipe root, in every MIME directory, including `application/warc` and `text/javascript`
+- every component asset under the component root
+
+Disabled recipe files, with a leading `-`, do not load and are not checked. Element modules are JavaScript, and `.wasm` files among the content files are ordinary content; neither is checked. Put a `.wasm` file under `_components` to have it checked.
+
+Check files have no numeric order prefix. Checks only accept or reject, so their order cannot change the result. A leading `-` disables a check. Files that do not end in `.wasm` are ignored. A subdirectory must fail loading, so a router that predates scoped checks never silently skips them.
+
+The rules:
+
+- **Load time.** Checks run whenever the router loads its routes and recipes: at startup, and on every reload, including a hard reload and `SIGHUP` in `dev`. They run before any recipe module is instantiated, and the router instantiates recipes from the same bytes that it checked.
+- **Fail closed.** A rejection, a trap, input larger than the check's `input_bytes_cap`, or output that differs from the input all fail the module. So does a check that does not load: it must have no imports, export the Content contract, and declare `application/wasm` input if it declares an input type.
+- **Every failure at once.** The router runs every check over every module before it fails, and lists each failing module, check and error, with the `qip run` command that reproduces it.
+- **Whole load fails.** Any failure fails the load. At startup the command exits with an error. On a reload, the router keeps serving the previous route table and recipes, as with any other failed reload.
+- **Checks are not checked.** The modules in the checks directory are not themselves run through the checks, so a strict check that its own build cannot pass, such as a checker that fails `wasm-bounded-loops`, does not lock the router out.
+- **Changed components.** Component assets are read on each request. When a component's bytes differ from those checked at load, the router must check the new bytes before serving them and respond with `500 Internal Server Error` if they fail.
+
+A check's verdict depends only on the bytes of the check and the module, so a router may remember passes by the SHA-256 of both and skip them on later loads. Identical modules, such as two symlinks to one file, need checking only once.
+
+Checks read bytecode, so they suit static rules: bounded loops, strict profiles, trap-free arithmetic, size caps and the QIP export shape. Output rules, such as an HTML linter, belong as the final step of a recipe instead, because they need the rendered response.
+
+Both routers implement Wasm checks, and both take `--wasm-checks <dir>`. The Go router, `qip router`, reads component bytes once at load and serves those, so a component edited after load is served only after a reload has checked it.
 
 ## Application WARC Recipes
 
@@ -431,6 +492,8 @@ npx qip-router warc -C ./site -o site.warc
 
 `list [-C <content_dir>] ...` must print the base route table.
 
+Every command loads the site's [Wasm checks](#wasm-checks) first and fails if any recipe or component module fails one.
+
 `warc [-C <content_dir>] ...` must emit a WARC archive. Use `-o <path>` or `--output <path>` to write it to a file; without that option, the command writes the archive to stdout.
 
 The archive conforms to [WARC 1.1](https://iipc.github.io/warc-specifications/specifications/warc-format/warc-1.1/).
@@ -445,6 +508,7 @@ npx qip-router dev -C ./site
 npx qip-router get -C ./site /docs/router
 npx qip-router warc -C ./site -o site.warc
 npx qip-router warc -C ./site --recipes ../shared-recipes --components ../shared-components --elements ../shared-elements -o site.warc
+npx qip-router dev -C ./site --wasm-checks ../shared-wasm-checks
 ```
 
 ## Troubleshooting
@@ -452,6 +516,7 @@ npx qip-router warc -C ./site --recipes ../shared-recipes --components ../shared
 - **A recipe is not running.** Check that the file is directly in `<recipe-root>/<type>/<subtype>/`, that the source file's MIME type matches that directory, and that the filename starts with a numeric prefix and not a `-`.
 - **You see rendered HTML but wanted the raw Markdown.** Request the source route, such as `/docs/router.md`.
 - **Route loading fails with a duplicate prefix.** Two active recipe files in one MIME directory start with the same number. Rename one, or disable it with a leading `-`.
+- **Route loading fails with a Wasm check.** The error lists each module and check that failed, with a `qip run -i <module> -- <check>` command that reproduces it. Fix the module, move it out of `_recipes` or `_components`, or disable the check with a leading `-`.
 - **A form component is missing.** Check that `<qip-form>` has exactly one direct `<source>`, and that its `src` resolves to an `application/wasm` component route.
 
 ## When Not To Use The Router

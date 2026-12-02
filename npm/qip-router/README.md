@@ -35,6 +35,7 @@ site/
   _recipes/
   _components/
   _elements/
+  _wasm_checks/
   index.md
 ```
 
@@ -44,8 +45,20 @@ They can also be supplied separately:
 qip-router dev -C ./site \
   --recipes ./recipes \
   --components ./components \
-  --elements ./elements
+  --elements ./elements \
+  --wasm-checks ./wasm-checks
 ```
+
+`_wasm_checks/*.wasm` holds pass-through checkers that take `application/wasm`,
+such as `wasm-bounded-loops.wasm` or `wasm-strict-profile.wasm`. Every active
+recipe module and every component asset must pass each one: `render` must
+succeed and return its input unchanged. The checks run before any recipe is
+instantiated, at startup and on every reload. The router runs them all and
+then fails with every failing module and check, each with a `qip run` command
+that reproduces it. A leading `-` disables a check, and the directory must be
+flat. Passes are remembered by the SHA-256 of the check and the module, so a
+reload only checks modules that changed. Details are in the
+[router specification](https://qip.dev/docs/router-spec#wasm-checks).
 
 Use `--include <path>` and `--exclude <path>` to route only part of the
 content. Both flags can be repeated, and every command accepts them. The router
@@ -72,6 +85,25 @@ routed or archived, and `dev` still uses `qip.local`.
 Either flag also skips dot paths such as `.env`, unless an include path names
 them. Parent pages outside the filters still supply their layouts. Details are
 in the [router specification](https://qip.dev/docs/router-spec#content-filters).
+
+`--include-multipart-source` (the `includeMultipartSource` option in
+JavaScript) adds two `multipart/form-data` routes holding the project's source
+files, so a WARC recipe can build pages such as view-source from them:
+
+```sh
+qip-router warc -C ./site --include-multipart-source -o site.warc
+```
+
+`/_components.multipart` holds the files under the components directory except
+`.wasm`, which is already served at its own path. `/_recipes.multipart` holds
+the files under the recipes directory, including recipe `.wasm`. Each file is
+one part named by its path relative to the directory, in byte order of path,
+with no other metadata. Symlinks are followed, and hidden paths, Cargo
+`target/` folders and files over 1 MiB are skipped. A body is added only when
+its directory exists, and the flag is an error when neither does. The boundary
+is derived from the files, so the bytes match the Go router's. Like
+components, these routes run no recipes. Details are in the
+[router specification](https://qip.dev/docs/router-spec#source-multipart).
 
 The development server listens on `127.0.0.1:4000` by default. Existing
 content files are read for each request. A browser hard refresh reloads the
@@ -120,12 +152,35 @@ app.all("/docs/*", async (c) => {
 });
 ```
 
+## Server-rendered blocks
+
+In a `200` HTML content page, the router replaces each
+`<?start name="..."?>...<?end?>` block with the output of its component
+pipeline, after content recipes and before the `application/warc` layer:
+
+```html
+<?start name="sales" alt="Quarterly sales"?>
+  <qip-input src="/data/sales.csv"></qip-input>
+  <qip-step src="/text/csv/fiscal-quarter-csv-to-svg-bars.wasm"
+            data-uniform-bar_color_rgba="0x2563ebff"></qip-step>
+<?end?>
+```
+
+`text/html` output is inserted as is, `image/*` output becomes an `<img>` with a
+`data:` URL, and other UTF-8 output is inserted as escaped text. A block that
+is malformed or whose step fails makes the request fail, and the error names
+the block and its line in the page's file. Results are cached by input and
+module bytes, so a block in a parent layout runs once, not once per child
+page. See [the full syntax](https://qip.dev/docs/qip-router-get#server-rendered-partial-blocks).
+
 ## Current boundary
 
 The Node router implements content recipes, raw Markdown routes, component
-and element assets, Kindred Route WARC transforms, and lazy full-site-derived
-routes. Its page and full-site WARC output are tested byte-for-byte against
-the Go router.
+and element assets, server-rendered blocks, Kindred Route WARC transforms, and
+lazy full-site-derived routes. Its page and full-site WARC output are tested
+byte-for-byte against the Go router, and its server-rendered blocks against
+`compliance/qip-router-partial-blocks.comply.wasm`. The Go router does not
+render blocks yet.
 
 Recipe execution is synchronous WebAssembly. A component that does not return
 can therefore block the Node process. Use the Go router when execution

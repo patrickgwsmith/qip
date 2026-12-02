@@ -122,13 +122,17 @@ const ReservedRecipesDir = "_recipes"
 const ReservedComponentsDir = "_components"
 const ReservedElementsDir = "_elements"
 
+// ReservedWasmChecksDir holds checkers that every recipe and component module
+// must pass when the router loads.
+const ReservedWasmChecksDir = "_wasm_checks"
+
 // ReservedHostFile names the site's domain, following the GitHub Pages and
 // Surge convention. It is build metadata, so it is not served as a route.
 const ReservedHostFile = "CNAME"
 
 func IsReservedRouterDirectoryName(name string) bool {
 	switch name {
-	case ReservedRecipesDir, ReservedComponentsDir, ReservedElementsDir, ReservedHostFile:
+	case ReservedRecipesDir, ReservedComponentsDir, ReservedElementsDir, ReservedWasmChecksDir, ReservedHostFile:
 		return true
 	default:
 		return false
@@ -165,6 +169,7 @@ type RouterProjectConfig struct {
 	RecipesRoot    string
 	ComponentsRoot string
 	ElementsRoot   string
+	WasmChecksRoot string
 }
 
 func ResolveRouterProjectConfig(config RouterProjectConfig) (RouterProjectConfig, error) {
@@ -186,6 +191,18 @@ func ResolveRouterProjectConfig(config RouterProjectConfig) (RouterProjectConfig
 		if err != nil {
 			return RouterProjectConfig{}, err
 		}
+	}
+	if config.WasmChecksRoot == "" {
+		// The default stays set even before the directory exists, so a
+		// reload picks up checks added while the router is running.
+		if _, err := discoverOptionalProjectDir(config.ContentRoot, ReservedWasmChecksDir, "Wasm checks"); err != nil {
+			return RouterProjectConfig{}, err
+		}
+		if config.ContentRoot != "" {
+			config.WasmChecksRoot = filepath.Join(config.ContentRoot, ReservedWasmChecksDir)
+		}
+	} else if err := ValidateOptionalDirectory("Wasm checks", config.WasmChecksRoot); err != nil {
+		return RouterProjectConfig{}, err
 	}
 	return config, nil
 }

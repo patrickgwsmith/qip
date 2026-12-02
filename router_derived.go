@@ -383,6 +383,9 @@ func listRouterArchivePaths(state *RouterServerState) []string {
 	for _, requestPath := range state.elementRequestPaths {
 		pathSet[requestPath] = struct{}{}
 	}
+	for _, requestPath := range state.sourceMultipartRequestPaths {
+		pathSet[requestPath] = struct{}{}
+	}
 	if len(state.recipeSourceIndex) > 0 {
 		pathSet["/view-source"] = struct{}{}
 		for requestPath := range state.recipeSourceByPath {
@@ -401,7 +404,7 @@ func resolveRouterArchiveBaseResponse(ctx context.Context, state *RouterServerSt
 	if response, ok := resolveRecipeSourceResponse(requestPath, state); ok {
 		return qinternal.InProcessHTTPResponse{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}, true, nil
 	}
-	if asset, ok := state.componentAssets[requestPath]; ok {
+	if asset, ok := state.staticAsset(requestPath); ok {
 		return qinternal.InProcessHTTPResponse{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{asset.contentType}},

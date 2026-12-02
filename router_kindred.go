@@ -127,7 +127,7 @@ func resolveKindredStaticRoute(ctx context.Context, current *RouterServerState, 
 	if current == nil {
 		return qinternal.InProcessHTTPResponse{}, false, errors.New("runtime state is unavailable")
 	}
-	if asset, ok := current.componentAssets[requestPath]; ok {
+	if asset, ok := current.staticAsset(requestPath); ok {
 		return qinternal.InProcessHTTPResponse{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{asset.contentType}},

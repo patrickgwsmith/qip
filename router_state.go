@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	qinternal "github.com/royalicing/qip/internal"
 )
 
 type componentAsset struct {
+	filePath    string
 	body        []byte
 	contentType string
 }
@@ -23,7 +25,14 @@ type RouterFileLayout struct {
 	RecipesRoot    string
 	ComponentsRoot string
 	ElementsRoot   string
+	// WasmChecksRoot holds checks that every recipe and component module
+	// must pass. Empty disables Wasm checks.
+	WasmChecksRoot string
 	ViewSource     bool
+	// IncludeMultipartSource adds /_components.multipart and
+	// /_recipes.multipart, holding the source files of each configured root,
+	// as static routes.
+	IncludeMultipartSource bool
 	// ContentFilter limits which content files are routed.
 	ContentFilter qinternal.ContentPathFilter
 }
@@ -46,9 +55,13 @@ type RouterFileState struct {
 	recipeSourceIndex     []byte
 	componentAssets       map[string]componentAsset
 	componentRequestPaths []string
-	elementAssets         map[string]elementAsset
-	elementRequestPaths   []string
-	elementEntryPaths     []string
+	// sourceMultipartAssets are the --include-multipart-source bodies, by
+	// request path.
+	sourceMultipartAssets       map[string]componentAsset
+	sourceMultipartRequestPaths []string
+	elementAssets               map[string]elementAsset
+	elementRequestPaths         []string
+	elementEntryPaths           []string
 }
 
 // RouterServerState is an immutable, ready-to-serve router generation.
@@ -130,23 +143,76 @@ func loadRouterFileState(ctx context.Context, layout RouterFileLayout, routeOpti
 		}
 	}
 
+	sourceMultipartAssets, sourceMultipartRequestPaths, err := loadSourceMultipartAssets(layout)
+	if err != nil {
+		return nil, err
+	}
+
 	return &RouterFileState{
-		contentRoutes:         contentRoutes,
-		contextRoutes:         contextRoutes,
-		contentRead:           contentRead,
-		routeOptions:          routeOptions,
-		recipeFiles:           recipeFiles,
-		recipeDigests:         recipeDigests,
-		recipeStamps:          recipeStamps,
-		recipeSourceAssets:    recipeSourceAssets,
-		recipeSourceByPath:    recipeSourceByPath,
-		recipeSourceIndex:     recipeSourceIndex,
-		componentAssets:       componentAssets,
-		componentRequestPaths: componentRequestPaths,
-		elementAssets:         elementAssets,
-		elementRequestPaths:   elementRequestPaths,
-		elementEntryPaths:     elementEntryPaths,
+		sourceMultipartAssets:       sourceMultipartAssets,
+		sourceMultipartRequestPaths: sourceMultipartRequestPaths,
+		contentRoutes:               contentRoutes,
+		contextRoutes:               contextRoutes,
+		contentRead:                 contentRead,
+		routeOptions:                routeOptions,
+		recipeFiles:                 recipeFiles,
+		recipeDigests:               recipeDigests,
+		recipeStamps:                recipeStamps,
+		recipeSourceAssets:          recipeSourceAssets,
+		recipeSourceByPath:          recipeSourceByPath,
+		recipeSourceIndex:           recipeSourceIndex,
+		componentAssets:             componentAssets,
+		componentRequestPaths:       componentRequestPaths,
+		elementAssets:               elementAssets,
+		elementRequestPaths:         elementRequestPaths,
+		elementEntryPaths:           elementEntryPaths,
 	}, nil
+}
+
+const includeMultipartSourceUsage = "add /_components.multipart and /_recipes.multipart holding the source files of --components and --recipes"
+
+// loadSourceMultipartAssets builds the --include-multipart-source bodies.
+// Each is added only when its root is configured.
+func loadSourceMultipartAssets(layout RouterFileLayout) (map[string]componentAsset, []string, error) {
+	assets := make(map[string]componentAsset, 2)
+	if !layout.IncludeMultipartSource {
+		return assets, nil, nil
+	}
+	if layout.ComponentsRoot == "" && layout.RecipesRoot == "" {
+		return nil, nil, errors.New("--include-multipart-source requires --recipes <recipes_dir> or --components <components_dir>")
+	}
+	requestPaths := make([]string, 0, 2)
+	if layout.ComponentsRoot != "" {
+		body, contentType, err := qinternal.BuildComponentsSourceMultipart(layout.ComponentsRoot)
+		if err != nil {
+			return nil, nil, err
+		}
+		assets[qinternal.ComponentsSourceMultipartPath] = componentAsset{body: body, contentType: contentType}
+		requestPaths = append(requestPaths, qinternal.ComponentsSourceMultipartPath)
+	}
+	if layout.RecipesRoot != "" {
+		body, contentType, err := qinternal.BuildRecipesSourceMultipart(layout.RecipesRoot)
+		if err != nil {
+			return nil, nil, err
+		}
+		assets[qinternal.RecipesSourceMultipartPath] = componentAsset{body: body, contentType: contentType}
+		requestPaths = append(requestPaths, qinternal.RecipesSourceMultipartPath)
+	}
+	return assets, requestPaths, nil
+}
+
+// staticAsset returns a browser component or an --include-multipart-source
+// body.
+// Both are served as stored bytes, without recipes.
+func (state *RouterFileState) staticAsset(requestPath string) (componentAsset, bool) {
+	if state == nil {
+		return componentAsset{}, false
+	}
+	if asset, ok := state.componentAssets[requestPath]; ok {
+		return asset, true
+	}
+	asset, ok := state.sourceMultipartAssets[requestPath]
+	return asset, ok
 }
 
 func buildRouterServerState(ctx context.Context, files *RouterFileState, compiler PipelineCompiler) (*RouterServerState, error) {
@@ -164,6 +230,10 @@ func buildRouterServerState(ctx context.Context, files *RouterFileState, compile
 func loadRouterServerState(ctx context.Context, layout RouterFileLayout, compiler PipelineCompiler, routeOptions qinternal.RouteOptions) (*RouterServerState, error) {
 	files, err := loadRouterFileState(ctx, layout, routeOptions)
 	if err != nil {
+		return nil, err
+	}
+	// Check every module before any recipe is instantiated.
+	if err := checkRouterFileState(ctx, layout.WasmChecksRoot, files, compiler); err != nil {
 		return nil, err
 	}
 	return buildRouterServerState(ctx, files, compiler)

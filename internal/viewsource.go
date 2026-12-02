@@ -1,6 +1,9 @@
 package qinternal
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"io/fs"
@@ -10,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -37,6 +41,78 @@ func CollectComponentSourceAssets(componentsRoot string) ([]RecipeSourceAsset, e
 		}
 	}
 	return out, nil
+}
+
+// Request paths of the opt-in source bodies added by --include-multipart-source.
+const (
+	ComponentsSourceMultipartPath = "/_components.multipart"
+	RecipesSourceMultipartPath    = "/_recipes.multipart"
+)
+
+// BuildComponentsSourceMultipart packs the same component source files that
+// /view-source/components/ serves, named relative to the components root. It
+// returns the body and its Content-Type, which carries the boundary.
+func BuildComponentsSourceMultipart(componentsRoot string) ([]byte, string, error) {
+	assets, err := CollectComponentSourceAssets(componentsRoot)
+	if err != nil {
+		return nil, "", err
+	}
+	return BuildSourceMultipart(assets, "/view-source/components/")
+}
+
+// BuildRecipesSourceMultipart packs the same recipe files that
+// /view-source/recipes/ serves, named relative to the recipes root.
+func BuildRecipesSourceMultipart(recipesRoot string) ([]byte, string, error) {
+	assets, err := CollectRecipeSourceAssets(recipesRoot)
+	if err != nil {
+		return nil, "", err
+	}
+	return BuildSourceMultipart(assets, "/view-source/recipes/")
+}
+
+// BuildSourceMultipart writes a deterministic multipart/form-data body with
+// one part per asset, in the given (sorted) order. Each part has only a
+// Content-Disposition header naming the file. The boundary is derived from
+// the names and bytes, so identical sources give identical bytes in every
+// router. Keep in sync with buildSourceMultipart in npm/qip-router/qip-router.mjs
+// and the "Source Multipart" section of docs/router-spec.md.
+func BuildSourceMultipart(assets []RecipeSourceAsset, requestPrefix string) ([]byte, string, error) {
+	names := make([]string, len(assets))
+	digest := sha256.New()
+	size := 0
+	for i, asset := range assets {
+		names[i] = escapeMultipartName(strings.TrimPrefix(asset.RequestPath, requestPrefix))
+		digest.Write([]byte(names[i]))
+		digest.Write([]byte{'\n'})
+		digest.Write([]byte(strconv.Itoa(len(asset.Body))))
+		digest.Write([]byte{'\n'})
+		digest.Write(asset.Body)
+		size += len(names[i]) + len(asset.Body) + 128
+	}
+	boundary := "qip-" + hex.EncodeToString(digest.Sum(nil))
+	delimiter := []byte("--" + boundary)
+	var buf bytes.Buffer
+	buf.Grow(size + len(delimiter) + 4)
+	for i, asset := range assets {
+		if bytes.Contains(asset.Body, delimiter) {
+			return nil, "", fmt.Errorf("source file %q contains the multipart boundary %q", names[i], boundary)
+		}
+		buf.Write(delimiter)
+		buf.WriteString("\r\nContent-Disposition: form-data; name=\"")
+		buf.WriteString(names[i])
+		buf.WriteString("\"\r\n\r\n")
+		buf.Write(asset.Body)
+		buf.WriteString("\r\n")
+	}
+	buf.Write(delimiter)
+	buf.WriteString("--\r\n")
+	return buf.Bytes(), "multipart/form-data; boundary=" + boundary, nil
+}
+
+// escapeMultipartName escapes a part name as the WHATWG multipart/form-data
+// encoding does: LF, CR and double quote become %0A, %0D and %22.
+func escapeMultipartName(name string) string {
+	return strings.NewReplacer("\n", "%0A", "\r", "%0D", "\"", "%22").Replace(name)
 }
 
 // maxViewSourceFileSize skips large generated data files (font metrics, compat

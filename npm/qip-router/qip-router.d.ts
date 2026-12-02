@@ -7,6 +7,18 @@ export interface QIPRouterOptions {
   componentsRoot?: string;
   elementsRoot?: string;
   /**
+   * A flat directory of pass-through checkers that take application/wasm.
+   * Every recipe and component module must pass each one when the router
+   * loads or reloads. Defaults to `<contentRoot>/_wasm_checks`.
+   */
+  wasmChecksRoot?: string;
+  /**
+   * Add `/_components.multipart` and `/_recipes.multipart`, holding the source
+   * files of the components and recipes directories as `multipart/form-data`,
+   * like `--include-multipart-source`.
+   */
+  includeMultipartSource?: boolean;
+  /**
    * Route only content files under these paths, relative to the content root.
    * With no include paths, every content file is a candidate.
    */
@@ -73,6 +85,7 @@ export interface QIPWarcOptions {
 export interface QIPRouter {
   readonly contentRoot: string;
   readonly recipesRoot: string;
+  readonly wasmChecksRoot: string;
   reload(): Promise<QIPRouter>;
   resolve(method: string, requestTarget: string): Promise<QIPResponse>;
   get(requestTarget: string): Promise<QIPResponse>;

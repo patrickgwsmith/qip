@@ -84,11 +84,12 @@ func validateRouteAssetRoots(recipesRoot string, componentsRoot string) error {
 	return nil
 }
 
-func resolveRouteProjectConfig(contentRoot string, recipesRoot string, componentsRoot string) (qinternal.RouterProjectConfig, error) {
+func resolveRouteProjectConfig(contentRoot string, recipesRoot string, componentsRoot string, wasmChecksRoot string) (qinternal.RouterProjectConfig, error) {
 	projectConfig, err := qinternal.ResolveRouterProjectConfig(qinternal.RouterProjectConfig{
 		ContentRoot:    contentRoot,
 		RecipesRoot:    recipesRoot,
 		ComponentsRoot: componentsRoot,
+		WasmChecksRoot: wasmChecksRoot,
 	})
 	if err != nil {
 		return qinternal.RouterProjectConfig{}, err
@@ -108,6 +109,7 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 	}
 	var recipesRoot string
 	var componentsRoot string
+	var wasmChecksRoot string
 	var modeRaw string
 
 	fs := flag.NewFlagSet("router "+strings.ToLower(method), flag.ContinueOnError)
@@ -117,7 +119,10 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 	fs.BoolVar(&routeVerbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&recipesRoot, "recipes", "", "recipe QIP components root directory")
 	fs.StringVar(&componentsRoot, "components", "", "browser-loadable QIP components root directory")
+	fs.StringVar(&wasmChecksRoot, "wasm-checks", "", "Wasm checks directory that every recipe and component module must pass")
 	fs.StringVar(&modeRaw, "mode", string(modeDev), "runtime mode: dev or prod")
+	var includeMultipartSource bool
+	fs.BoolVar(&includeMultipartSource, "include-multipart-source", false, includeMultipartSourceUsage)
 	var contentRoot string
 	qinternal.RegisterRouterCWDFlag(fs, &contentRoot)
 	var filterFlags qinternal.ContentFilterFlags
@@ -157,7 +162,7 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 	if err := validateContentRootArg(contentRoot); err != nil {
 		gameOver("%v", err)
 	}
-	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot)
+	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot, wasmChecksRoot)
 	if err != nil {
 		gameOver("%v", err)
 	}
@@ -166,11 +171,13 @@ func routePathCmd(args []string, method string, usage string, logPrefix string) 
 
 	routeOptions := qinternal.DefaultRouteOptions()
 	state, err := loadRouterServerState(context.Background(), RouterFileLayout{
-		ContentRoot:    contentRoot,
-		RecipesRoot:    recipesRoot,
-		ComponentsRoot: componentsRoot,
-		ElementsRoot:   projectConfig.ElementsRoot,
-		ContentFilter:  contentFilter,
+		ContentRoot:            contentRoot,
+		RecipesRoot:            recipesRoot,
+		ComponentsRoot:         componentsRoot,
+		ElementsRoot:           projectConfig.ElementsRoot,
+		WasmChecksRoot:         projectConfig.WasmChecksRoot,
+		IncludeMultipartSource: includeMultipartSource,
+		ContentFilter:          contentFilter,
 	}, newQIPRuntime(opts), routeOptions)
 	if err != nil {
 		gameOver("%v", err)
@@ -266,6 +273,7 @@ func routePathCmdWithState(args []string, usage string, run func(context.Context
 	}
 	var recipesRoot string
 	var componentsRoot string
+	var wasmChecksRoot string
 	var modeRaw string
 
 	fs := flag.NewFlagSet("router kindred", flag.ContinueOnError)
@@ -275,7 +283,10 @@ func routePathCmdWithState(args []string, usage string, run func(context.Context
 	fs.BoolVar(&routeVerbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&recipesRoot, "recipes", "", "recipe QIP components root directory")
 	fs.StringVar(&componentsRoot, "components", "", "browser-loadable QIP components root directory")
+	fs.StringVar(&wasmChecksRoot, "wasm-checks", "", "Wasm checks directory that every recipe and component module must pass")
 	fs.StringVar(&modeRaw, "mode", string(modeDev), "runtime mode: dev or prod")
+	var includeMultipartSource bool
+	fs.BoolVar(&includeMultipartSource, "include-multipart-source", false, includeMultipartSourceUsage)
 	var contentRoot string
 	qinternal.RegisterRouterCWDFlag(fs, &contentRoot)
 	var filterFlags qinternal.ContentFilterFlags
@@ -313,18 +324,20 @@ func routePathCmdWithState(args []string, usage string, run func(context.Context
 	if err := validateContentRootArg(contentRoot); err != nil {
 		gameOver("%v", err)
 	}
-	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot)
+	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot, wasmChecksRoot)
 	if err != nil {
 		gameOver("%v", err)
 	}
 
 	routeOptions := qinternal.DefaultRouteOptions()
 	state, err := loadRouterServerState(context.Background(), RouterFileLayout{
-		ContentRoot:    contentRoot,
-		RecipesRoot:    projectConfig.RecipesRoot,
-		ComponentsRoot: projectConfig.ComponentsRoot,
-		ElementsRoot:   projectConfig.ElementsRoot,
-		ContentFilter:  contentFilter,
+		ContentRoot:            contentRoot,
+		RecipesRoot:            projectConfig.RecipesRoot,
+		ComponentsRoot:         projectConfig.ComponentsRoot,
+		ElementsRoot:           projectConfig.ElementsRoot,
+		WasmChecksRoot:         projectConfig.WasmChecksRoot,
+		IncludeMultipartSource: includeMultipartSource,
+		ContentFilter:          contentFilter,
 	}, newQIPRuntime(opts), routeOptions)
 	if err != nil {
 		gameOver("%v", err)
@@ -341,6 +354,7 @@ func routeListCmd(args []string) {
 	}
 	var recipesRoot string
 	var componentsRoot string
+	var wasmChecksRoot string
 	var modeRaw string
 
 	fs := flag.NewFlagSet("router list", flag.ContinueOnError)
@@ -350,7 +364,10 @@ func routeListCmd(args []string) {
 	fs.BoolVar(&routeVerbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&recipesRoot, "recipes", "", "recipe QIP components root directory")
 	fs.StringVar(&componentsRoot, "components", "", "browser-loadable QIP components root directory")
+	fs.StringVar(&wasmChecksRoot, "wasm-checks", "", "Wasm checks directory that every recipe and component module must pass")
 	fs.StringVar(&modeRaw, "mode", string(modeDev), "runtime mode: dev or prod")
+	var includeMultipartSource bool
+	fs.BoolVar(&includeMultipartSource, "include-multipart-source", false, includeMultipartSourceUsage)
 	var contentRoot string
 	qinternal.RegisterRouterCWDFlag(fs, &contentRoot)
 	var filterFlags qinternal.ContentFilterFlags
@@ -386,7 +403,7 @@ func routeListCmd(args []string) {
 	if err := validateContentRootArg(contentRoot); err != nil {
 		gameOver("%v", err)
 	}
-	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot)
+	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot, wasmChecksRoot)
 	if err != nil {
 		gameOver("%v", err)
 	}
@@ -395,11 +412,13 @@ func routeListCmd(args []string) {
 
 	routeOptions := qinternal.DefaultRouteOptions()
 	state, err := loadRouterServerState(context.Background(), RouterFileLayout{
-		ContentRoot:    contentRoot,
-		RecipesRoot:    recipesRoot,
-		ComponentsRoot: componentsRoot,
-		ElementsRoot:   projectConfig.ElementsRoot,
-		ContentFilter:  contentFilter,
+		ContentRoot:            contentRoot,
+		RecipesRoot:            recipesRoot,
+		ComponentsRoot:         componentsRoot,
+		ElementsRoot:           projectConfig.ElementsRoot,
+		WasmChecksRoot:         projectConfig.WasmChecksRoot,
+		IncludeMultipartSource: includeMultipartSource,
+		ContentFilter:          contentFilter,
 	}, newQIPRuntime(opts), routeOptions)
 	if err != nil {
 		gameOver("%v", err)
@@ -480,6 +499,11 @@ func buildRouteListEntries(state *RouterServerState) []routeListEntry {
 		if state.recipeChains[contentType] != nil && state.recipeOutput[contentType] != "" {
 			contentType = mediaTypeOnly(state.recipeOutput[contentType])
 		}
+		entries = append(entries, routeListEntry{Method: http.MethodGet, Path: requestPath, ContentType: contentType})
+		entries = append(entries, routeListEntry{Method: http.MethodHead, Path: requestPath, ContentType: contentType})
+	}
+	for _, requestPath := range state.sourceMultipartRequestPaths {
+		contentType := mediaTypeOnly(state.sourceMultipartAssets[requestPath].contentType)
 		entries = append(entries, routeListEntry{Method: http.MethodGet, Path: requestPath, ContentType: contentType})
 		entries = append(entries, routeListEntry{Method: http.MethodHead, Path: requestPath, ContentType: contentType})
 	}
@@ -570,19 +594,21 @@ func routerCmd(args []string) {
 		if err := validateContentRootArg(request.ContentRoot); err != nil {
 			return nil, err
 		}
-		projectConfig, err := resolveRouteProjectConfig(request.ContentRoot, request.RecipesRoot, request.ComponentsRoot)
+		projectConfig, err := resolveRouteProjectConfig(request.ContentRoot, request.RecipesRoot, request.ComponentsRoot, request.WasmChecksRoot)
 		if err != nil {
 			return nil, err
 		}
 
 		routeOptions := qinternal.DefaultRouteOptions()
 		state, err := loadRouterServerState(ctx, RouterFileLayout{
-			ContentRoot:    request.ContentRoot,
-			RecipesRoot:    projectConfig.RecipesRoot,
-			ComponentsRoot: projectConfig.ComponentsRoot,
-			ElementsRoot:   projectConfig.ElementsRoot,
-			ViewSource:     request.ViewSource,
-			ContentFilter:  request.ContentFilter,
+			ContentRoot:            request.ContentRoot,
+			RecipesRoot:            projectConfig.RecipesRoot,
+			ComponentsRoot:         projectConfig.ComponentsRoot,
+			ElementsRoot:           projectConfig.ElementsRoot,
+			WasmChecksRoot:         projectConfig.WasmChecksRoot,
+			ViewSource:             request.ViewSource,
+			IncludeMultipartSource: request.IncludeMultipartSource,
+			ContentFilter:          request.ContentFilter,
 		}, newQIPRuntime(opts), routeOptions)
 		if err != nil {
 			return nil, err
@@ -627,6 +653,9 @@ func routerCmd(args []string) {
 			for _, requestPath := range loaded.state.elementRequestPaths {
 				pathSet[requestPath] = struct{}{}
 			}
+			for _, requestPath := range loaded.state.sourceMultipartRequestPaths {
+				pathSet[requestPath] = struct{}{}
+			}
 
 			paths := make([]string, 0, len(pathSet))
 			for requestPath := range pathSet {
@@ -647,7 +676,7 @@ func routerCmd(args []string) {
 			if err != nil {
 				return qinternal.InProcessHTTPResponse{}, err
 			}
-			if asset, ok := loaded.state.componentAssets[request.RequestPath]; ok {
+			if asset, ok := loaded.state.staticAsset(request.RequestPath); ok {
 				return qinternal.InProcessHTTPResponse{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{asset.contentType}},

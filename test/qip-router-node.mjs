@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -104,6 +105,157 @@ test("Node router prescans focused HTML dependencies for Kindred Routes", async 
     { method: "GET", path: "/future.json" },
     { method: "GET", path: "/app.webmanifest" },
   ]);
+});
+
+// Reads a --include-multipart-source body and checks it against the format in
+// docs/router-spec.md, recomputing the boundary from the parts.
+function readSourceMultipart(contentType, body) {
+  const boundary = /^multipart\/form-data; boundary=(qip-[0-9a-f]{64})$/.exec(contentType)?.[1];
+  assert.ok(boundary, `content type ${contentType}`);
+  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  const delimiter = Buffer.from(`--${boundary}`);
+  const parts = [];
+  let offset = 0;
+  for (;;) {
+    assert.ok(bytes.subarray(offset, offset + delimiter.length).equals(delimiter), `delimiter at ${offset}`);
+    offset += delimiter.length;
+    if (bytes.subarray(offset).toString("latin1") === "--\r\n") break;
+    const headerEnd = bytes.indexOf("\r\n\r\n", offset);
+    const header = bytes.subarray(offset, headerEnd).toString("utf8");
+    const name = /^\r\nContent-Disposition: form-data; name="([^"\r\n]*)"$/.exec(header)?.[1];
+    assert.ok(name !== undefined, `part header ${JSON.stringify(header)}`);
+    const next = bytes.indexOf(Buffer.concat([Buffer.from("\r\n"), delimiter]), headerEnd + 4);
+    parts.push({ name, body: bytes.subarray(headerEnd + 4, next) });
+    offset = next + 2;
+  }
+  const digest = createHash("sha256");
+  for (const part of parts) digest.update(part.name).update(`\n${part.body.length}\n`).update(part.body);
+  assert.equal(boundary, `qip-${digest.digest("hex")}`);
+  return parts.map((part) => ({ name: part.name, body: part.body.toString("utf8") }));
+}
+
+test("Node router --include-multipart-source adds /_components.multipart and /_recipes.multipart", async () => {
+  const contentRoot = await fixtureSite();
+  const components = join(contentRoot, "_components");
+  const recipes = join(contentRoot, "_recipes");
+  const longDirectory = "d".repeat(60);
+  const files = {
+    [join(components, "demo", "main.zig")]: "pub fn main() void {}\r\n",
+    [join(components, longDirectory, longDirectory, "long-name.txt")]: "long\n",
+    [join(components, "café.txt")]: "utf-8\n",
+    [join(components, 'quote".txt')]: "quote\n",
+    [join(components, "empty.txt")]: "",
+    [join(components, "rust", "Cargo.toml")]: "[package]\n",
+    [join(components, "rust", "target", "debug", "out")]: "build output\n",
+    [join(components, "notcargo", "target", "kept.txt")]: "kept\n",
+    [join(components, ".hidden", "skip.txt")]: "hidden\n",
+    [join(components, "demo", "main.wasm")]: "not served here\n",
+    [join(components, "big.bin")]: "x".repeat((1 << 20) + 1),
+    [join(recipes, "README.md")]: "recipes\n",
+  };
+  for (const [path, body] of Object.entries(files)) {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, body);
+  }
+  await writeFile(join(contentRoot, "source.html"), '<a href="/x">x</a><img src="/_recipes.multipart">');
+
+  const router = await createQIPRouter({ contentRoot, includeMultipartSource: true });
+  const componentsResponse = await router.get("/_components.multipart");
+  assert.equal(componentsResponse.status, 200);
+  const componentsType = componentsResponse.headers.get("content-type");
+  const componentParts = readSourceMultipart(componentsType, componentsResponse.body);
+  // Byte order: '"' (0x22) sorts before letters, and "é" after ASCII.
+  assert.deepEqual(componentParts.map((part) => part.name), [
+    "café.txt".normalize("NFC") === "café.txt" ? "café.txt" : "café.txt",
+    `${longDirectory}/${longDirectory}/long-name.txt`,
+    "demo/main.zig",
+    "empty.txt",
+    "notcargo/target/kept.txt",
+    "quote%22.txt",
+    "rust/Cargo.toml",
+  ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
+  const byName = Object.fromEntries(componentParts.map((part) => [part.name, part.body]));
+  assert.equal(byName["café.txt"], "utf-8\n");
+  assert.equal(byName["demo/main.zig"], "pub fn main() void {}\r\n");
+  assert.equal(byName["empty.txt"], "");
+  assert.equal(byName["quote%22.txt"], "quote\n");
+
+  const recipesResponse = await router.get("/_recipes.multipart");
+  const recipeParts = readSourceMultipart(recipesResponse.headers.get("content-type"), recipesResponse.body);
+  assert.deepEqual(recipeParts.map((part) => part.name), ["README.md", "text/markdown/10-markdown-basic.wasm"]);
+
+  // The same sources give the same bytes.
+  const again = await createQIPRouter({ contentRoot, includeMultipartSource: true });
+  const againResponse = await again.get("/_components.multipart");
+  assert.deepEqual(againResponse.body, componentsResponse.body);
+  assert.equal(againResponse.headers.get("content-type"), componentsType);
+
+  const listed = router.list().filter((entry) => entry.method === "GET" && entry.path.endsWith(".multipart"));
+  assert.deepEqual(listed, [
+    { method: "GET", path: "/_components.multipart", contentType: "multipart/form-data" },
+    { method: "GET", path: "/_recipes.multipart", contentType: "multipart/form-data" },
+  ]);
+  assert.deepEqual(await router.kindred("/source"), [
+    { method: "GET", path: "/" },
+    { method: "GET", path: "/_recipes.multipart" },
+  ]);
+  const archive = Buffer.from(await router.warc()).toString("latin1");
+  assert.match(archive, /WARC-Target-URI: http:\/\/qip\.local\/_components\.multipart\r\n/);
+  assert.match(archive, /WARC-Target-URI: http:\/\/qip\.local\/_recipes\.multipart\r\n/);
+  // The archived response keeps the boundary, or the body can't be parsed.
+  assert.ok(archive.includes(`Content-Type: ${componentsType}\r\n`));
+
+  // Opt-in.
+  const plain = await createQIPRouter({ contentRoot });
+  assert.equal((await plain.get("/_recipes.multipart")).status, 404);
+  assert.doesNotMatch(Buffer.from(await plain.warc()).toString("latin1"), /WARC-Target-URI: [^\r]*\.multipart\r\n/);
+
+  // A body is added only when its directory exists.
+  const onlyRecipes = await createQIPRouter({ contentRoot, componentsRoot: join(contentRoot, "missing"), includeMultipartSource: true });
+  assert.equal((await onlyRecipes.get("/_components.multipart")).status, 404);
+  assert.equal((await onlyRecipes.get("/_recipes.multipart")).status, 200);
+  const bare = await mkdtemp(join(tmpdir(), "qip-node-router-no-sources-"));
+  await assert.rejects(createQIPRouter({ contentRoot: bare, includeMultipartSource: true }), /--include-multipart-source requires/);
+});
+
+test("Node router renders <?start ...?> blocks before Kindred Routes and the WARC layer", async () => {
+  // The full contract is in compliance/qip-router-partial-blocks.comply.wasm,
+  // run against this router by test/qip-router-partial-blocks-node.mjs.
+  const contentRoot = await mkdtemp(join(tmpdir(), "qip-node-router-blocks-"));
+  await mkdir(join(contentRoot, "_components"));
+  await copyFile(
+    join(root, "compliance", "qip-router-partial-blocks-fixtures", "to-html.wasm"),
+    join(contentRoot, "_components", "to-html.wasm"),
+  );
+  await writeFile(join(contentRoot, "snippet.txt"), '<img src="/from-output.png">');
+  await writeFile(join(contentRoot, "from-output.png"), "png");
+  await writeFile(join(contentRoot, "page.html"), [
+    "<h1>Page</h1>",
+    '<?start name="snippet"?><qip-input src="/snippet.txt"></qip-input><qip-step src="/to-html.wasm"></qip-step><?end?>',
+    "",
+  ].join("\n"));
+
+  const router = await createQIPRouter({ contentRoot });
+  const page = await router.get("/page");
+  assert.equal(new TextDecoder().decode(page.body), '<h1>Page</h1>\n<img src="/from-output.png">\n');
+  // The block's own files are Kindred Routes; a link in its output is not.
+  assert.deepEqual(await router.kindred("/page"), [
+    { method: "GET", path: "/snippet.txt" },
+    { method: "GET", path: "/to-html.wasm" },
+  ]);
+  // The whole-site WARC has the rendered page too.
+  const archive = new TextDecoder().decode(await router.warc());
+  assert.ok(archive.includes('<h1>Page</h1>\n<img src="/from-output.png">\n'));
+  assert.ok(!archive.includes("<?start"));
+
+  // A failing block fails the request and names its line in the page's file.
+  await writeFile(join(contentRoot, "broken.html"), [
+    "<h1>Broken</h1>",
+    "<p>fine</p>",
+    '<?start name="missing"?><qip-step src="/missing.wasm"></qip-step><?end?>',
+  ].join("\n"));
+  await router.reload();
+  await assert.rejects(router.get("/broken"), /broken\.html:3: block "missing": step \/missing\.wasm is not a component or file in the site/);
 });
 
 test("Node router requires lowercase HTML dependency markup", async () => {
@@ -448,3 +600,104 @@ function assertSameArchive(actual, expected) {
     `--- Node\n${excerpt(actual)}\n--- Go\n${excerpt(expected)}`,
   );
 }
+
+function wasmChecker(name) {
+  return join(root, "application", "wasm", `${name}.wasm`);
+}
+
+async function addWasmCheck(contentRoot, name, fileName = `${name}.wasm`) {
+  await mkdir(join(contentRoot, "_wasm_checks"), { recursive: true });
+  await copyFile(wasmChecker(name), join(contentRoot, "_wasm_checks", fileName));
+}
+
+test("Node router loads a site whose recipes and components pass its Wasm checks", async () => {
+  const contentRoot = await fixtureSite();
+  await addWasmCheck(contentRoot, "wasm-memory-resumable");
+  // A leading - disables a check that would fail.
+  await addWasmCheck(contentRoot, "wasm-bounded-loops", "-wasm-bounded-loops.wasm");
+  await writeFile(join(contentRoot, "_wasm_checks", "README.txt"), "not a check\n");
+  const router = await createQIPRouter({ contentRoot });
+  assert.equal(router.wasmChecksRoot, join(contentRoot, "_wasm_checks"));
+  assert.match(new TextDecoder().decode((await router.get("/")).body), /<h1>Home<\/h1>/);
+  assert.equal((await router.get("/demo/markdown.wasm")).status, 200);
+  assert.equal((await router.get("/_wasm_checks/wasm-memory-resumable.wasm")).status, 404);
+  assert.ok(!router.list().some((entry) => entry.path.includes("_wasm_checks")));
+});
+
+test("Node router lists every module that fails a Wasm check", async () => {
+  const contentRoot = await fixtureSite();
+  await addWasmCheck(contentRoot, "wasm-bounded-loops");
+  await addWasmCheck(contentRoot, "wasm-strict-profile");
+  await addWasmCheck(contentRoot, "wasm-memory-resumable");
+  const error = await createQIPRouter({ contentRoot }).then(() => null, (failure) => failure);
+  assert.ok(error, "expected the load to fail");
+  // Two checks fail for each of the two copies of the Markdown recipe.
+  assert.match(error.message, /^4 Wasm check failures in /);
+  for (const module of ["_components/demo/markdown.wasm", "_recipes/text/markdown/10-markdown-basic.wasm"]) {
+    for (const check of ["wasm-bounded-loops.wasm", "wasm-strict-profile.wasm"]) {
+      assert.ok(error.message.includes(`${module}: ${check} rejected input`), `${module} ${check}\n${error.message}`);
+      assert.match(error.message, new RegExp(`qip run -i \\S*${module.replaceAll(".", "\\.")} -- \\S*_wasm_checks/${check.replaceAll(".", "\\.")}`));
+    }
+  }
+  assert.doesNotMatch(error.message, /wasm-memory-resumable\.wasm rejected/);
+});
+
+test("Node router Wasm checks must pass their input through unchanged", async () => {
+  const contentRoot = await fixtureSite();
+  await addWasmCheck(contentRoot, "wasm-counts");
+  await assert.rejects(
+    createQIPRouter({ contentRoot }),
+    /wasm-counts\.wasm returned different bytes; a Wasm check must return its input unchanged/,
+  );
+});
+
+test("Node router rejects Wasm checks that do not load or are nested", async () => {
+  const contentRoot = await fixtureSite();
+  await mkdir(join(contentRoot, "_wasm_checks"));
+  await copyFile(
+    join(root, "recipes", "text", "markdown", "10-markdown-basic.wasm"),
+    join(contentRoot, "_wasm_checks", "markdown.wasm"),
+  );
+  await assert.rejects(
+    createQIPRouter({ contentRoot }),
+    /Wasm check \S*markdown\.wasm does not load: declares input text\/markdown, not application\/wasm/,
+  );
+
+  const nested = await fixtureSite();
+  await mkdir(join(nested, "_wasm_checks", "recipes"), { recursive: true });
+  await assert.rejects(createQIPRouter({ contentRoot: nested }), /must be flat, but has subdirectory recipes/);
+});
+
+test("Node router keeps serving when a reload fails its Wasm checks", async () => {
+  const contentRoot = await fixtureSite();
+  const router = await createQIPRouter({ contentRoot });
+  await writeFile(join(contentRoot, "new.md"), "# New\n");
+  await addWasmCheck(contentRoot, "wasm-bounded-loops");
+  // The checker points at the unproven loop opcode, and the router names its function.
+  await assert.rejects(router.reload(), /wasm-bounded-loops\.wasm rejected input at input offset \d+ with mode 0 in function \d+/);
+  assert.equal((await router.get("/new")).status, 404, "the failed reload must not replace the routes");
+  assert.equal((await router.get("/docs/guide")).status, 200);
+});
+
+test("Node router checks a component again when it changes after load", async () => {
+  const contentRoot = await fixtureSite();
+  await addWasmCheck(contentRoot, "wasm-memory-resumable");
+  const router = await createQIPRouter({ contentRoot });
+  assert.equal((await router.get("/demo/markdown.wasm")).status, 200);
+  // contrast keeps its uniforms in mutable globals, so it is not memory-resumable.
+  await copyFile(join(root, "components", "rgba", "contrast.wasm"), join(contentRoot, "_components", "demo", "markdown.wasm"));
+  await assert.rejects(router.get("/demo/markdown.wasm"), /wasm-memory-resumable\.wasm rejected input/);
+});
+
+test("Node router CLI takes --wasm-checks", async () => {
+  const contentRoot = await fixtureSite();
+  const checks = await mkdtemp(join(tmpdir(), "qip-node-router-wasm-checks-"));
+  await copyFile(wasmChecker("wasm-bounded-loops"), join(checks, "wasm-bounded-loops.wasm"));
+  const cli = join(root, "npm", "qip-router", "qip-router.mjs");
+  await assert.rejects(
+    execFileAsync(process.execPath, [cli, "list", "-C", contentRoot, "--wasm-checks", checks]),
+    (error) => /2 Wasm check failures/.test(error.stderr),
+  );
+  const listed = await execFileAsync(process.execPath, [cli, "list", "-C", contentRoot]);
+  assert.match(listed.stdout, /\/demo\/markdown\.wasm/);
+});

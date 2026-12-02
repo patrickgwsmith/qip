@@ -35,7 +35,7 @@ func prescanHTMLSourcePaths(body []byte, documentPath string) []string {
 			offset = tagEnd + 1
 			continue
 		}
-		for _, value := range scanHTMLTagSourceAttributes(tag) {
+		for _, value := range scanHTMLTagSourceAttributes(tag, tagName == "link") {
 			ref, err := url.Parse(html.UnescapeString(value))
 			if err != nil || ref.Scheme != "" || ref.Host != "" {
 				continue
@@ -139,8 +139,33 @@ func scanHTMLTagEnd(body []byte, start int) int {
 	return -1
 }
 
-func scanHTMLTagSourceAttributes(tag []byte) []string {
+// kindredLinkRelations lists the <link rel> tokens whose href the browser
+// loads as a page resource. Keep in sync with kindredLinkRelations in
+// npm/qip-router/qip-router.mjs and the Kindred Routes section of
+// docs/router-spec.md.
+var kindredLinkRelations = map[string]struct{}{
+	"stylesheet":    {},
+	"manifest":      {},
+	"preload":       {},
+	"modulepreload": {},
+	"prefetch":      {},
+}
+
+func hasKindredLinkRelation(rel string) bool {
+	for _, token := range strings.FieldsFunc(rel, func(r rune) bool { return r < 0x80 && isHTMLSpace(byte(r)) }) {
+		if _, ok := kindredLinkRelations[token]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// scanHTMLTagSourceAttributes returns the tag's src values, followed by its
+// href when isLink is set and rel names a resource the browser loads.
+func scanHTMLTagSourceAttributes(tag []byte, isLink bool) []string {
 	values := make([]string, 0, 1)
+	var href, rel string
+	hasHref, hasRel := false, false
 	i := 0
 	for i < len(tag) && (isHTMLSpace(tag[i]) || tag[i] == '/') {
 		i++
@@ -194,6 +219,15 @@ func scanHTMLTagSourceAttributes(tag []byte) []string {
 		if len(name) == 3 && strings.EqualFold(string(name), "src") && valueEnd > valueStart {
 			values = append(values, string(tag[valueStart:valueEnd]))
 		}
+		if isLink && !hasHref && string(name) == "href" {
+			href, hasHref = string(tag[valueStart:valueEnd]), true
+		}
+		if isLink && !hasRel && string(name) == "rel" {
+			rel, hasRel = string(tag[valueStart:valueEnd]), true
+		}
+	}
+	if hasHref && hasRel && href != "" && hasKindredLinkRelation(rel) {
+		values = append(values, href)
 	}
 	return values
 }

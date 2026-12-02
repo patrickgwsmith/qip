@@ -1596,6 +1596,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/content-recipe-browser-javascript.mjs
 	node --test test/content-recipe-python.mjs
 	node --test test/qip-router-node.mjs
+	node --test test/qip-router-partial-blocks-node.mjs
 	node --test test/tar-to-zip.mjs
 	node --test test/tar-to-sha256sums.mjs
 	node --test test/zip-to-tar.mjs

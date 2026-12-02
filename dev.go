@@ -28,6 +28,7 @@ func devCmd(args []string) {
 	}
 	var recipesRoot string
 	var componentsRoot string
+	var wasmChecksRoot string
 	var modeRaw string
 	port := 4000
 	fs := flag.NewFlagSet("dev", flag.ContinueOnError)
@@ -37,8 +38,11 @@ func devCmd(args []string) {
 	fs.BoolVar(&devVerbose, "verbose", false, "enable verbose logging")
 	fs.StringVar(&recipesRoot, "recipes", "", "recipe QIP components root directory")
 	fs.StringVar(&componentsRoot, "components", "", "browser-loadable QIP components root directory")
+	fs.StringVar(&wasmChecksRoot, "wasm-checks", "", "Wasm checks directory that every recipe and component module must pass")
 	fs.StringVar(&modeRaw, "mode", string(modeDev), "runtime mode: dev or prod")
 	fs.BoolVar(&opts.viewSource, "view-source", false, "serve /view-source plus recipe source files from --recipes")
+	var includeMultipartSource bool
+	fs.BoolVar(&includeMultipartSource, "include-multipart-source", false, includeMultipartSourceUsage)
 	fs.IntVar(&port, "p", 4000, "port")
 	var contentRoot string
 	qinternal.RegisterRouterCWDFlag(fs, &contentRoot)
@@ -77,7 +81,7 @@ func devCmd(args []string) {
 	if err := validateContentRootArg(contentRoot); err != nil {
 		gameOver("%v", err)
 	}
-	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot)
+	projectConfig, err := resolveRouteProjectConfig(contentRoot, recipesRoot, componentsRoot, wasmChecksRoot)
 	if err != nil {
 		gameOver("%v", err)
 	}
@@ -87,12 +91,14 @@ func devCmd(args []string) {
 		gameOver("--view-source requires --recipes <recipes_dir>")
 	}
 	layout := RouterFileLayout{
-		ContentRoot:    contentRoot,
-		RecipesRoot:    recipesRoot,
-		ComponentsRoot: componentsRoot,
-		ElementsRoot:   projectConfig.ElementsRoot,
-		ViewSource:     opts.viewSource,
-		ContentFilter:  contentFilter,
+		ContentRoot:            contentRoot,
+		RecipesRoot:            recipesRoot,
+		ComponentsRoot:         componentsRoot,
+		ElementsRoot:           projectConfig.ElementsRoot,
+		WasmChecksRoot:         projectConfig.WasmChecksRoot,
+		ViewSource:             opts.viewSource,
+		IncludeMultipartSource: includeMultipartSource,
+		ContentFilter:          contentFilter,
 	}
 	qipRuntime := newQIPRuntime(opts)
 

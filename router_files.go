@@ -48,6 +48,7 @@ func loadComponentAssets(componentsRoot string) (map[string]componentAsset, []st
 			return fmt.Errorf("duplicate component request path %q", requestPath)
 		}
 		assets[requestPath] = componentAsset{
+			filePath:    fullPath,
 			body:        body,
 			contentType: "application/wasm",
 		}

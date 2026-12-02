@@ -247,10 +247,10 @@ func resolveRecipeSourceResponse(requestPath string, state *RouterServerState) (
 }
 
 func resolveComponentAssetResponse(requestPath string, state *RouterServerState) (qinternal.RoutedResponse, bool) {
-	if state == nil || len(state.componentAssets) == 0 {
+	if state == nil {
 		return qinternal.RoutedResponse{}, false
 	}
-	asset, ok := state.componentAssets[requestPath]
+	asset, ok := state.staticAsset(requestPath)
 	if !ok {
 		return qinternal.RoutedResponse{}, false
 	}

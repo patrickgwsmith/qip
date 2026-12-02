@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -133,5 +134,41 @@ func TestResolveRouterProjectConfigDiscoversAndAllowsOverrides(t *testing.T) {
 	}
 	if override.RecipesRoot != "custom-recipes" {
 		t.Fatalf("recipes override=%q", override.RecipesRoot)
+	}
+}
+
+func TestResolveRouterProjectConfigDiscoversWasmChecks(t *testing.T) {
+	root := t.TempDir()
+	if !IsReservedRouterRelPath(ReservedWasmChecksDir + "/wasm-bounded-loops.wasm") {
+		t.Fatalf("%s is not reserved", ReservedWasmChecksDir)
+	}
+	config, err := ResolveRouterProjectConfig(RouterProjectConfig{ContentRoot: root})
+	if err != nil {
+		t.Fatalf("ResolveRouterProjectConfig: %v", err)
+	}
+	if config.WasmChecksRoot != filepath.Join(root, ReservedWasmChecksDir) {
+		t.Fatalf("WasmChecksRoot=%q, want the default even before it exists", config.WasmChecksRoot)
+	}
+	if err := os.Mkdir(filepath.Join(root, ReservedWasmChecksDir), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	config, err = ResolveRouterProjectConfig(RouterProjectConfig{ContentRoot: root})
+	if err != nil {
+		t.Fatalf("ResolveRouterProjectConfig: %v", err)
+	}
+	if config.WasmChecksRoot != filepath.Join(root, ReservedWasmChecksDir) {
+		t.Fatalf("WasmChecksRoot=%q", config.WasmChecksRoot)
+	}
+	override := t.TempDir()
+	config, err = ResolveRouterProjectConfig(RouterProjectConfig{ContentRoot: root, WasmChecksRoot: override})
+	if err != nil {
+		t.Fatalf("ResolveRouterProjectConfig override: %v", err)
+	}
+	if config.WasmChecksRoot != override {
+		t.Fatalf("WasmChecksRoot override=%q", config.WasmChecksRoot)
+	}
+	_, err = ResolveRouterProjectConfig(RouterProjectConfig{ContentRoot: root, WasmChecksRoot: filepath.Join(root, "missing")})
+	if err == nil || !strings.Contains(err.Error(), "Wasm checks") {
+		t.Fatalf("err=%v, want a missing --wasm-checks directory to fail", err)
 	}
 }
