@@ -123,53 +123,53 @@ fn ray(comptime i: usize, comptime from: [2]f64, comptime deg: f64, comptime o: 
     };
 }
 
-// Front on: a domed shell on four legs, eyes up on stalks and two claws
-// held out wide, their pincers snapping.
+// Front on: a domed shell on four splayed legs, eyes on stalks and two curved
+// claws held up wide, their pincers snapping.
 const crab = Creature{
     .poses = .{
-        ray(0, .{ -2.8, -3.3 }, -152, .{}), // left arm
-        ray(1, .{ -1.9, -2.6 }, 125, .{ .role = .secondary, .bob = false }), // left outer leg
-        ray(2, .{ -0.9, -2.8 }, 108, .{ .role = .secondary, .bob = false }), // left inner leg
-        ray(3, .{ 2.8, -3.3 }, -28, .{}), // right arm
-        ray(4, .{ -0.8, -4.9 }, -100, .{ .role = .accent }), // left eye stalk
-        ray(5, .{ 0.9, -2.8 }, 72, .{ .role = .secondary, .bob = false }), // right inner leg
-        ray(6, .{ 0.8, -4.9 }, -80, .{ .role = .accent }), // right eye stalk
-        .{ .x = 0, .y = -4.5 }, // shell dome
-        .{ .x = 0, .y = -3.5, .a = 90 }, // shell
-        ray(9, .{ -7.0, -5.5 }, -68, .{ .role = .secondary, .swing = .{ .deg = 10, .hz = 1.4 } }), // left pincer, snapping
-        ray(10, .{ 1.9, -2.6 }, 55, .{ .role = .secondary, .bob = false }), // right outer leg
-        ray(11, .{ 7.0, -5.5 }, -112, .{ .role = .secondary, .swing = .{ .deg = -10, .hz = 1.4, .phase = 2 } }), // right pincer, snapping
+        ray(0, .{ -2.3, -3.2 }, -146, .{}), // left arm
+        ray(1, .{ -2.1, -2.5 }, 122, .{ .role = .secondary, .bob = false }), // left outer leg
+        ray(2, .{ -0.95, -2.7 }, 106, .{ .role = .secondary, .bob = false }), // left inner leg
+        ray(3, .{ 2.3, -3.2 }, -34, .{}), // right arm
+        ray(4, .{ -0.85, -4.8 }, -100, .{ .role = .accent }), // left eye stalk
+        ray(5, .{ 0.95, -2.7 }, 74, .{ .role = .secondary, .bob = false }), // right inner leg
+        ray(6, .{ 0.85, -4.8 }, -80, .{ .role = .accent }), // right eye stalk
+        .{ .x = 0, .y = -4.35 }, // shell dome
+        .{ .x = 0, .y = -3.4, .a = 90 }, // shell
+        ray(9, .{ -6.1, -5.85 }, -54, .{ .role = .secondary, .swing = .{ .deg = 10, .hz = 1.4 } }), // left pincer, snapping
+        ray(10, .{ 2.1, -2.5 }, 58, .{ .role = .secondary, .bob = false }), // right outer leg
+        ray(11, .{ 6.1, -5.85 }, -126, .{ .role = .secondary, .swing = .{ .deg = -10, .hz = 1.4, .phase = 2 } }), // right pincer, snapping
     },
     .order = .{ 1, 2, 5, 10, 4, 6, 0, 9, 3, 11, 7, 8 },
-    .eyes = &.{ .{ -1.15, -7.25 }, .{ 1.15, -7.25 } },
-    .eye_r = 0.55,
+    .eyes = &.{ .{ -1.18, -7.1 }, .{ 1.18, -7.1 } },
+    .eye_r = 0.6,
     .light_eyes = true,
 };
 
 // Side on, facing right: the 6-cell bar is the long neck, with a mane
-// behind it, two horns and a swishing tail.
+// behind it, short ossicones, a sloping back, striding legs and a swishing tail.
 const giraffe = Creature{
     .poses = .{
-        .{ .x = 0, .y = -3.5 }, // belly
-        .{ .x = -2, .y = -1.5, .bob = false }, // hind leg
-        .{ .x = 2, .y = -1.5, .bob = false }, // foreleg
-        .{ .x = 0.2, .y = -4.5, .a = -5 }, // back
-        ray(4, .{ 4.3, -11.3 }, -100, .{ .role = .accent }), // horn
-        ray(5, .{ -0.8, -2.9 }, 90, .{ .role = .secondary, .bob = false }), // far hind leg
-        ray(6, .{ 5.0, -11.3 }, -80, .{ .role = .accent }), // horn
-        .{ .x = 5.1, .y = -10.8, .a = 12 }, // head
-        ray(8, .{ 2.0, -4.6 }, -70, .{}), // neck
-        ray(9, .{ -2.4, -4.6 }, 108, .{ .role = .secondary, .swing = .{ .deg = 10, .hz = 0.8 } }), // tail
-        .{ .x = 0.8, .y = -1.5, .role = .secondary, .bob = false }, // far foreleg
-        ray(11, .{ 1.2, -4.9 }, -71, .{ .role = .accent }), // mane
+        .{ .x = 0, .y = -3.55, .a = -7 }, // belly
+        ray(1, .{ -2.05, -2.95 }, 85, .{ .bob = false }), // hind leg
+        ray(2, .{ 1.95, -2.95 }, 95, .{ .bob = false }), // foreleg
+        .{ .x = 0.15, .y = -4.45, .a = -9 }, // back
+        ray(4, .{ 3.9, -10.3 }, -104, .{ .role = .accent }), // horn
+        ray(5, .{ -1.15, -2.95 }, 98, .{ .role = .secondary, .bob = false }), // far hind leg
+        ray(6, .{ 4.5, -10.3 }, -76, .{ .role = .accent }), // horn
+        .{ .x = 4.9, .y = -10.55, .a = 10 }, // head
+        ray(8, .{ 1.9, -4.55 }, -72, .{}), // neck
+        ray(9, .{ -2.15, -4.3 }, 132, .{ .role = .secondary, .swing = .{ .deg = 10, .hz = 0.8 } }), // tail
+        ray(10, .{ 1.05, -2.95 }, 84, .{ .role = .secondary, .bob = false }), // far foreleg
+        ray(11, .{ 1.25, -4.85 }, -72, .{ .role = .accent }), // mane
     },
     .order = .{ 5, 10, 9, 11, 1, 2, 0, 3, 8, 4, 6, 7 },
-    .eyes = &.{.{ 4.65, -10.85 }},
-    .eye_r = 0.4,
+    .eyes = &.{.{ 4.65, -10.6 }},
+    .eye_r = 0.42,
 };
 
 // Side on, facing right: the Q's ring is the shell with a curl inside, on a
-// long foot, with one long and one short eye stalk.
+// long foot, leaning forward with one long and one short eye stalk.
 const snail = Creature{
     .poses = .{
         .{ .x = -1.0, .y = -5.5 }, // shell top
@@ -177,17 +177,17 @@ const snail = Creature{
         .{ .x = 1.0, .y = -3.5 }, // shell front
         .{ .x = -1.0, .y = -1.5 }, // shell bottom
         .{ .x = -0.5, .y = -3.5, .a = 90, .role = .accent }, // curl
-        ray(5, .{ 2.4, -0.9 }, -84, .{ .role = .secondary }), // neck
-        ray(6, .{ 2.7, -3.6 }, -105, .{ .role = .secondary, .swing = .{ .deg = 7, .hz = 0.6, .phase = 1 } }), // short eye stalk
-        ray(7, .{ 3.4, -3.6 }, -65, .{ .role = .secondary, .swing = .{ .deg = 8, .hz = 0.5 } }), // long eye stalk
+        ray(5, .{ 2.25, -0.85 }, -76, .{ .role = .secondary }), // neck
+        ray(6, .{ 2.8, -3.55 }, -102, .{ .role = .secondary, .swing = .{ .deg = 7, .hz = 0.6, .phase = 1 } }), // short eye stalk
+        ray(7, .{ 3.5, -3.55 }, -62, .{ .role = .secondary, .swing = .{ .deg = 8, .hz = 0.5 } }), // long eye stalk
         .{ .x = 0.5, .y = -0.5, .a = 90, .role = .secondary, .bob = false }, // foot
         .{ .x = 0.5, .y = -0.5, .bob = false, .role = .secondary }, // foot, under the shell
-        ray(10, .{ 3.3, -0.9 }, -84, .{ .role = .secondary }), // neck
+        ray(10, .{ 3.15, -0.85 }, -76, .{ .role = .secondary }), // neck
         .{ .x = -3.0, .y = -0.5, .role = .secondary, .bob = false }, // tail of the foot
     },
     .order = .{ 9, 11, 8, 5, 10, 6, 7, 4, 0, 1, 2, 3 },
-    .eyes = &.{ .{ 2.1, -5.85 }, .{ 4.8, -6.65 } },
-    .eye_r = 0.45,
+    .eyes = &.{ .{ 2.35, -5.8 }, .{ 5.05, -6.5 } },
+    .eye_r = 0.52,
     .light_eyes = true,
 };
 
@@ -199,45 +199,46 @@ const flamingo = Creature{
         ray(1, .{ 0.4, -6.2 }, 58, .{ .role = .accent }), // thigh, folded
         ray(2, .{ 1.99, -3.66 }, 150, .{ .role = .accent }), // shin, folded
         .{ .x = 0.0, .y = -6.5, .a = -6 }, // belly
-        ray(4, .{ 1.7, -14.2 }, 0, .{}), // head
-        ray(5, .{ 2.9, -10.6 }, -112, .{}), // upper neck
-        ray(6, .{ 3.5, -14.2 }, 55, .{ .role = .accent }), // beak
-        ray(7, .{ -2.0, -7.9 }, 198, .{ .role = .secondary, .swing = .{ .deg = 6, .hz = 0.9 } }), // tail
+        ray(4, .{ 1.65, -13.95 }, 0, .{}), // head
+        ray(5, .{ 2.85, -10.55 }, -112, .{}), // upper neck
+        ray(6, .{ 3.35, -13.95 }, 56, .{ .role = .accent }), // beak
+        ray(7, .{ -2.0, -7.85 }, 198, .{ .role = .secondary, .swing = .{ .deg = 6, .hz = 0.9 } }), // tail
         ray(8, .{ 0, 0 }, -90, .{ .role = .accent, .bob = false }), // standing leg
         .{ .x = 0.0, .y = -8.1, .a = -8 }, // back
-        ray(10, .{ 2.2, -7.9 }, -72, .{}), // lower neck
+        ray(10, .{ 2.2, -7.85 }, -72, .{}), // lower neck
         .{ .x = -0.4, .y = -7.6, .a = -12, .role = .secondary, .wig = &.{ .deg = 4, .hz = 0.7, .px = 2.5 } }, // wing
     },
     .order = .{ 8, 2, 1, 7, 3, 0, 9, 10, 5, 4, 6, 11 },
-    .eyes = &.{.{ 2.4, -14.2 }},
-    .eye_r = 0.36,
+    .eyes = &.{.{ 2.45, -13.95 }},
+    .eye_r = 0.38,
 };
 
 const bird = Creature{
     .poses = .{
-        .{ .x = 0.6, .y = -6.5 }, // body row
-        .{ .x = -0.5, .y = -1.5, .role = .accent, .bob = false }, // leg
-        .{ .x = 1, .y = -1.5, .role = .accent, .bob = false }, // leg
-        .{ .x = 0.4, .y = -3.5, .role = .secondary }, // body row
-        .{ .x = 5.1, .y = -8, .a = 100, .role = .accent }, // beak
-        .{ .x = 2.8, .y = -8.5 }, // head
-        .{ .x = 2, .y = -9.9, .a = -25, .role = .accent, .wig = &.{ .deg = 9, .hz = 1.7, .py = 1 } }, // crest
-        .{ .x = 2.6, .y = -7.5 }, // head
-        .{ .x = -5.22, .y = -6.27, .a = 115, .role = .secondary, .wig = &.{ .deg = 6, .hz = 1.1, .py = -3 } }, // tail
-        .{ .x = 0, .y = -5.5 }, // body row
-        .{ .x = -0.3, .y = -5.2, .a = 70, .role = .accent, .wig = &.{ .deg = 10, .hz = 2.2, .py = -1.5 } }, // wing
-        .{ .x = 0, .y = -4.5, .role = .secondary }, // body row
+        .{ .x = 0.55, .y = -6.2, .a = -14 }, // upper body
+        .{ .x = -0.65, .y = -1.5, .a = 7, .role = .accent, .bob = false }, // back leg
+        .{ .x = 0.9, .y = -1.5, .a = -6, .role = .accent, .bob = false }, // front leg
+        .{ .x = -0.1, .y = -3.65, .a = -6, .role = .secondary }, // lower belly
+        ray(4, .{ 3.7, -8.0 }, 14, .{ .role = .accent }), // beak
+        .{ .x = 2.65, .y = -8.35, .a = -6 }, // upper head
+        ray(6, .{ 2.1, -8.65 }, -122, .{ .role = .accent, .swing = .{ .deg = 9, .hz = 1.7 } }), // crest
+        .{ .x = 2.45, .y = -7.45, .a = -6 }, // lower head
+        ray(8, .{ -1.45, -4.4 }, 208, .{ .role = .secondary, .swing = .{ .deg = 6, .hz = 1.1 } }), // tail
+        .{ .x = 0.25, .y = -5.3, .a = -12 }, // mid body
+        .{ .x = -0.15, .y = -5.1, .a = 66, .role = .accent, .wig = &.{ .deg = 10, .hz = 2.2, .py = -1.5 } }, // wing
+        .{ .x = 0.05, .y = -4.45, .a = -9, .role = .secondary }, // belly
     },
     .order = .{ 8, 1, 2, 3, 11, 9, 0, 10, 7, 5, 4, 6 },
-    .eyes = &.{.{ 3.4, -8.1 }},
+    .eyes = &.{.{ 3.25, -8.05 }},
     .eye_r = 0.45,
 };
 
 /// Five arms from a pentagon of the 3-cell bars, standing on the lower two.
-/// The 6-cell bar is the top arm; the 2-cell bars make a smile.
+/// The 6-cell bar is the top arm, tucked slightly deeper so all five tips sit
+/// on the same circle; the 2-cell bars make a smile.
 fn starfish() Creature {
     @setEvalBranchQuota(20000);
-    const cy: f64 = -6.9;
+    const cy: f64 = -6.7;
     const arm_bars = [5]u8{ 8, 0, 9, 11, 3 };
     const ring_bars = [5]u8{ 5, 1, 10, 2, 7 };
     const arm_wiggles = [5]Wiggle{
@@ -253,7 +254,8 @@ fn starfish() Creature {
         const r = deg * std.math.pi / 180;
         const i = arm_bars[k];
         const len = barLength(i);
-        const d = 2.2 + len / 2;
+        // Tuck the 6-cell top arm 1 cell deeper so every arm reaches the same outer radius.
+        const d = (if (k == 0) @as(f64, 1.0) else @as(f64, 2.0)) + len / 2;
         const upright = sizes[i].h > sizes[i].w;
         const leg = k == 2 or k == 3;
         // Swing from the arm's root, where it meets the middle.
@@ -274,16 +276,16 @@ fn starfish() Creature {
         const j = ring_bars[k];
         const side_deg = deg + 36 + 90;
         c.poses[j] = .{
-            .x = @floatCast(2.06 * @cos(mid)),
-            .y = @floatCast(cy + 2.06 * @sin(mid)),
+            .x = @floatCast(1.88 * @cos(mid)),
+            .y = @floatCast(cy + 1.88 * @sin(mid)),
             .a = @floatCast(if (sizes[j].h > sizes[j].w) side_deg - 90 else side_deg),
             .role = .secondary,
         };
     }
-    c.poses[4] = .{ .x = -0.5, .y = @floatCast(cy + 0.75), .a = 30 - 90, .role = .accent };
-    c.poses[6] = .{ .x = 0.5, .y = @floatCast(cy + 0.75), .a = -30 - 90, .role = .accent };
+    c.poses[4] = .{ .x = -0.45, .y = @floatCast(cy + 0.7), .a = 30 - 90, .role = .accent };
+    c.poses[6] = .{ .x = 0.45, .y = @floatCast(cy + 0.7), .a = -30 - 90, .role = .accent };
     c.order = .{ 8, 0, 9, 11, 3, 5, 1, 10, 2, 7, 4, 6 };
-    c.eyes = &.{ .{ -0.65, cy - 0.65 }, .{ 0.65, cy - 0.65 } };
+    c.eyes = &.{ .{ -0.68, cy - 0.6 }, .{ 0.68, cy - 0.6 } };
     c.eye_r = 0.65;
     return c;
 }
@@ -672,10 +674,10 @@ fn beHappy(from_s: f64, for_s: f64) void {
     happy_until_s = from_s + for_s;
 }
 
-fn assemble() void {
-    const turn = shape_n / 2;
-    current = if (shape_n % 2 == 0) characters[turn % characters.len] else terms[turn % terms.len];
-    shape_n = (shape_n + 1) % (2 * characters.len * terms.len);
+const SHAPE_CYCLE: usize = 2 * characters.len * terms.len;
+
+fn assembleTarget(target: *const Creature) void {
+    current = target;
     newPalette();
     assembled = true;
     assembled_this_update = true;
@@ -683,6 +685,17 @@ fn assemble() void {
     // A greeting smile once the bars have landed.
     beHappy(idle_s + 0.75, 1.1);
     retarget(true);
+}
+
+fn assembleAt(n: usize) void {
+    const turn = n / 2;
+    const target = if (n % 2 == 0) characters[turn % characters.len] else terms[turn % terms.len];
+    shape_n = (n + 1) % SHAPE_CYCLE;
+    assembleTarget(target);
+}
+
+fn assemble() void {
+    assembleAt(shape_n);
 }
 
 fn disassemble() void {
@@ -863,14 +876,43 @@ export fn key_event(key: i32, flags: i32) i32 {
     intro = .done;
     switch (key) {
         ' ', 0xff0d => togglePin(),
+        0xff1b => {
+            if (!assembled and !pinned) return 0;
+            pinned = false;
+            hover_suppressed = hovering;
+            disassemble();
+        },
         'c', 'C' => {
             if (!assembled) return 0;
             newPalette();
             beHappy(idle_s, 0.9);
         },
-        'n', 'N' => {
+        'n', 'N', 0xff53 => {
             pinned = true;
             assemble();
+        },
+        'p', 'P', 0xff51 => {
+            pinned = true;
+            const prev = (shape_n + SHAPE_CYCLE - 2) % SHAPE_CYCLE;
+            assembleAt(prev);
+        },
+        '1'...'6' => {
+            const idx: usize = @intCast(key - '1');
+            pinned = true;
+            assembleAt(idx * 2);
+        },
+        '7', '8', '9', '0', '-', '=' => {
+            const idx: usize = switch (key) {
+                '7' => 0,
+                '8' => 1,
+                '9' => 2,
+                '0' => 3,
+                '-' => 4,
+                '=' => 5,
+                else => unreachable,
+            };
+            pinned = true;
+            assembleAt(idx * 2 + 1);
         },
         else => return 0,
     }
@@ -970,7 +1012,7 @@ fn neonColor(slot: usize) Lab {
     const step = @floor(t / NEON_STEP_S);
     const since = t - step * NEON_STEP_S;
     const base = std.math.atan2(palette[0].b, palette[0].a) * 180 / std.math.pi;
-    const lit = fitted(0.8, 0.2, base + @as(f64, @floatFromInt(slot)) * 90 + step * 137.5);
+    const lit = fitted(0.84, 0.23, base + @as(f64, @floatFromInt(slot)) * 90 + step * 137.5);
     const stutter = since < 0.05 or (since >= 0.1 and since < 0.13);
     return if (step >= 1 and stutter) mix(eye_color, lit, 0.35) else lit;
 }
@@ -1034,10 +1076,11 @@ fn writeBar(w: *Writer, i: usize) !void {
     try w.bytes("/>");
 }
 
-/// Solid dark pills that look where the pointer is, squash shut to blink and
-/// turn into ^ ^ arcs with a blush while happy.
+/// Expressive eyes that look towards the pointer, squash shut to blink and
+/// turn into ^ ^ arcs with a blush while happy. Eyes sitting over the page
+/// background draw a light sclera with a tracking dark pupil and catchlight.
 fn writeEye(w: *Writer, c: *const Creature, e: [2]f64, alpha: f64) !void {
-    const ew = c.eye_r * 0.95 * UNIT;
+    const ew = c.eye_r * (if (c.light_eyes) @as(f64, 1.1) else @as(f64, 0.95)) * UNIT;
     const color = if (c.light_eyes) ink_color else eye_color;
     const eh = c.eye_r * 1.55 * UNIT;
     const x = FEET_X + e[0] * UNIT + look_x * 0.2 * UNIT;
@@ -1055,8 +1098,23 @@ fn writeEye(w: *Writer, c: *const Creature, e: [2]f64, alpha: f64) !void {
         try w.fmt("<rect x=\"{d:.1}\" y=\"{d:.1}\" width=\"{d:.1}\" height=\"{d:.1}\" rx=\"{d:.1}\" fill=\"", .{ -ew / 2, -h / 2, ew, h, @min(ew, h) / 2 });
         try w.color(color);
         try w.bytes("\"/>");
-        if (open > 0.6 and !c.light_eyes) {
-            try w.fmt("<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" fill=\"#fff\" opacity=\"0.9\"/>", .{ ew * 0.14, -h * 0.24, ew * 0.2 });
+        if (c.light_eyes) {
+            if (open > 0.35) {
+                const pr = ew * 0.34;
+                const px = look_x * ew * 0.18;
+                const py = look_y * h * 0.14;
+                try w.fmt("<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" fill=\"", .{ px, py, pr });
+                try w.color(eye_color);
+                try w.bytes("\"/>");
+                if (open > 0.55) {
+                    try w.fmt("<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" fill=\"#fff\" opacity=\"0.95\"/>", .{ px + pr * 0.32, py - pr * 0.32, pr * 0.36 });
+                }
+            }
+        } else if (open > 0.6) {
+            try w.fmt("<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" fill=\"#fff\" opacity=\"0.92\"/>", .{ ew * 0.15, -h * 0.23, ew * 0.21 });
+            if (open > 0.72) {
+                try w.fmt("<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"{d:.1}\" fill=\"#fff\" opacity=\"0.45\"/>", .{ -ew * 0.16, h * 0.18, ew * 0.11 });
+            }
         }
     } else {
         const lift = (joy - 0.5) * 2 * ew * 1.5;
@@ -1074,27 +1132,43 @@ fn writeSvg() !usize {
     const shown = std.math.clamp(blend, 0, 1);
     try w.bytes("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"600\" viewBox=\"0 0 800 600\">");
     const c = creature();
-    if (shown > 0.001 and c.shadow) {
-        try w.fmt("<ellipse cx=\"{d:.0}\" cy=\"{d:.0}\" rx=\"{d:.1}\" ry=\"9\" fill=\"#000\" opacity=\"{d:.3}\"/>", .{
-            FEET_X, FEET_Y + 4, 150 - 20 * sin(idle_s * std.math.tau * 0.55) * shown, 0.3 * shown,
+    const has_shadow = shown > 0.001 and c.shadow;
+    const glow = c.neon and shown > 0.001;
+    const bloom = c.phosphor and shown > 0.001;
+    if (has_shadow or glow or bloom) {
+        try w.bytes("<defs>");
+        if (has_shadow) {
+            try w.bytes("<radialGradient id=\"shadow\"><stop offset=\"0%\" stop-color=\"#000\" stop-opacity=\"0.42\"/>" ++
+                "<stop offset=\"65%\" stop-color=\"#000\" stop-opacity=\"0.16\"/>" ++
+                "<stop offset=\"100%\" stop-color=\"#000\" stop-opacity=\"0\"/></radialGradient>");
+        }
+        // Neon words glow: a wide ambient halo, a tight bright rim, and the tubes.
+        if (glow) {
+            try w.fmt("<filter id=\"neon\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"800\" height=\"600\">" ++
+                "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"13\"/><feComponentTransfer result=\"wide\"><feFuncA type=\"linear\" slope=\"{d:.3}\"/></feComponentTransfer>" ++
+                "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"3.5\" result=\"tight\"/>" ++
+                "<feMerge><feMergeNode in=\"wide\"/><feMergeNode in=\"tight\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter>", .{1.45 * shown});
+        }
+        // Phosphor words bloom like text on a CRT: a tight halo hugging each
+        // stroke, a wide faint glass scatter, and subtle horizontal scanlines
+        // masked onto the lit pixels so the background stays transparent.
+        if (bloom) {
+            try w.fmt("<filter id=\"phosphor\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"800\" height=\"600\">" ++
+                "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"2.8\" result=\"near\"/>" ++
+                "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"17\"/><feComponentTransfer result=\"far\"><feFuncA type=\"linear\" slope=\"{d:.3}\"/></feComponentTransfer>" ++
+                "<feMerge><feMergeNode in=\"far\"/><feMergeNode in=\"near\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter>" ++
+                "<pattern id=\"scan-p\" width=\"4\" height=\"6\" patternUnits=\"userSpaceOnUse\">" ++
+                "<rect width=\"4\" height=\"4\" fill=\"#fff\"/><rect y=\"4\" width=\"4\" height=\"2\" fill=\"#fff\" fill-opacity=\"{d:.3}\"/>" ++
+                "</pattern><mask id=\"scan\"><rect width=\"800\" height=\"600\" fill=\"url(#scan-p)\"/></mask>", .{ 0.95 * shown, 1.0 - 0.28 * shown });
+        }
+        try w.bytes("</defs>");
+    }
+    if (has_shadow) {
+        try w.fmt("<ellipse cx=\"{d:.0}\" cy=\"{d:.0}\" rx=\"{d:.1}\" ry=\"14\" fill=\"url(#shadow)\" opacity=\"{d:.3}\"/>", .{
+            FEET_X, FEET_Y + 5, 165 - 18 * sin(idle_s * std.math.tau * 0.55) * shown, shown,
         });
     }
-    // Neon words glow: a blurred, brightened copy of the bars under the bars.
-    const glow = c.neon and shown > 0.001;
-    if (glow) {
-        try w.fmt("<defs><filter id=\"neon\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"800\" height=\"600\">" ++
-            "<feGaussianBlur stdDeviation=\"9\"/><feComponentTransfer><feFuncA type=\"linear\" slope=\"{d:.3}\"/></feComponentTransfer>" ++
-            "<feMerge><feMergeNode/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter></defs>", .{1.6 * shown});
-    }
-    // Phosphor words bloom like text on a CRT: a tight halo hugging each
-    // stroke and a wide, faint one lighting the glass around the word.
-    const bloom = c.phosphor and shown > 0.001;
-    if (bloom) {
-        try w.fmt("<defs><filter id=\"phosphor\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"800\" height=\"600\">" ++
-            "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"4\" result=\"near\"/>" ++
-            "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"18\"/><feComponentTransfer result=\"far\"><feFuncA type=\"linear\" slope=\"{d:.3}\"/></feComponentTransfer>" ++
-            "<feMerge><feMergeNode in=\"far\"/><feMergeNode in=\"near\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter></defs>", .{0.9 * shown});
-    }
+    if (bloom) try w.bytes("<g mask=\"url(#scan)\">");
     try w.fmt("<g transform=\"rotate({d:.2} {d:.0} {d:.0})\"", .{ look_x * c.lean * shown, FEET_X, FEET_Y });
     try w.bytes(if (glow) " filter=\"url(#neon)\">" else if (bloom) " filter=\"url(#phosphor)\">" else ">");
     const eye_alpha = std.math.clamp((shown - 0.55) / 0.35, 0, 1);
@@ -1103,7 +1177,7 @@ fn writeSvg() !usize {
     const order = if (!assembled and shown == 0) logo_order else c.order;
     for (order) |i| try writeBar(&w, i);
     if (eye_alpha > 0) for (c.eyes) |e| try writeEye(&w, c, e, eye_alpha);
-    try w.bytes("</g></svg>");
+    try w.bytes(if (bloom) "</g></g></svg>" else "</g></svg>");
     return w.n;
 }
 

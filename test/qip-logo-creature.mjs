@@ -269,3 +269,33 @@ test("six characters take turns with the terms, each inside the frame", () => {
   }
   assert.equal(new Set(layouts).size, 6, "crab, bird, giraffe, starfish, snail and flamingo all differ");
 });
+
+test("number keys select shapes directly, arrows step, and Escape returns to the logo", () => {
+  const { read, update, run } = creature(7, { intro: 0 });
+  const logo = read();
+
+  // '=' jumps straight to neon underlined GUI.
+  assert.equal(update((e) => e.key_event(0x3d, 1)).changed, 1);
+  run(1600);
+  assert.ok(read().includes('filter="url(#neon)"'), "= selects the neon GUI term");
+
+  // '-' jumps straight to phosphor TUI.
+  assert.equal(update((e) => e.key_event(0x2d, 1)).changed, 1);
+  run(1600);
+  assert.ok(read().includes('filter="url(#phosphor)"'), "- selects the phosphor TUI term");
+
+  // '1' jumps straight to Crab (2 eyes).
+  assert.equal(update((e) => e.key_event(0x31, 1)).changed, 1);
+  run(1600);
+  assert.equal(eyes(read()), 2, "1 selects Crab");
+
+  // ArrowLeft steps back to the previous shape (GUI).
+  assert.equal(update((e) => e.key_event(0xff51, 1)).changed, 1);
+  run(1600);
+  assert.ok(read().includes('filter="url(#neon)"'), "ArrowLeft steps backward");
+
+  // Escape unpins and restores the logo.
+  assert.equal(update((e) => e.key_event(0xff1b, 1)).changed, 1);
+  run(3000);
+  assert.equal(read(), logo, "Escape restores the resting logo");
+});
