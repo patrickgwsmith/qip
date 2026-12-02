@@ -1352,7 +1352,100 @@ class QIPEditElement extends HTMLElement {
 // <qip-view> shares the implementation: same wiring, same rendering. The
 // user relationship differs (consume rather than author), and views commonly
 // carry the rendered attribute with page-owned hidden inputs.
-class QIPViewElement extends QIPEditElement {}
+//
+// When it runs is the author's choice:
+// - No `client` attribute: it renders on load.
+// - `client="visible"`: it renders the first time it comes near the viewport,
+//   so off-screen views fetch no Wasm.
+class QIPViewElement extends QIPEditElement {
+  constructor() {
+    super();
+    this._stopWaitingForVisible = null;
+  }
+
+  connectedCallback() {
+    if (this._started || this._stopWaitingForVisible) {
+      return;
+    }
+    const client = this.getAttribute("client");
+    if (client === null) {
+      super.connectedCallback();
+      return;
+    }
+    if (client !== "visible") {
+      this._started = true;
+      this._outputElements = Array.from(this.querySelectorAll("output[name='output']"));
+      this._renderError(new Error("<qip-view> client must be \"visible\" or absent, got \"" + client + "\""));
+      return;
+    }
+    this._stopWaitingForVisible = qipViewWhenVisible(this, () => {
+      this._stopWaitingForVisible = null;
+      super.connectedCallback();
+    });
+  }
+
+  disconnectedCallback() {
+    if (this._stopWaitingForVisible) {
+      this._stopWaitingForVisible();
+      this._stopWaitingForVisible = null;
+    }
+    super.disconnectedCallback();
+  }
+}
+
+// Calls `callback` once when `element` is near the viewport and returns a
+// function that cancels the wait. With `content-visibility: auto`, the browser
+// already decides when an element is relevant to the user (within about half a
+// viewport of it, focused or selected) and reports the decision with
+// `contentvisibilityautostatechange`. Its intrinsic size is pinned to its
+// current box so the skipped, unrendered view keeps its place in the layout.
+// Browsers without it use IntersectionObserver with a similar margin.
+function qipViewWhenVisible(element, callback) {
+  if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("content-visibility", "auto")) {
+    const style = element.style;
+    const inlineDisplay = style.getPropertyValue("display");
+    const inlineDisplayPriority = style.getPropertyPriority("display");
+    if (getComputedStyle(element).display === "inline") {
+      style.display = "block";
+    }
+    const rect = element.getBoundingClientRect();
+    style.containIntrinsicSize = "auto " + Math.round(rect.width) + "px auto " + Math.round(rect.height) + "px";
+    style.contentVisibility = "auto";
+    const restore = () => {
+      element.removeEventListener("contentvisibilityautostatechange", onChange);
+      // The rendered output sizes the element from here on.
+      style.removeProperty("content-visibility");
+      style.removeProperty("contain-intrinsic-size");
+      if (inlineDisplay) {
+        style.setProperty("display", inlineDisplay, inlineDisplayPriority);
+      } else {
+        style.removeProperty("display");
+      }
+    };
+    const onChange = (event) => {
+      if (event.skipped) {
+        return;
+      }
+      restore();
+      callback();
+    };
+    element.addEventListener("contentvisibilityautostatechange", onChange);
+    return restore;
+  }
+  if (typeof IntersectionObserver === "function") {
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) {
+        return;
+      }
+      observer.disconnect();
+      callback();
+    }, { rootMargin: "50% 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }
+  callback();
+  return null;
+}
 
 if (!customElements.get("qip-view")) {
   customElements.define("qip-view", QIPViewElement);

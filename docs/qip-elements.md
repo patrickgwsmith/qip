@@ -47,6 +47,18 @@ The page or application owns the canonical input, and the user consumes the resu
 
 A view performs a finite rendering operation. Its output may be generated at build time or on the server, and a pre-rendered view stays useful without client-side execution merely to display existing output. The browser may render or rerender the view when the application explicitly asks for it.
 
+### Rendering when visible
+
+By default the browser element renders a view on load. With `client="visible"`, it waits until the view comes near the screen, so an off-screen view fetches no Wasm. Any other `client` value is an error. The element gives the view `content-visibility: auto`, pins its intrinsic size to its current box so the page doesn't shift, and waits for a `contentvisibilityautostatechange` event saying the view is no longer skipped. The browser fires it when the view comes within about half a viewport of the screen, or is focused or selected. The element then fetches the Wasm, renders once and removes those styles. Browsers without `content-visibility` use an `IntersectionObserver` with a similar margin.
+
+This QR code is rendered by your browser when you scroll to it:
+
+<qip-view client="visible">
+  <source src="/text/uri-list/url-to-qr-svg.wasm" type="application/wasm" />
+  <input type="hidden" name="input" value="https://qip.dev/docs/qip-elements#rendering-when-visible" />
+  <output name="output"><img alt="QR code for this section" width="160" height="160" /></output>
+</qip-view>
+
 ## Rendering Times
 
 Finite rendering can observe values from three different eras:
