@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
-import { findRankedRecipes, mediaTypeOf, parseContentType, profileFromParameters } from "../site/_elements/lib/recipe-finder.js";
+import { findRankedRecipes, mediaTypeOf, nextCompatibleComponents, parseContentType, profileFromParameters } from "../site/_elements/lib/recipe-finder.js";
 
 function component(path, inputMime, outputMime, inputEncoding = "bytes", outputEncoding = "bytes") {
   return { path, inputMime, outputMime, inputEncoding, outputEncoding };
@@ -136,4 +136,21 @@ test("recipe page WebMCP callbacks work when the browser omits execution context
   controller.abort();
   await assert.rejects(search.execute({ from: "text/plain", to: "text/html" }, { signal: controller.signal }),
     error => error.name === "AbortError");
+});
+
+test("nextCompatibleComponents respects MIME, encoding, and KTX2 profiles", () => {
+  const step1 = component("/svg-to-float.wasm", "image/svg+xml", FLOAT_BT709, "utf8");
+  const floatToPng = component("/float-to-png.wasm", FLOAT_BT709, "image/png");
+  const rgbaToPng = component("/rgba8-to-png.wasm", RGBA8, "image/png");
+  const pngToKtx2 = component("/png-to-ktx2.wasm", "image/png", RGBA8);
+  const catalog = [step1, floatToPng, rgbaToPng, pngToKtx2];
+
+  assert.deepEqual(
+    nextCompatibleComponents(catalog, [step1]).map((c) => c.path),
+    ["/float-to-png.wasm"],
+  );
+  assert.deepEqual(
+    nextCompatibleComponents(catalog, [step1, floatToPng]).map((c) => c.path),
+    ["/png-to-ktx2.wasm"],
+  );
 });

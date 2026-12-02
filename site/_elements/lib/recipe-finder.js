@@ -254,3 +254,13 @@ export function rankRecipes(recipes, preference = "balanced") {
 export function findRankedRecipes(catalog, inputMime, outputMime, preference = "balanced") {
   return rankRecipes(findRecipes(catalog, inputMime, outputMime), preference);
 }
+
+/**
+ * Returns every catalog component whose input MIME, encoding, and KTX2 pixel
+ * profile accept the output of the last step in `recipe`.
+ */
+export function nextCompatibleComponents(catalog, recipe) {
+  if (!Array.isArray(recipe) || recipe.length === 0) return [];
+  const state = nextState(recipe[recipe.length - 1]);
+  return catalog.filter((component) => accepts(component, state));
+}
