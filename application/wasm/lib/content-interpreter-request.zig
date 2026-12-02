@@ -170,7 +170,7 @@ fn trimOWS(value: []const u8) []const u8 {
     return std.mem.trim(u8, value, " \t");
 }
 
-const Disposition = struct {
+pub const Disposition = struct {
     name: []const u8,
     filename: ?[]const u8 = null,
 };
@@ -201,7 +201,10 @@ fn parseDisposition(value: []const u8) MultipartError!Disposition {
     return .{ .name = name orelse return error.InvalidHeader, .filename = filename };
 }
 
-fn parseHeaders(block: []const u8) MultipartError!Disposition {
+/// Parses one part's header block, without its trailing blank line. Accepts
+/// only `Content-Disposition: form-data; name="..."` (with an optional
+/// `filename`) and `Content-Type`.
+pub fn parseHeaders(block: []const u8) MultipartError!Disposition {
     var disposition: ?Disposition = null;
     var lines = std.mem.splitSequence(u8, block, "\r\n");
     while (lines.next()) |line| {

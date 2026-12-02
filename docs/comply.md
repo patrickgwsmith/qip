@@ -89,6 +89,9 @@ qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compl
 
 # Runs the 1,292 of those whose regexes stay within the interoperable subset of core section 6.4 (plus "." and \-escaped syntax characters).
 qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12-interoperable-regex.comply.wasm
+
+# Runs 98 whole router requests that check how <?start ...?> blocks are found, rendered and rejected.
+qip comply application/wasm/qip-router-get.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 ```
 
 ## Browse Oracle Cases

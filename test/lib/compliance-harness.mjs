@@ -66,6 +66,18 @@ export async function runComplianceComponent(wasmBytes, { seed, impl, setUniform
         });
         return 1;
       },
+      must_reject(declaredOrdinal, inputPtr, inputLen) {
+        assert.equal(openRenderInto, null, "requirement declared inside an open must_render_into case");
+        checkOrdinal(declaredOrdinal);
+        cases.push({
+          ordinal: Number(declaredOrdinal),
+          input: bytes(inputPtr, inputLen),
+          expected: null,
+          rejects: true,
+          uniforms: uniformSnapshot(),
+        });
+        return 1;
+      },
       must_render_into(declaredOrdinal, inputPtr, inputLen, outPtr, outCap) {
         assert.equal(openRenderInto, null, "must_render_into cannot open while an must_render_into case is open");
         assert.equal(declaredOrdinal, hostOrdinal, "must_render_into should open the pending case");

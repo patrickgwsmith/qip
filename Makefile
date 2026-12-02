@@ -125,6 +125,11 @@ compliance/shortcode-to-emoji.comply.wasm: compliance/shortcode-to-emoji.comply.
 compliance/html-escape.comply.wasm: compliance/html-escape.comply.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
+QIP_ROUTER_PARTIAL_BLOCKS_FIXTURES := $(patsubst %.wat,%.wasm,$(wildcard compliance/qip-router-partial-blocks-fixtures/*.wat))
+
+compliance/qip-router-partial-blocks.comply.wasm: compliance/qip-router-partial-blocks.comply.zig $(QIP_ROUTER_PARTIAL_BLOCKS_FIXTURES)
+	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
+
 compliance/json-schema-2020-12.comply.wasm: compliance/json-schema-2020-12.comply.zig compliance/json-schema-2020-12.fixtures.txt compliance/lib/json-schema-2020-12-comply.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
@@ -200,6 +205,7 @@ compliance: compliance/cve-extract-as-nvd-nist-uris.comply.wasm
 compliance: compliance/xml-must-be-well-formed.comply.wasm
 compliance: compliance/shortcode-to-emoji.comply.wasm
 compliance: compliance/html-escape.comply.wasm
+compliance: compliance/qip-router-partial-blocks.comply.wasm
 compliance: compliance/json-schema-2020-12.comply.wasm
 compliance: compliance/json-schema-2020-12-interoperable-regex.comply.wasm
 compliance: compliance/autolink-https.comply.wasm
@@ -459,6 +465,12 @@ application/wasm/qip-content-interpreter.wasm application/wasm/qip-interpret-mem
 application/wasm/qip-content-interpreter.wasm application/wasm/qip-interpret-memory-page-writes-csv.wasm application/wasm/qipok.wasm: application/wasm/%.wasm: application/wasm/%.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep wasm_interpreter --dep content_interpreter_request -Mroot=$< --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -femit-bin=$@
 
+# A 768 MiB interpreter machine for WARC recipes' large memories, plus a
+# 128 MiB site input, three 64 MiB archive buffers and the 32 MiB target body.
+application/wasm/qip-router-get.wasm: ZIG_WASM_MAX_MEMORY = 2147483648
+application/wasm/qip-router-get.wasm: application/wasm/qip-router-get.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep wasm_interpreter --dep content_interpreter_request -Mroot=$< --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -femit-bin=$@
+
 # Interpreter memory, plus 32 tiles of per-byte counters and the KTX2 output.
 application/wasm/qip-interpret-memory-thermal-ktx2.wasm: ZIG_WASM_MAX_MEMORY = 536870912
 application/wasm/qip-interpret-memory-thermal-ktx2.wasm: application/wasm/qip-interpret-memory-thermal-ktx2.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig image/lib/ktx2-rgba8-srgb.zig
@@ -471,6 +483,9 @@ test/fixtures/wasm-debugger-call-indirect.wasm: test/fixtures/wasm-debugger-call
 	wat2wasm $< -o $@
 
 test/fixtures/qip-content-interpreter-uniforms.wasm: test/fixtures/qip-content-interpreter-uniforms.wat
+	wat2wasm $< -o $@
+
+test/fixtures/qip-router-get-float-simd.wasm: test/fixtures/qip-router-get-float-simd.wat
 	wat2wasm $< -o $@
 
 test/fixtures/uniform-setter-suffix.wasm test/fixtures/uniform-setter-duplicate.wasm: test/fixtures/%.wasm: test/fixtures/%.wat
@@ -1422,7 +1437,7 @@ test-warc-libs:
 test-qip-router-help: qip
 	QIP_BIN=$(QIP_BIN) sh test/qip-router-help.sh
 
-test-node: qip components recipes/application/warc/25-add-content-size.wasm compliance/warc-connect-search-params.comply.wasm test/fixtures/wasm-debugger-bulk-memory.wasm test/fixtures/wasm-debugger-call-indirect.wasm test/fixtures/qip-content-interpreter-uniforms.wasm test/fixtures/uniform-setter-suffix.wasm test/fixtures/uniform-setter-duplicate.wasm
+test-node: qip components recipes/application/warc/25-add-content-size.wasm compliance/warc-connect-search-params.comply.wasm test/fixtures/wasm-debugger-bulk-memory.wasm test/fixtures/wasm-debugger-call-indirect.wasm test/fixtures/qip-content-interpreter-uniforms.wasm test/fixtures/qip-router-get-float-simd.wasm test/fixtures/uniform-setter-suffix.wasm test/fixtures/uniform-setter-duplicate.wasm compliance/qip-router-partial-blocks.comply.wasm
 	node --check site/qip-runner.js
 	node test/qip-runner-smoke.mjs
 	node --test test/bytes-to-sha256.mjs
@@ -1492,6 +1507,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/sqlite-explorer-tui.mjs
 	node --test test/comply-cases.mjs
 	node --test test/qip-content-interpreter.mjs
+	node --test test/qip-router-get.mjs
 	node --test test/qipok-wasm.mjs
 	node --test test/qip-interpret-memory-page-writes-csv.mjs
 	node --test test/qip-interpret-memory-thermal-ktx2.mjs
@@ -1646,7 +1662,7 @@ test-deno: qip components
 	deno run --allow-read test/qip-runner-smoke.mjs
 	deno test --allow-read --allow-write --allow-run --allow-sys --allow-env test/qip-play-debug-stats.mjs test/qip-edit-stats.mjs test/sudoku-ui.mjs test/html-id-validator.mjs test/html-adjacent.mjs test/html-to-accessibility-tree.mjs test/luhn.mjs test/trace-with.mjs test/wasm-trap-instance-continues.mjs
 
-test-comply: qip components compliance
+test-comply: qip components compliance application/wasm/qip-router-get.wasm
 	$(QIP_BIN) comply text/html/html-code-syntax-highlight-tsx.wasm --suite compliance/syntax-highlight-javascript.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/javascript/js-syntax-highlight-html.wasm --suite compliance/syntax-highlight-javascript-semantic.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/html/html-code-syntax-highlight-html.wasm --suite compliance/syntax-highlight-html.comply.wasm --straight-line-oracles
@@ -1714,6 +1730,7 @@ test-comply: qip components compliance
 	$(QIP_BIN) comply image/jpeg/jpeg-to-bmp-b8g8r8a8-srgb.wasm --suite compliance/jpeg-to-bmp-b8g8r8a8-srgb.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply image/bmp/bmp-b8g8r8a8-icc-to-srgb.wasm --suite compliance/bmp-b8g8r8a8-icc-to-srgb.comply.wasm --straight-line-oracles
 	$(QIP_BIN) comply text/uri-list/data-uri-to-css-url.wasm --suite compliance/data-uri-to-css-url.comply.wasm
+	$(QIP_BIN) comply application/wasm/qip-router-get.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 
 test-snapshot: qip components
 	@mkdir -p test
@@ -1809,7 +1826,7 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter -Mroot="$$f" -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 		elif [ "$$f" = "tui/epub-reader.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep zip -Mroot="$$f" --dep inflate -Mzip=application/zip/lib/zip.zig -Minflate=bytes/lib/inflate.zig || status=1; \
-		elif [ "$$f" = "application/wasm/qip-content-interpreter.zig" ] || [ "$$f" = "application/wasm/qip-interpret-memory-page-writes-csv.zig" ] || [ "$$f" = "application/wasm/qipok.zig" ]; then \
+		elif [ "$$f" = "application/wasm/qip-content-interpreter.zig" ] || [ "$$f" = "application/wasm/qip-interpret-memory-page-writes-csv.zig" ] || [ "$$f" = "application/wasm/qipok.zig" ] || [ "$$f" = "application/wasm/qip-router-get.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request -Mroot="$$f" --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter -Mroot=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 		elif [ "$$f" = "application/wasm/qip-interpret-memory-thermal-ktx2.zig" ]; then \

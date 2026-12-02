@@ -773,18 +773,27 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                 => 1,
                 0x36...0x3e, // stores
                 0x46...0x4f,
-                0x51...0x5a, // comparisons
+                0x51...0x66, // comparisons
                 0x6a...0x78,
-                0x7c...0x8a, // binary numeric operations
+                0x7c...0x8a,
+                0x92...0x98,
+                0xa0...0xa6, // binary numeric operations
                 => 2,
+                0x8b...0x91,
+                0x99...0x9f,
+                0xa8...0xab,
+                0xae...0xbf, // float unary operations and conversions
+                => 1,
                 0x1b => 3, // select: two choices and a condition
                 0xfc => switch (instruction.immediate) {
+                    0...7 => 1, // trunc_sat
                     10, 11 => 3, // memory.copy/fill
                     else => 0,
                 },
                 0xfd => switch (simdSubopcode(instruction)) {
-                    0, 93, 15, 17, 100 => 1, // loads, splats, bitmask
-                    11, 13, 14, 35, 40, 42, 44, 78, 80, 110, 113, 141, 171, 173 => 2,
+                    0, 7, 93, 15, 16, 17, 21, 22, 25, 31, 77, 83, 99, 100, 135 => 1, // loads, splats, lanes, unary, tests
+                    11, 13, 14, 23, 28, 35, 36, 38, 40, 42, 44, 78, 79, 80, 81, 84, 88, 110, 113, 119, 121, 141, 151, 171, 173, 228, 229, 230 => 2,
+                    82 => 3, // v128.bitselect
                     else => 0,
                 },
                 0x0b => if (self.control_count == 0) 0 else self.controls[self.control_count - 1].result_arity,
@@ -1317,11 +1326,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     0x0f,
                     0x1a,
                     0x1b,
-                    0x45...0x8a,
-                    0xa7,
-                    0xac,
-                    0xad,
-                    0xc0...0xc4,
+                    0x45...0xc4,
                     => {},
                     0x02, 0x03, 0x04 => {
                         instruction.result_arity = try blockArity(reader);
@@ -1381,6 +1386,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                                 if (try reader.varU32() != 0) return Error.InvalidIndex;
                             },
                             11 => if (try reader.varU32() != 0) return Error.InvalidIndex,
+                            0...7 => {}, // saturating float-to-integer truncation
                             else => return Error.UnsupportedFeature,
                         }
                     },
@@ -2182,7 +2188,9 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                 0xc2 => try self.push(signExtend8To64(try self.pop64()), .i64),
                 0xc3 => try self.push(signExtend16To64(try self.pop64()), .i64),
                 0xc4 => try self.push(signExtend32To64(try self.pop64()), .i64),
+                0x5b...0x66, 0x8b...0xa6, 0xa8...0xab, 0xae...0xbf => try self.executeFloat(instruction.op),
                 0xfc => switch (instruction.immediate) {
+                    0...7 => try self.executeTruncSat(@intCast(instruction.immediate)),
                     10 => try self.executeMemoryCopy(),
                     11 => try self.executeMemoryFill(),
                     else => return self.trapWith(.unsupported_instruction),
@@ -2235,6 +2243,88 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             try self.writeMemory(address, instruction.immediate, width, value);
         }
 
+        fn popF32(self: *Self) Error!f32 {
+            return @bitCast(try self.pop32());
+        }
+
+        fn popF64(self: *Self) Error!f64 {
+            return @bitCast(try self.pop64());
+        }
+
+        fn pushF32(self: *Self, value: f32) Error!void {
+            try self.push(@as(u32, @bitCast(value)), .f32);
+        }
+
+        fn pushF64(self: *Self, value: f64) Error!void {
+            try self.push(@as(u64, @bitCast(value)), .f64);
+        }
+
+        /// Scalar f32 and f64 comparisons, arithmetic, conversions and
+        /// reinterpretations from Wasm 1.0.
+        fn executeFloat(self: *Self, op: u8) Error!void {
+            switch (op) {
+                0x5b...0x60 => {
+                    const right = try self.popF32();
+                    const left = try self.popF32();
+                    try self.push(@intFromBool(floatCompare(f32, op - 0x5b, left, right)), .i32);
+                },
+                0x61...0x66 => {
+                    const right = try self.popF64();
+                    const left = try self.popF64();
+                    try self.push(@intFromBool(floatCompare(f64, op - 0x61, left, right)), .i32);
+                },
+                0x8b...0x91 => try self.pushF32(floatUnary(f32, op - 0x8b, try self.popF32())),
+                0x92...0x98 => {
+                    const right = try self.popF32();
+                    const left = try self.popF32();
+                    try self.pushF32(floatBinary(f32, op - 0x92, left, right));
+                },
+                0x99...0x9f => try self.pushF64(floatUnary(f64, op - 0x99, try self.popF64())),
+                0xa0...0xa6 => {
+                    const right = try self.popF64();
+                    const left = try self.popF64();
+                    try self.pushF64(floatBinary(f64, op - 0xa0, left, right));
+                },
+                0xa8 => try self.push(@as(u32, @bitCast(truncToInt(i32, try self.popF32()) orelse return self.trapWith(.integer_overflow))), .i32),
+                0xa9 => try self.push(truncToInt(u32, try self.popF32()) orelse return self.trapWith(.integer_overflow), .i32),
+                0xaa => try self.push(@as(u32, @bitCast(truncToInt(i32, try self.popF64()) orelse return self.trapWith(.integer_overflow))), .i32),
+                0xab => try self.push(truncToInt(u32, try self.popF64()) orelse return self.trapWith(.integer_overflow), .i32),
+                0xae => try self.push(@as(u64, @bitCast(truncToInt(i64, try self.popF32()) orelse return self.trapWith(.integer_overflow))), .i64),
+                0xaf => try self.push(truncToInt(u64, try self.popF32()) orelse return self.trapWith(.integer_overflow), .i64),
+                0xb0 => try self.push(@as(u64, @bitCast(truncToInt(i64, try self.popF64()) orelse return self.trapWith(.integer_overflow))), .i64),
+                0xb1 => try self.push(truncToInt(u64, try self.popF64()) orelse return self.trapWith(.integer_overflow), .i64),
+                0xb2 => try self.pushF32(@floatFromInt(@as(i32, @bitCast(try self.pop32())))),
+                0xb3 => try self.pushF32(@floatFromInt(try self.pop32())),
+                0xb4 => try self.pushF32(@floatFromInt(@as(i64, @bitCast(try self.pop64())))),
+                0xb5 => try self.pushF32(@floatFromInt(try self.pop64())),
+                0xb6 => try self.pushF32(@floatCast(try self.popF64())),
+                0xb7 => try self.pushF64(@floatFromInt(@as(i32, @bitCast(try self.pop32())))),
+                0xb8 => try self.pushF64(@floatFromInt(try self.pop32())),
+                0xb9 => try self.pushF64(@floatFromInt(@as(i64, @bitCast(try self.pop64())))),
+                0xba => try self.pushF64(@floatFromInt(try self.pop64())),
+                0xbb => try self.pushF64(try self.popF32()),
+                0xbc => try self.push(try self.pop32(), .i32),
+                0xbd => try self.push(try self.pop64(), .i64),
+                0xbe => try self.push(try self.pop32(), .f32),
+                0xbf => try self.push(try self.pop64(), .f64),
+                else => return self.trapWith(.unsupported_instruction),
+            }
+        }
+
+        /// `i32.trunc_sat_f32_s` (0) through `i64.trunc_sat_f64_u` (7).
+        fn executeTruncSat(self: *Self, subopcode: u3) Error!void {
+            switch (subopcode) {
+                0 => try self.push(@as(u32, @bitCast(truncSat(i32, try self.popF32()))), .i32),
+                1 => try self.push(truncSat(u32, try self.popF32()), .i32),
+                2 => try self.push(@as(u32, @bitCast(truncSat(i32, try self.popF64()))), .i32),
+                3 => try self.push(truncSat(u32, try self.popF64()), .i32),
+                4 => try self.push(@as(u64, @bitCast(truncSat(i64, try self.popF32()))), .i64),
+                5 => try self.push(truncSat(u64, try self.popF32()), .i64),
+                6 => try self.push(@as(u64, @bitCast(truncSat(i64, try self.popF64()))), .i64),
+                7 => try self.push(truncSat(u64, try self.popF64()), .i64),
+            }
+        }
+
         fn executeSIMD(self: *Self, instruction: Instruction) Error!void {
             const subopcode = simdSubopcode(instruction);
             switch (subopcode) {
@@ -2264,17 +2354,126 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     const table = try self.pop();
                     try self.push(i8x16Swizzle(table, indices), .v128);
                 },
+                7 => { // v128.load8_splat
+                    const address = try self.pop32();
+                    try self.push(splatByte(@truncate(try self.readMemory(address, simdImmediate(instruction), 1))), .v128);
+                },
                 15 => try self.push(splatByte(@truncate(try self.pop32())), .v128),
+                16 => { // i16x8.splat
+                    const half: u16 = @truncate(try self.pop32());
+                    try self.push(splatWord(@as(u32, half) | (@as(u32, half) << 16)), .v128);
+                },
                 17 => try self.push(splatWord(try self.pop32()), .v128),
-                35, 40, 42, 44, 110, 113 => {
+                21, 22 => { // i8x16.extract_lane_s, i8x16.extract_lane_u
+                    const lane = try simdLane(instruction, 16);
+                    const value = try self.pop();
+                    const byte: u8 = @truncate(value >> (lane * 8));
+                    try self.push(if (subopcode == 21) signExtend8To32(byte) else byte, .i32);
+                },
+                23 => { // i8x16.replace_lane
+                    const lane = try simdLane(instruction, 16);
+                    const byte: u8 = @truncate(try self.pop32());
+                    const value = try self.pop();
+                    try self.push(replaceLane(value, lane * 8, 8, byte), .v128);
+                },
+                25 => { // i16x8.extract_lane_u
+                    const lane = try simdLane(instruction, 8);
+                    const value = try self.pop();
+                    try self.push(@as(u16, @truncate(value >> (lane * 16))), .i32);
+                },
+                28 => { // i32x4.replace_lane
+                    const lane = try simdLane(instruction, 4);
+                    const word = try self.pop32();
+                    const value = try self.pop();
+                    try self.push(replaceLane(value, lane * 32, 32, word), .v128);
+                },
+                31 => { // f32x4.extract_lane
+                    const lane = try simdLane(instruction, 4);
+                    const value = try self.pop();
+                    try self.push(@as(u32, @truncate(value >> (lane * 32))), .f32);
+                },
+                35, 36, 38, 40, 42, 44, 110, 113, 119, 121 => {
                     const right = try self.pop();
                     const left = try self.pop();
                     try self.push(i8x16Binary(left, right, subopcode), .v128);
                 },
-                78, 80 => {
+                77 => try self.push(~(try self.pop()), .v128), // v128.not
+                78, 79, 80, 81 => { // v128.and, v128.andnot, v128.or, v128.xor
                     const right = try self.pop();
                     const left = try self.pop();
-                    try self.push(if (subopcode == 78) left & right else left | right, .v128);
+                    try self.push(switch (subopcode) {
+                        78 => left & right,
+                        79 => left & ~right,
+                        80 => left | right,
+                        else => left ^ right,
+                    }, .v128);
+                },
+                82 => { // v128.bitselect
+                    const mask = try self.pop();
+                    const right = try self.pop();
+                    const left = try self.pop();
+                    try self.push((left & mask) | (right & ~mask), .v128);
+                },
+                83 => try self.push(@intFromBool(try self.pop() != 0), .i32), // v128.any_true
+                84 => { // v128.load8_lane
+                    const lane = try simdLane(instruction, 16);
+                    const value = try self.pop();
+                    const address = try self.pop32();
+                    const byte = try self.readMemory(address, simdImmediate(instruction), 1);
+                    try self.push(replaceLane(value, lane * 8, 8, byte), .v128);
+                },
+                88 => { // v128.store8_lane
+                    const lane = try simdLane(instruction, 16);
+                    const value = try self.pop();
+                    const address = try self.pop32();
+                    try self.writeMemory(address, simdImmediate(instruction), 1, @as(u8, @truncate(value >> (lane * 8))));
+                },
+                99 => { // i8x16.all_true
+                    const value = try self.pop();
+                    var all = true;
+                    for (0..16) |lane| {
+                        if (@as(u8, @truncate(value >> @as(u7, @intCast(lane * 8)))) == 0) all = false;
+                    }
+                    try self.push(@intFromBool(all), .i32);
+                },
+                135 => { // i16x8.extend_low_i8x16_s
+                    const value = try self.pop();
+                    var result: u128 = 0;
+                    for (0..8) |lane| {
+                        const byte: i8 = @bitCast(@as(u8, @truncate(value >> @as(u7, @intCast(lane * 8)))));
+                        const word: u16 = @bitCast(@as(i16, byte));
+                        result |= @as(u128, word) << @as(u7, @intCast(lane * 16));
+                    }
+                    try self.push(result, .v128);
+                },
+                151 => { // i16x8.min_u
+                    const right = try self.pop();
+                    const left = try self.pop();
+                    var result: u128 = 0;
+                    for (0..8) |lane| {
+                        const shift: u7 = @intCast(lane * 16);
+                        const a: u16 = @truncate(left >> shift);
+                        const b: u16 = @truncate(right >> shift);
+                        result |= @as(u128, @min(a, b)) << shift;
+                    }
+                    try self.push(result, .v128);
+                },
+                228, 229, 230 => { // f32x4.add, f32x4.sub, f32x4.mul
+                    const right = try self.pop();
+                    const left = try self.pop();
+                    var result: u128 = 0;
+                    for (0..4) |lane| {
+                        const shift: u7 = @intCast(lane * 32);
+                        const a: f32 = @bitCast(@as(u32, @truncate(left >> shift)));
+                        const b: f32 = @bitCast(@as(u32, @truncate(right >> shift)));
+                        const value: f32 = switch (subopcode) {
+                            228 => a + b,
+                            229 => a - b,
+                            else => a * b,
+                        };
+                        result |= @as(u128, @as(u32, @bitCast(value))) << shift;
+                    }
+                    try self.push(result, .v128);
                 },
                 93 => { // v128.load64_zero
                     const address = try self.pop32();
@@ -2390,6 +2589,110 @@ fn i8x16Swizzle(table: u128, indices: u128) u128 {
     return result;
 }
 
+/// eq, ne, lt, gt, le, ge in Wasm opcode order. Comparisons with NaN are false
+/// except `ne`.
+fn floatCompare(comptime T: type, index: u8, left: T, right: T) bool {
+    return switch (index) {
+        0 => left == right,
+        1 => left != right,
+        2 => left < right,
+        3 => left > right,
+        4 => left <= right,
+        else => left >= right,
+    };
+}
+
+fn FloatBits(comptime T: type) type {
+    return std.meta.Int(.unsigned, @bitSizeOf(T));
+}
+
+fn signBit(comptime T: type) FloatBits(T) {
+    return @as(FloatBits(T), 1) << (@bitSizeOf(T) - 1);
+}
+
+/// Rounds to the nearest integer, ties to even, as Wasm `nearest`.
+fn nearestEven(comptime T: type, value: T) T {
+    if (!std.math.isFinite(value) or value == 0) return value;
+    const truncated = @trunc(value);
+    if (@abs(value - truncated) == 0.5) return 2.0 * @round(value / 2.0);
+    return @round(value);
+}
+
+/// abs, neg, ceil, floor, trunc, nearest, sqrt in Wasm opcode order.
+fn floatUnary(comptime T: type, index: u8, value: T) T {
+    const Bits = FloatBits(T);
+    const bits: Bits = @bitCast(value);
+    return switch (index) {
+        0 => @bitCast(bits & ~signBit(T)),
+        1 => @bitCast(bits ^ signBit(T)),
+        2 => @ceil(value),
+        3 => @floor(value),
+        4 => @trunc(value),
+        5 => nearestEven(T, value),
+        else => @sqrt(value),
+    };
+}
+
+/// add, sub, mul, div, min, max, copysign in Wasm opcode order.
+fn floatBinary(comptime T: type, index: u8, left: T, right: T) T {
+    const Bits = FloatBits(T);
+    return switch (index) {
+        0 => left + right,
+        1 => left - right,
+        2 => left * right,
+        3 => left / right,
+        4, 5 => blk: {
+            if (std.math.isNan(left) or std.math.isNan(right)) break :blk left + right;
+            if (left == 0 and right == 0) {
+                const a: Bits = @bitCast(left);
+                const b: Bits = @bitCast(right);
+                // min prefers -0 and max prefers +0.
+                break :blk @bitCast(if (index == 4) a | b else a & b);
+            }
+            break :blk if (index == 4) @min(left, right) else @max(left, right);
+        },
+        else => blk: {
+            const a: Bits = @bitCast(left);
+            const b: Bits = @bitCast(right);
+            break :blk @bitCast((a & ~signBit(T)) | (b & signBit(T)));
+        },
+    };
+}
+
+/// Truncates toward zero, or returns null for NaN or a result out of range,
+/// which Wasm's trapping truncations reject.
+fn truncToInt(comptime I: type, value: anytype) ?I {
+    const wide: f64 = value;
+    if (std.math.isNan(wide)) return null;
+    const truncated = @trunc(wide);
+    const bits = @bitSizeOf(I);
+    const signed = @typeInfo(I).int.signedness == .signed;
+    const upper: f64 = if (signed) std.math.ldexp(@as(f64, 1), bits - 1) else std.math.ldexp(@as(f64, 1), bits);
+    const lower: f64 = if (signed) -upper else 0;
+    if (truncated < lower or truncated >= upper) return null;
+    return @intFromFloat(truncated);
+}
+
+/// Truncates toward zero, saturating at the integer range and mapping NaN to 0.
+fn truncSat(comptime I: type, value: anytype) I {
+    const wide: f64 = value;
+    if (std.math.isNan(wide)) return 0;
+    return truncToInt(I, wide) orelse if (wide < 0) std.math.minInt(I) else std.math.maxInt(I);
+}
+
+/// Returns the lane index of a SIMD lane instruction, or an error when it is
+/// out of range for `lanes`.
+fn simdLane(instruction: Instruction, lanes: u32) Error!u7 {
+    if (instruction.immediate2 >= lanes) return Error.InvalidIndex;
+    return @intCast(instruction.immediate2);
+}
+
+fn replaceLane(value: u128, shift: u7, comptime bits: u8, lane: anytype) u128 {
+    const Lane = std.meta.Int(.unsigned, bits);
+    const mask = @as(u128, std.math.maxInt(Lane)) << shift;
+    return (value & ~mask) | (@as(u128, @as(Lane, @truncate(lane))) << shift);
+}
+
 fn splatByte(byte: u8) u128 {
     var result: u128 = 0;
     for (0..16) |lane| result |= @as(u128, byte) << @as(u7, @intCast(lane * 8));
@@ -2410,11 +2713,15 @@ fn i8x16Binary(left: u128, right: u128, subopcode: u32) u128 {
         const b: u8 = @truncate(right >> shift);
         const byte: u8 = switch (subopcode) {
             35 => if (a == b) 255 else 0,
+            36 => if (a != b) 255 else 0,
+            38 => if (a < b) 255 else 0,
             42 => if (a <= b) 255 else 0,
             40 => if (a > b) 255 else 0,
             44 => if (a >= b) 255 else 0,
             110 => a +% b,
             113 => a -% b,
+            119 => @min(a, b),
+            121 => @max(a, b),
             else => unreachable,
         };
         result |= @as(u128, byte) << shift;
@@ -2577,6 +2884,18 @@ pub fn opcodeName(op: u8) []const u8 {
         0x58 => "i64.le_u",
         0x59 => "i64.ge_s",
         0x5a => "i64.ge_u",
+        0x5b => "f32.eq",
+        0x5c => "f32.ne",
+        0x5d => "f32.lt",
+        0x5e => "f32.gt",
+        0x5f => "f32.le",
+        0x60 => "f32.ge",
+        0x61 => "f64.eq",
+        0x62 => "f64.ne",
+        0x63 => "f64.lt",
+        0x64 => "f64.gt",
+        0x65 => "f64.le",
+        0x66 => "f64.ge",
         0x67 => "i32.clz",
         0x68 => "i32.ctz",
         0x69 => "i32.popcnt",
@@ -2613,9 +2932,59 @@ pub fn opcodeName(op: u8) []const u8 {
         0x88 => "i64.shr_u",
         0x89 => "i64.rotl",
         0x8a => "i64.rotr",
+        0x8b => "f32.abs",
+        0x8c => "f32.neg",
+        0x8d => "f32.ceil",
+        0x8e => "f32.floor",
+        0x8f => "f32.trunc",
+        0x90 => "f32.nearest",
+        0x91 => "f32.sqrt",
+        0x92 => "f32.add",
+        0x93 => "f32.sub",
+        0x94 => "f32.mul",
+        0x95 => "f32.div",
+        0x96 => "f32.min",
+        0x97 => "f32.max",
+        0x98 => "f32.copysign",
+        0x99 => "f64.abs",
+        0x9a => "f64.neg",
+        0x9b => "f64.ceil",
+        0x9c => "f64.floor",
+        0x9d => "f64.trunc",
+        0x9e => "f64.nearest",
+        0x9f => "f64.sqrt",
+        0xa0 => "f64.add",
+        0xa1 => "f64.sub",
+        0xa2 => "f64.mul",
+        0xa3 => "f64.div",
+        0xa4 => "f64.min",
+        0xa5 => "f64.max",
+        0xa6 => "f64.copysign",
         0xa7 => "i32.wrap_i64",
+        0xa8 => "i32.trunc_f32_s",
+        0xa9 => "i32.trunc_f32_u",
+        0xaa => "i32.trunc_f64_s",
+        0xab => "i32.trunc_f64_u",
         0xac => "i64.extend_i32_s",
         0xad => "i64.extend_i32_u",
+        0xae => "i64.trunc_f32_s",
+        0xaf => "i64.trunc_f32_u",
+        0xb0 => "i64.trunc_f64_s",
+        0xb1 => "i64.trunc_f64_u",
+        0xb2 => "f32.convert_i32_s",
+        0xb3 => "f32.convert_i32_u",
+        0xb4 => "f32.convert_i64_s",
+        0xb5 => "f32.convert_i64_u",
+        0xb6 => "f32.demote_f64",
+        0xb7 => "f64.convert_i32_s",
+        0xb8 => "f64.convert_i32_u",
+        0xb9 => "f64.convert_i64_s",
+        0xba => "f64.convert_i64_u",
+        0xbb => "f64.promote_f32",
+        0xbc => "i32.reinterpret_f32",
+        0xbd => "i64.reinterpret_f64",
+        0xbe => "f32.reinterpret_i32",
+        0xbf => "f64.reinterpret_i64",
         0xc0 => "i32.extend8_s",
         0xc1 => "i32.extend16_s",
         0xc2 => "i64.extend8_s",
@@ -2627,6 +2996,14 @@ pub fn opcodeName(op: u8) []const u8 {
 
 pub fn instructionName(instruction: Instruction) []const u8 {
     if (instruction.op == 0xfc) return switch (instruction.immediate) {
+        0 => "i32.trunc_sat_f32_s",
+        1 => "i32.trunc_sat_f32_u",
+        2 => "i32.trunc_sat_f64_s",
+        3 => "i32.trunc_sat_f64_u",
+        4 => "i64.trunc_sat_f32_s",
+        5 => "i64.trunc_sat_f32_u",
+        6 => "i64.trunc_sat_f64_s",
+        7 => "i64.trunc_sat_f64_u",
         10 => "memory.copy",
         11 => "memory.fill",
         else => "unsupported",
@@ -2637,21 +3014,46 @@ pub fn instructionName(instruction: Instruction) []const u8 {
         12 => "v128.const",
         13 => "i8x16.shuffle",
         14 => "i8x16.swizzle",
+        7 => "v128.load8_splat",
         15 => "i8x16.splat",
+        16 => "i16x8.splat",
         17 => "i32x4.splat",
+        21 => "i8x16.extract_lane_s",
+        22 => "i8x16.extract_lane_u",
+        23 => "i8x16.replace_lane",
+        25 => "i16x8.extract_lane_u",
+        28 => "i32x4.replace_lane",
+        31 => "f32x4.extract_lane",
         35 => "i8x16.eq",
+        36 => "i8x16.ne",
+        38 => "i8x16.lt_u",
         42 => "i8x16.le_u",
         40 => "i8x16.gt_u",
         44 => "i8x16.ge_u",
+        77 => "v128.not",
         78 => "v128.and",
+        79 => "v128.andnot",
         80 => "v128.or",
+        81 => "v128.xor",
+        82 => "v128.bitselect",
+        83 => "v128.any_true",
+        84 => "v128.load8_lane",
+        88 => "v128.store8_lane",
         93 => "v128.load64_zero",
+        99 => "i8x16.all_true",
         100 => "i8x16.bitmask",
         110 => "i8x16.add",
         113 => "i8x16.sub",
+        119 => "i8x16.min_u",
+        121 => "i8x16.max_u",
+        135 => "i16x8.extend_low_i8x16_s",
         141 => "i16x8.shr_u",
+        151 => "i16x8.min_u",
         171 => "i32x4.shl",
         173 => "i32x4.shr_u",
+        228 => "f32x4.add",
+        229 => "f32x4.sub",
+        230 => "f32x4.mul",
         else => "simd.unsupported",
     };
     return opcodeName(instruction.op);
