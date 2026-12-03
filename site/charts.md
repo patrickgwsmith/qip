@@ -86,7 +86,7 @@ example can smooth the series without changing the chart layout.
 <copy-code>
 
 ```sh
-cat series.csv | npx @qip.dev/qipx qip.dev run \
+cat series.csv | npx qipdo qip.dev \
   text/csv/time-series-csv-to-svg-polylines.wasm -u x_axis_tick_year_interval=1 \
   > chart.svg
 ```
@@ -140,7 +140,7 @@ cat series.csv | npx @qip.dev/qipx qip.dev run \
 <copy-code>
 
 ```sh
-cat series.csv | npx @qip.dev/qipx qip.dev run \
+cat series.csv | npx qipdo qip.dev \
   text/csv/time-series-csv-to-svg-polylines.wasm -u x_axis_tick_year_interval=1 \
   image/svg+xml/svg-polylines-add-mean-lines.wasm \
   image/svg+xml/svg-polylines-exponential-moving-average.wasm -u window_size=3 \
@@ -222,7 +222,7 @@ FY2027Q1,$81.615B
 <copy-code>
 
 ```sh
-cat quarters.csv | npx @qip.dev/qipx qip.dev run \
+cat quarters.csv | npx qipdo qip.dev \
   text/csv/fiscal-quarter-csv-to-svg-bars.wasm \
   image/svg+xml/svg-bars-add-y-axis.wasm \
   image/svg+xml/svg-bars-add-quarter-x-axis.wasm \

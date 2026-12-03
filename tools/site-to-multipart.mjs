@@ -3,7 +3,7 @@
 // application/wasm/qip-router-get.wasm reads:
 //
 //   node tools/site-to-multipart.mjs site > site.multipart
-//   qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm
+//   qipdo -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm
 //
 // One part per file, named by its path from the site root with a leading `/`.
 // Symlinks are followed. Under `_components`, every `.wasm` file is written,

@@ -9,7 +9,7 @@ Zig interpreter that qipdb uses, and returns a plain-text report in the
 ```sh
 make -j application/wasm/qipok.wasm
 
-npx qipx run \
+npx qipdo \
   -F component=@text/luhn.wasm \
   -F suite=@compliance/luhn.comply.wasm \
   application/wasm/qipok.wasm
@@ -40,7 +40,7 @@ actual output, as `qip comply` does.
 | `instruction_budget` | 100,000,000 | Most instructions for one implementation render, one uniform setter, or the oracle's work between two bridge calls. |
 
 ```sh
-npx qipx run \
+npx qipdo \
   -F component=@text/currency-format-en-us.wasm \
   -F suite=@compliance/currency-format-en-us.comply.wasm \
   application/wasm/qipok.wasm -u seed=42

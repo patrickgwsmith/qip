@@ -2,7 +2,7 @@
 
 # Audio content components
 
-These components accept an `audio/*` MIME type. Download a `.wasm` file and run it with [`qipx run`](/docs/qipx), or use the [recipe finder](/recipes) to connect compatible inputs and outputs.
+These components accept an `audio/*` MIME type. Download a `.wasm` file and run it with [`qipdo`](/docs/cli#qipdo), or use the [recipe finder](/recipes) to connect compatible inputs and outputs.
 
 ## WAV (`audio/wav`)
 

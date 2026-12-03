@@ -103,7 +103,7 @@ FY2027Q2,$96.221B
 <copy-code>
 
 ```sh
-cat NVDA.csv | npx @qip.dev/qipx qip.dev run \
+cat NVDA.csv | npx qipdo qip.dev \
   text/csv/fiscal-quarter-csv-to-svg-bars.wasm \
   image/svg+xml/svg-bars-add-y-axis.wasm \
   image/svg+xml/svg-bars-add-quarter-x-axis.wasm \

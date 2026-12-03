@@ -178,7 +178,7 @@ outputs the document's exact bytes, so it can sit in a pipeline:
 
 ```sh
 printf '{"schema": {"type": "array", "items": {"type": "integer"}}, "instance": [1, 2, 3]}' \
-  | npx @qip.dev/qipx qip.dev run application/json/json-schema-2020-12-must-be-valid.wasm
+  | npx qipdo qip.dev application/json/json-schema-2020-12-must-be-valid.wasm
 ```
 
 To reuse a schema, compile it once. The compiler takes the same envelope
@@ -187,12 +187,12 @@ fails because `"x"` isn't an integer:
 
 ```sh
 printf '{"schema": {"type": "array", "items": {"type": "integer"}}}' \
-  | npx @qip.dev/qipx qip.dev run -o ints.wasm application/json/json-schema-to-wasm.wasm
-printf '[1, 2, 3]' | npx @qip.dev/qipx run ints.wasm
-printf '[1, "x"]' | npx @qip.dev/qipx run ints.wasm
+  | npx qipdo qip.dev -o ints.wasm application/json/json-schema-to-wasm.wasm
+printf '[1, 2, 3]' | npx qipdo ints.wasm
+printf '[1, "x"]' | npx qipdo ints.wasm
 ```
 
-qipx downloads each component from qip.dev the first time and saves it at
+qipdo downloads each component from qip.dev the first time and saves it at
 the same path, such as `application/json/json-schema-to-wasm.wasm`. The
 compiled `ints.wasm` is a local file, so those two commands need no host.
 

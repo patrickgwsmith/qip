@@ -103,7 +103,7 @@ FY2026Q4,$114.477B
 <copy-code>
 
 ```sh
-cat AAPL.csv | npx @qip.dev/qipx qip.dev run \
+cat AAPL.csv | npx qipdo qip.dev \
   text/csv/fiscal-quarter-csv-to-svg-bars.wasm \
   image/svg+xml/svg-bars-add-y-axis.wasm \
   image/svg+xml/svg-bars-add-quarter-x-axis.wasm \

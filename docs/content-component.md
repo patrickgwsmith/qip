@@ -295,7 +295,7 @@ Use Content when one call finishes the job. For example, this pipeline renders
 Markdown and wraps the HTML:
 
 ```sh
-npx @qip.dev/qipx qip.dev run text/markdown/commonmark.0.31.2.wasm \
+npx qipdo qip.dev text/markdown/commonmark.0.31.2.wasm \
   text/html/html-page-wrap.wasm < page.md
 ```
 

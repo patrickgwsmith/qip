@@ -11,7 +11,7 @@ result needs no host runtime beyond the one running this component.
 make -j application/wasm/qip-router-get.wasm
 
 node tools/site-to-multipart.mjs site > site.multipart
-qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm
+qipdo -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get.wasm
 ```
 
 The output is `message/http`: the status line, headers, a blank line and the
@@ -30,7 +30,7 @@ There are three components, all taking the same request:
 writes, byte for byte:
 
 ```sh
-qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get-body.wasm > router.html
+qipdo -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-get-body.wasm > router.html
 ```
 
 The request has two multipart fields:
@@ -55,7 +55,7 @@ The request has two multipart fields:
 
 The site is nested as one field rather than spread across the request, so a
 site file can never collide with `:path`, and the outer body keeps QIP's usual
-`uuid-` boundary while the site keeps its own. Because `qipx` reads a field from
+`uuid-` boundary while the site keeps its own. Because `qipdo` reads a field from
 stdin, the site can also be piped in: `-F site=@- -F :path=/docs/router`.
 
 ## HEAD
@@ -67,7 +67,7 @@ gives the length of the body a GET would send.
 
 ```sh
 make -j application/wasm/qip-router-head.wasm
-qipx run -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-head.wasm
+qipdo -F site=@site.multipart -F :path=/docs/router application/wasm/qip-router-head.wasm
 ```
 
 As with HTTP HEAD, the body is still built to find its length and final
@@ -85,7 +85,7 @@ holds the router. They differ only in what they output.
 
 ```sh
 make -j application/wasm/qip-router-warc.wasm
-qipx run application/wasm/qip-router-warc.wasm -F site=@site.multipart > site.warc
+qipdo application/wasm/qip-router-warc.wasm -F site=@site.multipart > site.warc
 ```
 
 It writes one response record per route, component and element, in the same
@@ -122,8 +122,8 @@ adds view-source pages to the site multipart before it is routed:
 
 ```sh
 node tools/site-to-multipart.mjs site |
-  qipx run multipart/form-data/site-multipart-add-view-source.wasm > site.multipart
-qipx run -F site=@site.multipart -F :path=/view-source application/wasm/qip-router-get.wasm
+  qipdo multipart/form-data/site-multipart-add-view-source.wasm > site.multipart
+qipdo -F site=@site.multipart -F :path=/view-source application/wasm/qip-router-get.wasm
 ```
 
 It keeps every part and appends, with the same boundary:

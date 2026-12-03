@@ -250,14 +250,14 @@ Do not use it for photos, gradients, shadows, or anti-aliased illustrations.
 Palette reduction turns those details into many stepped regions; the SVG can
 be larger than the raster source or be rejected by the component limit.
 
-## Run with Node.js and qipx
+## Run with Node.js and qipdo
 
-[`qipx`](/docs/qipx) is the Node.js Content-component host. For a PNG, it
+[`qipdo`](/docs/cli#qipdo) runs Content-component pipelines in Node.js. For a PNG, it
 downloads missing components from `qip.dev` once, validates them, and then runs
 the decoder and vectorizer as one local pipeline:
 
 ```bash
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-vectorize-to-svg.wasm \
   -u colors=6 -u alpha_threshold=128 \
@@ -266,7 +266,7 @@ npx @qip.dev/qipx qip.dev run \
 
 Replace the PNG decoder with the JPEG, WebP, or AVIF KTX2 decoder for those
 formats. A canonical RGBA8 sRGB KTX2 can start at the vectorizer stage. Use
-Node.js 22 or later for qipx.
+Node.js 22 or later for qipdo.
 
 ## Component
 

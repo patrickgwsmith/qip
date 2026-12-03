@@ -154,7 +154,7 @@ declares and emits the RGBA8 sRGB profile, and the WebP encoder accepts any
 `image/ktx2`:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-webp-lossy.wasm \
@@ -184,7 +184,7 @@ An invalid recipe, refused by rule 4 because the resizer emits RGBA8 into a
 component that declares linear float:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm \
   image/ktx2/ktx2-rgba32float-look-warm-fade.wasm \

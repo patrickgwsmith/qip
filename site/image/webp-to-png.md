@@ -270,23 +270,23 @@ encoder do not keep their fixed Wasm memory attached to the page.
 
 ```bash
 # WebP to PNG (via KTX2)
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/webp/webp-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm \
   < input.webp > output.png
 
 # WebP to KTX2
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/webp/webp-to-ktx2-r8g8b8a8-srgb.wasm \
   < input.webp > output.ktx2
 
 # WebP to BMP
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/webp/webp-to-bmp-b8g8r8a8-srgb.wasm \
   < input.webp > output.bmp
 
 # WebP to PNG (via BMP)
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/webp/webp-to-bmp-b8g8r8a8-srgb.wasm \
   image/bmp/bmp-to-png.wasm \
   < input.webp > output.png

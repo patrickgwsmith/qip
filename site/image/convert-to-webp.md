@@ -446,7 +446,7 @@ BMP encoders:
 ```bash
 # JPEG to opaque lossy WebP (via KTX2); use png-to-ktx2, avif-to-ktx2,
 # or webp-to-ktx2 for other formats
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/jpeg/jpeg-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-webp-lossy-opaque.wasm \
   -u quality=95 -u method=4 -u sharp_yuv=1 -u low_memory=1 \
@@ -454,21 +454,21 @@ npx @qip.dev/qipx qip.dev run \
   < input.jpg > output.webp
 
 # PNG to lossy WebP with alpha
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-webp-lossy.wasm \
   -u quality=95 -u method=4 -u sharp_yuv=1 -u low_memory=1 \
   < input.png > output.webp
 
 # PNG to lossless WebP
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-webp-lossless.wasm \
   -u level=6 \
   < input.png > output.webp
 
 # BMP to opaque lossy WebP
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/bmp/bmp-b8g8r8a8-srgb-to-webp-lossy-opaque.wasm \
   -u quality=95 -u background_color_rgb=0xffffff \
   < input.bmp > output.webp

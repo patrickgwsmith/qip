@@ -64,4 +64,4 @@ Each Markdown page also keeps its source at its `.md` path, such as `/blog/hello
 
 ## When not to use it
 
-QIP Router is for sites made of files. Use [`qipx run`](/docs/qipx) to transform bytes with no URLs involved. QIP Router has no server-side rendering per request, database, or client-side framework. The output is static files, which you can enhance with custom elements in `_elements/`.
+QIP Router is for sites made of files. Use [`qipdo`](/docs/cli#qipdo) to transform bytes with no URLs involved. QIP Router has no server-side rendering per request, database, or client-side framework. The output is static files, which you can enhance with custom elements in `_elements/`.

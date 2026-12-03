@@ -109,7 +109,7 @@ renderer reuses right-side feedback lanes to keep cyclic graphs compact.
 ## CLI
 
 ```sh
-printf 'graph TD\n  Request --> Response\n' | npx @qip.dev/qipx qip.dev run text/vnd.mermaid/mermaid-to-unicode-html.wasm > graph.html
+printf 'graph TD\n  Request --> Response\n' | npx qipdo qip.dev text/vnd.mermaid/mermaid-to-unicode-html.wasm > graph.html
 ```
 
 ## JavaScript

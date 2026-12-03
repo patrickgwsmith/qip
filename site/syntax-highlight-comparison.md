@@ -250,10 +250,10 @@ try {
 
 <p><a href="/text/javascript/js-syntax-highlight-html.wasm" download>Download <code>js-syntax-highlight-html.wasm</code> (<qip-content-size src="/text/javascript/js-syntax-highlight-html.wasm"></qip-content-size>)</a></p>
 
-## Run in qipx cli
+## Run with the qipdo CLI
 
 ```sh
-npx @qip.dev/qipx qip.dev run -i input.js \
+npx qipdo qip.dev -i input.js \
   text/javascript/js-syntax-highlight-html.wasm \
   -o highlighted.html
 ```

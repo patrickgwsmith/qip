@@ -521,6 +521,6 @@ npx qip-router dev -C ./site --wasm-checks ../shared-wasm-checks
 
 ## When Not To Use The Router
 
-Do not use the router for ad hoc byte processing. Use [`qipx run`](/docs/qipx) when you have a direct input-to-output Content component pipeline and no request paths.
+Do not use the router for ad hoc byte processing. Use [`qipdo`](/docs/cli#qipdo) when you have a direct input-to-output Content component pipeline and no request paths.
 
 Do not use content recipes for site-wide checks such as broken-link validation. Use `application/warc` recipes because they can see the routed archive as a whole.

@@ -223,10 +223,10 @@ hashes and in the `integrity` field of import maps.
 ## CLI equivalent
 
 ```bash
-npx @qip.dev/qipx qip.dev run bytes/bytes-to-sri-sha384.wasm < script.js
+npx qipdo qip.dev bytes/bytes-to-sri-sha384.wasm < script.js
 ```
 
-qipx downloads the component from qip.dev and saves it at
+qipdo downloads the component from qip.dev and saves it at
 `bytes/bytes-to-sri-sha384.wasm`. Each component reads up to 16 MiB of any bytes and writes the integrity value
 as text with no trailing newline, such as
 `sha384-ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn` for

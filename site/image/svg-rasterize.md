@@ -384,12 +384,12 @@ uniform for `currentColor` instead of the CSS `color` property, ignore the
 stroke with round caps and joins. Group `opacity` is applied to each child
 separately, so overlapping children show through each other.
 
-## Run with Node.js and qipx
+## Run with Node.js and qipdo
 
-[`qipx`](/docs/qipx) runs the same components locally:
+[`qipdo`](/docs/cli#qipdo) runs the same components locally:
 
 ```bash
-npx @qip.dev/qipx qip.dev run -i drawing.svg \
+npx qipdo qip.dev -i drawing.svg \
   -F 'regular=@InterDisplay-Regular.ttf;type=font/ttf' \
   -F 'bold=@InterDisplay-Bold.ttf;type=font/ttf' \
   image/svg+xml/svg-rasterize-skia-with-fonts-to-ktx2-r8g8b8a8-srgb.wasm \

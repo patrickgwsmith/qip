@@ -103,7 +103,7 @@ FY2026Q3,$127.577B
 <copy-code>
 
 ```sh
-cat GOOG.csv | npx @qip.dev/qipx qip.dev run \
+cat GOOG.csv | npx qipdo qip.dev \
   text/csv/fiscal-quarter-csv-to-svg-bars.wasm \
   image/svg+xml/svg-bars-add-y-axis.wasm \
   image/svg+xml/svg-bars-add-quarter-x-axis.wasm \

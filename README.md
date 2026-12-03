@@ -29,11 +29,11 @@ npm install --global @qip.dev/qipx
 
 ## Try It
 
-Let's start by running `rgb-to-hex.wasm`. qipx downloads the component from qip.dev and saves it locally at `text/rgb-to-hex.wasm`:
+Let's start by running `rgb-to-hex.wasm`. qipdo downloads the component from qip.dev and saves it locally at `text/rgb-to-hex.wasm`:
 
 ```sh
 printf 'rgb(101, 79, 240)' \
-  | npx @qip.dev/qipx qip.dev run text/rgb-to-hex.wasm
+  | npx qipdo qip.dev text/rgb-to-hex.wasm
 ```
 
 It prints `#654ff0`.
@@ -71,7 +71,7 @@ Multiple components run left to right like a unix pipeline:
 
 ```sh
 printf 'qip + wasm\n' \
-  | npx @qip.dev/qipx qip.dev run \
+  | npx qipdo qip.dev \
       bytes/zlib-compress.wasm \
       bytes/base64-encode.wasm
 ```
@@ -139,55 +139,55 @@ You can pipe the results of other CLI tools to stdin, pass one raw file with
 `-F` file parts for `multipart/related`. You can also
 chain multiple QIP components together like unix tools.
 
-Put one or more HTTPS hosts before `run`, `dry run`, `bench`, or `comply` to
+Put one or more HTTPS hosts before the first component to
 load a missing component by its relative path:
 
 ```bash
 printf '# Hello\n' \
-  | qipx qip.dev run text/markdown/gfm-commonmark.0.31.2.wasm
+  | qipdo qip.dev text/markdown/gfm-commonmark.0.31.2.wasm
 ```
 
-`qipx` uses local components when available. Otherwise, it downloads them over HTTPS and saves them at the same local file path for later runs. There's no special protocol or discovery mechanism: it’s just a GET.
+`qipdo` uses local components when available. Otherwise, it downloads them over HTTPS and saves them at the same local file path for later runs. There's no special protocol or discovery mechanism: it’s just a GET.
 
 ```bash
-npm install --global @qip.dev/qipx
+npm install --global qipdo
 
 # Convert purple from rgb to hex
-echo "rgb(101, 79, 240)" | qipx run text/rgb-to-hex.wasm
+echo "rgb(101, 79, 240)" | qipdo text/rgb-to-hex.wasm
 # #654ff0
 
 # Normalize phone number
-echo "+1 (212) 555-0100" | qipx run text/e164.wasm
+echo "+1 (212) 555-0100" | qipdo text/e164.wasm
 # +12125550100
 
 # Expand emoji shortcodes
-echo "Run :rocket: WebAssembly components identically on any computer :sparkles:" | qipx run text/shortcode-to-emoji.wasm
+echo "Run :rocket: WebAssembly components identically on any computer :sparkles:" | qipdo text/shortcode-to-emoji.wasm
 # Run 🚀 WebAssembly components identically on any computer ✨
 
 # Create zlib bytes (dynamic Huffman, shown as base64)
-echo "qip + wasm" | qipx run bytes/zlib-compress-dynamic-huffman.wasm bytes/base64-encode.wasm
+echo "qip + wasm" | qipdo bytes/zlib-compress-dynamic-huffman.wasm bytes/base64-encode.wasm
 # eAEFwKENAAAMArBX8LtqcmIJBMH7VEcMsv4CEnkDbg==
 
 # Round-trip zlib back to original text
-echo "qip + wasm" | qipx run bytes/zlib-compress-dynamic-huffman.wasm bytes/zlib-decompress.wasm
+echo "qip + wasm" | qipdo bytes/zlib-compress-dynamic-huffman.wasm bytes/zlib-decompress.wasm
 # qip + wasm
 
 # Create gzip bytes that any gunzip reads
-echo "qip + wasm" | qipx run bytes/gzip-compress.wasm | gunzip
+echo "qip + wasm" | qipdo bytes/gzip-compress.wasm | gunzip
 # qip + wasm
 
 # Create BGZF for tabix and samtools (also gunzip-compatible)
-qipx run -i regions.bed bytes/bgzf-compress.wasm > regions.bed.gz
+qipdo -i regions.bed bytes/bgzf-compress.wasm > regions.bed.gz
 
 # Create Zstandard bytes that any zstd reads
-echo "qip + wasm" | qipx run bytes/zstd-compress.wasm | zstd -dc
+echo "qip + wasm" | qipdo bytes/zstd-compress.wasm | zstd -dc
 # qip + wasm
 
 # Load Hacker News, extract all links
-curl -s https://news.ycombinator.com | qipx run text/html/html-link-extractor.wasm
+curl -s https://news.ycombinator.com | qipdo text/html/html-link-extractor.wasm
 
 # Render QIP logo to ICO
-qipx run -i qip-logo.svg \
+qipdo -i qip-logo.svg \
   image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-double.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-favicon.wasm \
@@ -195,7 +195,7 @@ qipx run -i qip-logo.svg \
 
 # Render Switzerland flag SVG to ICO
 echo '<svg width="32" height="32"><rect width="32" height="32" fill="#d52b1e" /><rect x="13" y="6" width="6" height="20" fill="#ffffff" /><rect x="6" y="13" width="20" height="6" fill="#ffffff" /></svg>' \
-  | qipx run \
+  | qipdo \
       image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm \
       image/ktx2/ktx2-r8g8b8a8-srgb-to-favicon.wasm \
   > switzerland-flag.ico
@@ -293,13 +293,13 @@ zig build-exe e164.zig \
   -femit-bin=e164.wasm
 ```
 
-#### 3. Run it with `qipx`
+#### 3. Run it with `qipdo`
 
 ```bash
-echo "+1 (212) 555-0100" | qipx run e164.wasm
+echo "+1 (212) 555-0100" | qipdo e164.wasm
 # +12125550100
 
-echo "  1212-555-0100  " | qipx run e164.wasm
+echo "  1212-555-0100  " | qipdo e164.wasm
 # +12125550100
 ```
 
@@ -421,13 +421,13 @@ zig cc trim.c \
   -o trim.wasm
 ```
 
-#### 3. Run it with `qipx`
+#### 3. Run it with `qipdo`
 
 ```bash
-echo "   hello world   " | qipx run trim.wasm
+echo "   hello world   " | qipdo trim.wasm
 # hello world
 
-printf "\t  line one  \n" | qipx run trim.wasm
+printf "\t  line one  \n" | qipdo trim.wasm
 # line one
 ```
 
@@ -514,7 +514,7 @@ Build static tar from the site:
 
 ```bash
 npx qip-router warc -C ./docs \
-  | qipx run application/warc/warc-to-static-tar-no-trailing-slash.wasm \
+  | qipdo application/warc/warc-to-static-tar-no-trailing-slash.wasm \
   > site.tar
 
 tar -tf site.tar

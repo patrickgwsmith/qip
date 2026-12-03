@@ -2,7 +2,7 @@
 
 # Text content components
 
-These components validate, transform, inspect, or render text. Some components declare a `text/*` MIME type. Other components use the UTF-8 encoding contract without a more specific MIME type. Download a `.wasm` file and run it with [`qipx run`](/docs/qipx), or combine compatible inputs and outputs with the [recipe finder](/recipes).
+These components validate, transform, inspect, or render text. Some components declare a `text/*` MIME type. Other components use the UTF-8 encoding contract without a more specific MIME type. Download a `.wasm` file and run it with [`qipdo`](/docs/cli#qipdo), or combine compatible inputs and outputs with the [recipe finder](/recipes).
 
 ## Markdown (`text/markdown`)
 

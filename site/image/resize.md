@@ -517,7 +517,7 @@ preserved. JPEG output replaces transparency with white.
 Resize a JPEG to fit within 1200 × 800 pixels, then encode it as lossy WebP:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/jpeg/jpeg-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm \
   -u width=1200 -u height=800 \

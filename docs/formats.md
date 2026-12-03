@@ -104,7 +104,7 @@ An 8-bit pipeline. The PNG decoder emits `image/ktx2`, the resizer declares
 and emits the RGBA8 sRGB profile, and the WebP encoder accepts any `image/ktx2`:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-webp-lossy.wasm \
@@ -115,7 +115,7 @@ A float pipeline. The two converters move between profiles, and the look
 component declares linear BT.709 RGBA32F on both sides:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.wasm \
   image/ktx2/ktx2-rgba32float-look-warm-fade.wasm \
@@ -129,7 +129,7 @@ component, which needs RGBA32F. Both media types are `image/ktx2`, so only
 the parameters reveal the mistake:
 
 ```sh
-npx @qip.dev/qipx qip.dev run \
+npx qipdo qip.dev \
   image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm \
   image/ktx2/ktx2-rgba32float-look-warm-fade.wasm \

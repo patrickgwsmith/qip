@@ -151,14 +151,14 @@ Export the site as one WARC archive, check its links, and convert it to static f
 
 ```sh
 npx qip-router warc -C ./my-site \
-  | npx @qip.dev/qipx qip.dev run \
+  | npx qipdo qip.dev \
       application/warc/warc-check-broken-links.wasm \
       application/warc/warc-to-static-tar-no-trailing-slash.wasm \
   > site.tar
 mkdir -p dist && tar -xf site.tar -C dist
 ```
 
-`qipx` downloads each component from qip.dev on first use and saves it under `application/warc/`. If a page links to a path that doesn't exist, the link check fails and the command exits with an error, so a broken site never reaches `site.tar`. The error gives the archive offset of the first broken link and a mode: 0 for a missing page, 1 for a page that returns an error status, 2 for a missing `#fragment`, and 3 for a link that can't resolve to a path on the site.
+`qipdo` downloads each component from qip.dev on first use and saves it under `application/warc/`. If a page links to a path that doesn't exist, the link check fails and the command exits with an error, so a broken site never reaches `site.tar`. The error gives the archive offset of the first broken link and a mode: 0 for a missing page, 1 for a page that returns an error status, 2 for a missing `#fragment`, and 3 for a link that can't resolve to a path on the site.
 
 `dist/` contains `index.html`, `blog.html`, `blog/hello-world.html`, `styles.css`, and a `_redirects` file for your redirects. Upload it to any static host that serves `/blog` from `blog.html`, such as Cloudflare Pages or Netlify.
 
