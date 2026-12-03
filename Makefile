@@ -739,6 +739,7 @@ application/warc/warc-apply-main-layout.wasm: recipes/application/warc/20-apply-
 	cp $< $@
 
 application/warc/warc-check-broken-links.wasm: ZIG_WASM_MAX_MEMORY = 167772160
+application/warc/warc-check-csp.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 application/warc/warc-counts.wasm: ZIG_WASM_MAX_MEMORY = 142606336
 application/warc/warc-extract-broken-links.wasm: ZIG_WASM_MAX_MEMORY = 335544320
 text/html/x-post-from-html.wasm: ZIG_WASM_MAX_MEMORY = 5242880
@@ -1659,6 +1660,7 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/warc-connect-search-params-comply.mjs
 	node --test test/warc-text-uri-list-to-redirect.mjs
 	node --test test/warc-check-broken-links.mjs
+	node --test test/warc-check-csp.mjs
 	node --test test/qip-wasm-checks.mjs
 	node --test test/trace-with.mjs
 	node --test test/qip-wasm-policy.mjs
