@@ -1,9 +1,15 @@
-// Fast bounded QIP Content component interpreter written in Odin.
+// Fast bounded QIP Content component & pipeline interpreter written in Odin.
 //
-// Drop-in counterpart to `qip-content-interpreter.wasm`: accepts the same
-// `multipart/form-data` request (`component`, optional `input`, optional
-// `uniforms[key]`) and `instruction_budget` uniform, enforces the same QIP
-// Content contract and limits, and returns the target's raw output bytes as
+// Drop-in counterpart to `qip-content-interpreter.wasm` with multi-component
+// recipe/pipeline support: accepts `multipart/form-data` with optional `input`
+// and either:
+// - Single-component mode: one `component` part and optional `uniforms[<key>]`
+//   parts (in any order).
+// - Indexed pipeline mode: `components[0]`, `components[1]`, ... in strict
+//   ascending contiguous order (1..32 steps) and optional `uniforms[<n>][<key>]`
+//   parts targeting an existing component index `<n>`.
+// Also accepts the outer `instruction_budget` uniform, enforces the QIP Content
+// and Recipe contracts, and returns the final target's raw output bytes as
 // `application/octet-stream`.
 //
 // Designed for execution speed rather than step debugging:
@@ -16,10 +22,13 @@
 //   with a fixed-offset parallel high-word array touched only by `v128` ops,
 //   giving zero-copy in-place call frames and native 32-bit `i32` stack ops.
 // - Keeps cold paths (`exec_float`, `exec_simd`, `exec_trunc_sat`, bulk memory,
-//   `decode_function`) out of line via `#force_no_inline` so the hot dispatch
-//   loop stays small, register-resident, and fast to compile in wazero and V8.
-// - Tracks dirty 64 KiB pages so fresh instances zero nothing and reused
-//   instances zero only pages actually written by the previous render.
+//   `decode_function`, `run_pipeline`) out of line via `#force_no_inline` so
+//   the hot dispatch loop stays small, register-resident, and fast to compile
+//   in wazero and V8, with zero slowdown for the single-component path.
+// - Shares the single 192 MiB target memory across all pipeline steps: moves
+//   each step's output directly into the next step's input buffer in place,
+//   clears only dirty 64 KiB pages outside that range, and applies the next
+//   step's data segments, keeping peak memory identical to single-component runs.
 package qip_content_interpreter_odin
 
 import "base:intrinsics"
@@ -37,8 +46,11 @@ WASM_PAGE_BYTES         :: 65536
 MAX_TARGET_MEMORY_PAGES :: MAX_TARGET_MEMORY_BYTES / WASM_PAGE_BYTES
 
 DEFAULT_INSTRUCTION_BUDGET :: 1_000_000
-MAX_INSTRUCTION_BUDGET     :: 10_000_000
+MAX_INSTRUCTION_BUDGET     :: 100_000_000
 MAX_TARGET_UNIFORMS        :: 64
+MAX_PIPELINE_STEPS         :: 32
+MAX_CONTENT_TYPE_LEN       :: 256
+MAX_CONTENT_TYPE_PARAMS    :: 16
 
 MAX_TYPES            :: 2048
 MAX_TYPE_PARAMS      :: 32768
@@ -411,6 +423,10 @@ exp_input_utf8_cap:   u32
 exp_input_bytes_cap:  u32
 exp_output_utf8_cap:  u32
 exp_output_bytes_cap: u32
+exp_input_ct_ptr:     u32
+exp_input_ct_size:    u32
+exp_output_ct_ptr:    u32
+exp_output_ct_size:   u32
 exp_dup_contract:     bool
 
 // ---------------------------------------------------------------------------
@@ -475,10 +491,9 @@ render :: proc "contextless" (input_size: u32) -> u64 {
 	budget := instruction_budget
 	instruction_budget = DEFAULT_INSTRUCTION_BUDGET
 
-	req, req_ok := parse_multipart(input_buf[:input_size])
-	if !req_ok { return rejected() }
+	if !parse_multipart(input_buf[:input_size]) { return rejected() }
 
-	out_ptr, out_len, ok := run_request(&req, budget)
+	out_ptr, out_len, ok := run_request(budget)
 	if !ok { return rejected() }
 
 	return (u64(out_ptr) << 32) | u64(out_len)
@@ -620,20 +635,76 @@ reset_dirty_memory :: #force_no_inline proc "contextless" () {
 	}
 }
 
+// Moves step k's output bytes in place from `target_mem[src_ptr..src_ptr+length]`
+// to step k+1's input buffer `target_mem[dst_ptr..dst_ptr+length]`, zeroes every
+// dirty page from step k outside `[dst_ptr, dst_ptr+length)`, and marks only the
+// destination range dirty. Requires zero extra intermediate memory.
+handoff_target_memory :: #force_no_inline proc "contextless" (src_ptr, dst_ptr, length: u32) {
+	if length == 0 {
+		reset_dirty_memory()
+		return
+	}
+	if dst_ptr != src_ptr {
+		intrinsics.mem_copy(&target_mem[dst_ptr], &target_mem[src_ptr], int(length))
+	}
+	keep_start := dst_ptr
+	keep_end := dst_ptr + length
+
+	if ever_used {
+		pages := prev_mem_pages
+		if pages > MAX_TARGET_MEMORY_PAGES { pages = MAX_TARGET_MEMORY_PAGES }
+		p: u32 = 0
+		for p < pages {
+			if p + 8 <= pages && intrinsics.unaligned_load((^u64)(&dirty_pages[p])) == 0 {
+				p += 8
+				continue
+			}
+			if dirty_pages[p] != 0 {
+				dirty_pages[p] = 0
+				page_start := p << 16
+				page_end := page_start + WASM_PAGE_BYTES
+				if page_end <= keep_start || page_start >= keep_end {
+					intrinsics.mem_zero(&target_mem[page_start], WASM_PAGE_BYTES)
+				} else {
+					if page_start < keep_start {
+						intrinsics.mem_zero(&target_mem[page_start], int(keep_start - page_start))
+					}
+					if keep_end < page_end {
+						intrinsics.mem_zero(&target_mem[keep_end], int(page_end - keep_end))
+					}
+				}
+			}
+			p += 1
+		}
+	}
+
+	mark_dirty_range(dst_ptr, length)
+}
+
 // ---------------------------------------------------------------------------
 // Multipart form parser
 
 FormUniform :: struct {
-	key:   []u8,
-	value: []u8,
+	step_idx: u32,
+	key:      []u8,
+	value:    []u8,
+}
+
+PipelineStep :: struct {
+	component:     []u8,
+	uniform_start: u32,
+	uniform_count: u32,
 }
 
 Request :: struct {
-	component:     []u8,
+	steps:         [MAX_PIPELINE_STEPS]PipelineStep,
+	step_count:    u32,
 	target_input:  []u8,
 	uniforms:      [MAX_TARGET_UNIFORMS]FormUniform,
 	uniform_count: u32,
 }
+
+parsed_req: Request
 
 read_boundary :: proc "contextless" (out: ^[INPUT_CT_LEN]u8) -> ([]u8, bool) {
 	for i := 0; i < INPUT_CT_LEN; i += 1 {
@@ -802,89 +873,163 @@ bytes_lt :: proc "contextless" (a, b: []u8) -> bool {
 	return len(a) < len(b)
 }
 
-parse_multipart :: #force_no_inline proc "contextless" (data: []u8) -> (req: Request, ok: bool) {
+uniform_lt :: proc "contextless" (a, b: FormUniform) -> bool {
+	if a.step_idx != b.step_idx { return a.step_idx < b.step_idx }
+	return bytes_lt(a.key, b.key)
+}
+
+parse_step_index :: proc "contextless" (s: []u8) -> (u32, bool) {
+	if len(s) == 0 { return 0, false }
+	if len(s) > 1 && s[0] == '0' { return 0, false }
+	acc: u32 = 0
+	for b in s {
+		if b < '0' || b > '9' { return 0, false }
+		d := u32(b - '0')
+		if acc > max(u32) / 10 { return 0, false }
+		next := acc * 10 + d
+		if next >= MAX_PIPELINE_STEPS { return 0, false }
+		acc = next
+	}
+	return acc, true
+}
+
+RequestMode :: enum u8 { Unknown, Single, Indexed }
+
+parse_multipart :: #force_no_inline proc "contextless" (data: []u8) -> bool {
+	parsed_req.step_count = 0
+	parsed_req.target_input = nil
+	parsed_req.uniform_count = 0
+
 	ct_buf: [INPUT_CT_LEN]u8
 	boundary, b_ok := read_boundary(&ct_buf)
-	if !b_ok { return }
+	if !b_ok { return false }
 
 	blen := len(boundary)
 	opening_len := 2 + blen + 2
-	if len(data) < opening_len { return }
-	if data[0] != '-' || data[1] != '-' { return }
-	if !bytes_eql(data[2:2 + blen], boundary) { return }
-	if data[2 + blen] != '\r' || data[3 + blen] != '\n' { return }
+	if len(data) < opening_len { return false }
+	if data[0] != '-' || data[1] != '-' { return false }
+	if !bytes_eql(data[2:2 + blen], boundary) { return false }
+	if data[2 + blen] != '\r' || data[3 + blen] != '\n' { return false }
 
 	marker: [4 + 41]u8
 	marker[0] = '\r'; marker[1] = '\n'; marker[2] = '-'; marker[3] = '-'
 	intrinsics.mem_copy_non_overlapping(&marker[4], &boundary[0], blen)
 
 	cursor := opening_len
-	has_comp := false
 	has_input := false
+	mode := RequestMode.Unknown
 	done := false
 
 	for !done {
 		hdr_end, h_ok := find_header_end(data, cursor)
-		if !h_ok { return }
+		if !h_ok { return false }
 		part_name, p_ok := parse_headers(data[cursor:hdr_end])
-		if !p_ok { return }
+		if !p_ok { return false }
 		body_start := hdr_end + 4
 		marker_at, m_ok := find_boundary(data, body_start, marker[:])
-		if !m_ok { return }
+		if !m_ok { return false }
 		body := data[body_start:marker_at]
 
 		next_cur := marker_at + len(marker)
-		if next_cur + 2 > len(data) { return }
+		if next_cur + 2 > len(data) { return false }
 		if data[next_cur] == '-' && data[next_cur + 1] == '-' {
 			next_cur += 2
 			if next_cur + 2 <= len(data) && data[next_cur] == '\r' && data[next_cur + 1] == '\n' {
 				next_cur += 2
 			}
-			if next_cur != len(data) { return }
+			if next_cur != len(data) { return false }
 			done = true
 		} else if data[next_cur] == '\r' && data[next_cur + 1] == '\n' {
 			next_cur += 2
 		} else {
-			return
+			return false
 		}
 		cursor = next_cur
 
 		if bytes_eql_str(part_name, "component") {
-			if has_comp { return }
-			has_comp = true
-			req.component = body
+			if mode == .Indexed || parsed_req.step_count != 0 { return false }
+			mode = .Single
+			parsed_req.steps[0] = PipelineStep{component = body}
+			parsed_req.step_count = 1
+		} else if len(part_name) >= len("components[0]") &&
+			bytes_eql_str(part_name[:len("components[")], "components[") &&
+			part_name[len(part_name) - 1] == ']' {
+			if mode == .Single { return false }
+			mode = .Indexed
+			idx, idx_ok := parse_step_index(part_name[len("components["):len(part_name) - 1])
+			if !idx_ok || idx != parsed_req.step_count { return false }
+			parsed_req.steps[idx] = PipelineStep{component = body}
+			parsed_req.step_count += 1
 		} else if bytes_eql_str(part_name, "input") {
-			if has_input { return }
+			if has_input { return false }
 			has_input = true
-			req.target_input = body
-		} else if len(part_name) >= len("uniforms[]") &&
+			parsed_req.target_input = body
+		} else if len(part_name) >= len("uniforms[a]") &&
 			bytes_eql_str(part_name[:len("uniforms[")], "uniforms[") &&
 			part_name[len(part_name) - 1] == ']' {
-			key := part_name[len("uniforms["):len(part_name) - 1]
-			if !valid_uniform_key(key) { return }
-			for i: u32 = 0; i < req.uniform_count; i += 1 {
-				if bytes_eql(req.uniforms[i].key, key) { return }
+			inner := part_name[len("uniforms["):len(part_name) - 1]
+			close_idx := -1
+			for k := 0; k < len(inner); k += 1 {
+				if inner[k] == ']' { close_idx = k; break }
 			}
-			if req.uniform_count >= MAX_TARGET_UNIFORMS { return }
-			req.uniforms[req.uniform_count] = FormUniform{key = key, value = body}
-			req.uniform_count += 1
+			s_idx: u32 = 0
+			key: []u8
+			if close_idx < 0 {
+				if mode == .Indexed { return false }
+				mode = .Single
+				key = inner
+			} else {
+				if mode == .Single { return false }
+				if close_idx + 1 >= len(inner) || inner[close_idx + 1] != '[' { return false }
+				idx, idx_ok := parse_step_index(inner[:close_idx])
+				if !idx_ok { return false }
+				mode = .Indexed
+				s_idx = idx
+				key = inner[close_idx + 2:]
+			}
+			if !valid_uniform_key(key) { return false }
+			for i: u32 = 0; i < parsed_req.uniform_count; i += 1 {
+				if parsed_req.uniforms[i].step_idx == s_idx && bytes_eql(parsed_req.uniforms[i].key, key) {
+					return false
+				}
+			}
+			if parsed_req.uniform_count >= MAX_TARGET_UNIFORMS { return false }
+			parsed_req.uniforms[parsed_req.uniform_count] = FormUniform{
+				step_idx = s_idx,
+				key      = key,
+				value    = body,
+			}
+			parsed_req.uniform_count += 1
 		} else {
-			return
+			return false
 		}
 	}
 
-	if !has_comp { return }
+	if parsed_req.step_count == 0 { return false }
 
-	for i: u32 = 1; i < req.uniform_count; i += 1 {
-		item := req.uniforms[i]
-		j := i
-		for j > 0 && bytes_lt(item.key, req.uniforms[j - 1].key) {
-			req.uniforms[j] = req.uniforms[j - 1]
-			j -= 1
+	if parsed_req.uniform_count > 0 {
+		for i: u32 = 1; i < parsed_req.uniform_count; i += 1 {
+			item := parsed_req.uniforms[i]
+			j := i
+			for j > 0 && uniform_lt(item, parsed_req.uniforms[j - 1]) {
+				parsed_req.uniforms[j] = parsed_req.uniforms[j - 1]
+				j -= 1
+			}
+			parsed_req.uniforms[j] = item
 		}
-		req.uniforms[j] = item
+		if parsed_req.uniforms[parsed_req.uniform_count - 1].step_idx >= parsed_req.step_count {
+			return false
+		}
+		for i: u32 = 0; i < parsed_req.uniform_count; i += 1 {
+			s := parsed_req.uniforms[i].step_idx
+			if parsed_req.steps[s].uniform_count == 0 {
+				parsed_req.steps[s].uniform_start = i
+			}
+			parsed_req.steps[s].uniform_count += 1
+		}
 	}
-	return req, true
+
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -1183,6 +1328,10 @@ parse_module :: #force_no_inline proc "contextless" (module: []u8) -> bool {
 	exp_input_bytes_cap = NO_INDEX
 	exp_output_utf8_cap = NO_INDEX
 	exp_output_bytes_cap = NO_INDEX
+	exp_input_ct_ptr = NO_INDEX
+	exp_input_ct_size = NO_INDEX
+	exp_output_ct_ptr = NO_INDEX
+	exp_output_ct_size = NO_INDEX
 	exp_dup_contract = false
 
 	r := Reader{data = mod_data, pos = 8, end = mod_len}
@@ -1348,6 +1497,20 @@ parse_exports :: proc "contextless" (r: ^Reader) -> bool {
 		} else if bytes_eql_str(name, "output_bytes_cap") {
 			if exp_output_bytes_cap != NO_INDEX || kind != 0 || idx >= func_count { exp_dup_contract = true }
 			exp_output_bytes_cap = idx
+		} else if len(name) >= 22 {
+			if bytes_eql_str(name, "input_content_type_ptr") {
+				if exp_input_ct_ptr != NO_INDEX || kind != 0 || idx >= func_count { exp_dup_contract = true }
+				exp_input_ct_ptr = idx
+			} else if bytes_eql_str(name, "input_content_type_size") {
+				if exp_input_ct_size != NO_INDEX || kind != 0 || idx >= func_count { exp_dup_contract = true }
+				exp_input_ct_size = idx
+			} else if bytes_eql_str(name, "output_content_type_ptr") {
+				if exp_output_ct_ptr != NO_INDEX || kind != 0 || idx >= func_count { exp_dup_contract = true }
+				exp_output_ct_ptr = idx
+			} else if bytes_eql_str(name, "output_content_type_size") {
+				if exp_output_ct_size != NO_INDEX || kind != 0 || idx >= func_count { exp_dup_contract = true }
+				exp_output_ct_size = idx
+			}
 		}
 	}
 	export_count = count
@@ -3472,7 +3635,284 @@ run_function :: #force_no_inline proc "contextless" (entry_func: u32, arg0: u64,
 }
 
 // ---------------------------------------------------------------------------
+// Content-type validation & recipe compatibility (multi-step pipelines)
+
+ContentTypeBuf :: struct {
+	data: [MAX_CONTENT_TYPE_LEN]u8,
+	len:  u32,
+}
+
+CTParam :: struct {
+	name:  []u8,
+	value: []u8,
+}
+
+is_ct_token_lower :: #force_inline proc "contextless" (b: u8) -> bool {
+	if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { return true }
+	switch b {
+	case '!', '#', '$', '&', '^', '_', '.', '+', '-': return true
+	}
+	return false
+}
+
+is_ct_token_any :: #force_inline proc "contextless" (b: u8) -> bool {
+	return is_ct_token_lower(b) || (b >= 'A' && b <= 'Z')
+}
+
+is_lower_uuid :: proc "contextless" (s: []u8) -> bool {
+	if len(s) != 36 { return false }
+	for i := 0; i < 36; i += 1 {
+		b := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if b != '-' { return false }
+		} else if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+eql_ignore_case_bytes :: proc "contextless" (a, b: []u8) -> bool {
+	if len(a) != len(b) { return false }
+	for i := 0; i < len(a); i += 1 {
+		if ascii_lower(a[i]) != ascii_lower(b[i]) { return false }
+	}
+	return true
+}
+
+is_canonical_multipart_related :: proc "contextless" (ct: []u8) -> bool {
+	prefix :: "multipart/related;type=\""
+	mid :: "\";boundary=uuid-"
+	if len(ct) < len(prefix) + 3 + len(mid) + 36 { return false }
+	if !bytes_eql_str(ct[:len(prefix)], prefix) { return false }
+	tail_start := len(ct) - (len(mid) + 36)
+	if !bytes_eql_str(ct[tail_start:tail_start + len(mid)], mid) { return false }
+	if !is_lower_uuid(ct[tail_start + len(mid):]) { return false }
+	root_type := ct[len(prefix):tail_start]
+	slash := -1
+	for i := 0; i < len(root_type); i += 1 {
+		if root_type[i] == '/' {
+			if slash >= 0 { return false }
+			slash = i
+		} else if !is_ct_token_lower(root_type[i]) {
+			return false
+		}
+	}
+	if slash <= 0 || slash >= len(root_type) - 1 { return false }
+	if bytes_eql_str(root_type[:slash], "multipart") { return false }
+	return true
+}
+
+validate_content_type :: proc "contextless" (ct: []u8) -> bool {
+	if len(ct) == 0 { return false }
+	if bytes_eql_str(ct, "multipart/form-data;boundary=uuid-00000000-0000-0000-0000-000000000000") {
+		return true
+	}
+	if is_canonical_multipart_related(ct) { return true }
+	if len(ct) >= len("multipart/form-data") && bytes_eql_str(ct[:len("multipart/form-data")], "multipart/form-data") {
+		return false
+	}
+	if len(ct) >= len("multipart/related") && bytes_eql_str(ct[:len("multipart/related")], "multipart/related") {
+		return false
+	}
+
+	semi := len(ct)
+	for i := 0; i < len(ct); i += 1 {
+		if ct[i] == ';' { semi = i; break }
+	}
+	media := ct[:semi]
+	slash := -1
+	for i := 0; i < len(media); i += 1 {
+		if media[i] == '/' {
+			if slash >= 0 { return false }
+			slash = i
+		} else if !is_ct_token_lower(media[i]) {
+			return false
+		}
+	}
+	if slash <= 0 || slash >= len(media) - 1 { return false }
+
+	pos := semi
+	for pos < len(ct) {
+		pos += 1 // skip ';'
+		end := pos
+		for end < len(ct) && ct[end] != ';' { end += 1 }
+		seg := ct[pos:end]
+		eq := -1
+		for k := 0; k < len(seg); k += 1 {
+			if seg[k] == '=' { eq = k; break }
+		}
+		if eq <= 0 || eq >= len(seg) - 1 { return false }
+		for b in seg[:eq] {
+			if !is_ct_token_any(b) { return false }
+		}
+		for b in seg[eq + 1:] {
+			if b <= 0x20 || b == 0x7f || b == ';' || b == '"' || b == '=' { return false }
+		}
+		pos = end
+	}
+	return true
+}
+
+parse_ct_params :: proc "contextless" (ct: []u8, out: ^[MAX_CONTENT_TYPE_PARAMS]CTParam) -> (media: []u8, count: u32, ok: bool) {
+	semi := len(ct)
+	for i := 0; i < len(ct); i += 1 {
+		if ct[i] == ';' { semi = i; break }
+	}
+	media = ct[:semi]
+	pos := semi
+	for pos < len(ct) {
+		pos += 1
+		end := pos
+		for end < len(ct) && ct[end] != ';' { end += 1 }
+		seg := ct[pos:end]
+		eq := -1
+		for k := 0; k < len(seg); k += 1 {
+			if seg[k] == '=' { eq = k; break }
+		}
+		if eq > 0 {
+			name := seg[:eq]
+			val := seg[eq + 1:]
+			if len(val) >= 2 && val[0] == '"' && val[len(val) - 1] == '"' {
+				val = val[1:len(val) - 1]
+			}
+			replaced := false
+			for j: u32 = 0; j < count; j += 1 {
+				if eql_ignore_case_bytes(out[j].name, name) {
+					out[j].value = val
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				if count >= MAX_CONTENT_TYPE_PARAMS { return nil, 0, false }
+				out[count] = CTParam{name = name, value = val}
+				count += 1
+			}
+		}
+		pos = end
+	}
+	return media, count, true
+}
+
+content_type_accepts :: proc "contextless" (expected, incoming: []u8) -> bool {
+	want_params: [MAX_CONTENT_TYPE_PARAMS]CTParam
+	got_params: [MAX_CONTENT_TYPE_PARAMS]CTParam
+	want_media, want_n, w_ok := parse_ct_params(expected, &want_params)
+	if !w_ok { return false }
+	got_media, got_n, g_ok := parse_ct_params(incoming, &got_params)
+	if !g_ok { return false }
+	if !bytes_eql(want_media, got_media) { return false }
+	for i: u32 = 0; i < want_n; i += 1 {
+		for j: u32 = 0; j < got_n; j += 1 {
+			if eql_ignore_case_bytes(want_params[i].name, got_params[j].name) {
+				if !bytes_eql(want_params[i].value, got_params[j].value) { return false }
+				break
+			}
+		}
+	}
+	return true
+}
+
+read_static_content_type :: proc "contextless" (ptr_fn, size_fn: u32, out: ^ContentTypeBuf) -> (present: bool, ok: bool) {
+	if (ptr_fn == NO_INDEX) != (size_fn == NO_INDEX) { return false, false }
+	if ptr_fn == NO_INDEX { return false, true }
+	ptr, p_ok := eval_static_i32_getter(ptr_fn)
+	if !p_ok { return false, false }
+	size, s_ok := eval_static_i32_getter(size_fn)
+	if !s_ok { return false, false }
+	if size == 0 || size > MAX_CONTENT_TYPE_LEN { return false, false }
+	if u64(ptr) + u64(size) > u64(mem_size) { return false, false }
+
+	intrinsics.mem_zero(&out.data[0], int(size))
+	req_start := u64(ptr)
+	req_end := req_start + u64(size)
+	for s: u32 = 0; s < data_segment_count; s += 1 {
+		seg := data_segments[s]
+		seg_start := u64(seg.offset)
+		seg_end := seg_start + u64(seg.bytes_length)
+		lo := req_start > seg_start ? req_start : seg_start
+		hi := req_end < seg_end ? req_end : seg_end
+		if lo < hi {
+			dst_off := u32(lo - req_start)
+			src_off := seg.bytes_offset + u32(lo - seg_start)
+			intrinsics.mem_copy_non_overlapping(&out.data[dst_off], &mod_data[src_off], int(hi - lo))
+		}
+	}
+	out.len = size
+	if !validate_content_type(out.data[:size]) { return false, false }
+	return true, true
+}
+
+// ---------------------------------------------------------------------------
 // Request orchestration
+
+StepContract :: struct {
+	has_input:      bool,
+	input_is_utf8:  bool,
+	output_is_utf8: bool,
+	in_ptr:         u32,
+	in_cap:         u32,
+	out_cap:        u32,
+}
+
+validate_step_contract :: proc "contextless" () -> (c: StepContract, ok: bool) {
+	if (exp_input_utf8_cap != NO_INDEX) && (exp_input_bytes_cap != NO_INDEX) { return }
+	if (exp_output_utf8_cap != NO_INDEX) && (exp_output_bytes_cap != NO_INDEX) { return }
+
+	out_cap_fn := exp_output_utf8_cap != NO_INDEX ? exp_output_utf8_cap : exp_output_bytes_cap
+	if out_cap_fn == NO_INDEX { return }
+	c.out_cap = eval_static_i32_getter(out_cap_fn) or_return
+	c.output_is_utf8 = exp_output_utf8_cap != NO_INDEX
+
+	in_cap_fn := exp_input_utf8_cap != NO_INDEX ? exp_input_utf8_cap : exp_input_bytes_cap
+	if (exp_input_ptr == NO_INDEX) != (in_cap_fn == NO_INDEX) { return }
+
+	c.has_input = exp_input_ptr != NO_INDEX
+	c.input_is_utf8 = exp_input_utf8_cap != NO_INDEX
+	if c.has_input {
+		c.in_ptr = eval_static_i32_getter(exp_input_ptr) or_return
+		c.in_cap = eval_static_i32_getter(in_cap_fn) or_return
+		in_end := u64(c.in_ptr) + u64(c.in_cap)
+		if in_end > u64(mem_size) { return }
+		for s: u32 = 0; s < data_segment_count; s += 1 {
+			seg := data_segments[s]
+			ds := u64(seg.offset)
+			de := ds + u64(seg.bytes_length)
+			if u64(c.in_ptr) < de && ds < in_end { return }
+		}
+	}
+	return c, true
+}
+
+apply_step_uniforms :: proc "contextless" (step: ^PipelineStep, rem_budget: ^i32) -> bool {
+	end := step.uniform_start + step.uniform_count
+	for u := step.uniform_start; u < end; u += 1 {
+		uf := parsed_req.uniforms[u]
+		setter_fn := find_uniform_setter(uf.key) or_return
+		sft := types[funcs[setter_fn].type_index]
+		if sft.params != 1 || sft.results != 1 { return false }
+		pt := type_params[sft.param_offset]
+		if pt != sft.result_type || pt == .V128 { return false }
+
+		val: u64 = 0
+		switch pt {
+		case .I32: val = parse_uniform_i32(uf.value) or_return
+		case .I64: val = parse_uniform_i64(uf.value) or_return
+		case .F32:
+			fv := parse_uniform_f64(uf.value) or_return
+			val = u64(transmute(u32)f32(fv))
+		case .F64:
+			fv := parse_uniform_f64(uf.value) or_return
+			val = transmute(u64)fv
+		case .V128: return false
+		}
+		if rem_budget^ <= 0 { return false }
+		if !run_function(setter_fn, val, rem_budget^) { return false }
+		rem_budget^ = exec_rem_budget
+	}
+	return true
+}
 
 find_uniform_setter :: proc "contextless" (key: []u8) -> (u32, bool) {
 	prefix :: "uniform_set_"
@@ -3493,43 +3933,121 @@ find_uniform_setter :: proc "contextless" (key: []u8) -> (u32, bool) {
 	return found, true
 }
 
-run_request :: #force_no_inline proc "contextless" (req: ^Request, budget: u32) -> (out_ptr: u32, out_len: u32, ok: bool) {
-	reset_dirty_memory()
+run_pipeline :: #force_no_inline proc "contextless" (budget: u32) -> (out_ptr: u32, out_len: u32, ok: bool) {
+	// Phase 1: static recipe validation across all steps before running any step.
+	tracked_type: ContentTypeBuf
+	has_tracked_type := false
+	tracked_is_utf8 := false
 
-	if !parse_module(req.component) { return }
+	for s: u32 = 0; s < parsed_req.step_count; s += 1 {
+		if !parse_module(parsed_req.steps[s].component) { return }
+		c := validate_step_contract() or_return
+		in_ct: ContentTypeBuf
+		has_in_ct, in_ct_ok := read_static_content_type(exp_input_ct_ptr, exp_input_ct_size, &in_ct)
+		if !in_ct_ok { return }
+		out_ct: ContentTypeBuf
+		has_out_ct, out_ct_ok := read_static_content_type(exp_output_ct_ptr, exp_output_ct_size, &out_ct)
+		if !out_ct_ok { return }
 
-	if (exp_input_utf8_cap != NO_INDEX) && (exp_input_bytes_cap != NO_INDEX) { return }
-	if (exp_output_utf8_cap != NO_INDEX) && (exp_output_bytes_cap != NO_INDEX) { return }
-
-	out_cap_fn := exp_output_utf8_cap != NO_INDEX ? exp_output_utf8_cap : exp_output_bytes_cap
-	if out_cap_fn == NO_INDEX { return }
-	output_cap := eval_static_i32_getter(out_cap_fn) or_return
-	output_is_utf8 := exp_output_utf8_cap != NO_INDEX
-
-	in_cap_fn := exp_input_utf8_cap != NO_INDEX ? exp_input_utf8_cap : exp_input_bytes_cap
-	if (exp_input_ptr == NO_INDEX) != (in_cap_fn == NO_INDEX) { return }
-
-	in_ptr_val: u32 = 0
-	in_cap_val: u32 = 0
-	input_is_utf8 := exp_input_utf8_cap != NO_INDEX
-	if exp_input_ptr != NO_INDEX {
-		in_ptr_val = eval_static_i32_getter(exp_input_ptr) or_return
-		in_cap_val = eval_static_i32_getter(in_cap_fn) or_return
-		in_end := u64(in_ptr_val) + u64(in_cap_val)
-		if in_end > u64(mem_size) { return }
-		for s: u32 = 0; s < data_segment_count; s += 1 {
-			seg := data_segments[s]
-			ds := u64(seg.offset)
-			de := ds + u64(seg.bytes_length)
-			if u64(in_ptr_val) < de && ds < in_end { return }
+		if s > 0 {
+			if !c.has_input { return }
+			if !tracked_is_utf8 && c.input_is_utf8 { return }
+			if has_in_ct {
+				if !has_tracked_type { return }
+				if !content_type_accepts(in_ct.data[:in_ct.len], tracked_type.data[:tracked_type.len]) { return }
+			}
 		}
+
+		if has_out_ct {
+			tracked_type = out_ct
+			has_tracked_type = true
+		} else if c.has_input && !c.input_is_utf8 && c.output_is_utf8 {
+			has_tracked_type = false
+		}
+		tracked_is_utf8 = c.output_is_utf8
 	}
 
-	if len(req.target_input) > 0 {
-		if exp_input_ptr == NO_INDEX { return }
-		if u64(len(req.target_input)) > u64(in_cap_val) { return }
-		if input_is_utf8 && !utf8_validate(req.target_input) { return }
-		if u64(in_ptr_val) + u64(len(req.target_input)) > u64(mem_size) { return }
+	// Phase 2: execute steps in order, sharing `target_mem` via in-place handoff.
+	rem_budget := i32(budget)
+	cur_ptr: u32 = 0
+	cur_len: u32 = 0
+
+	for s: u32 = 0; s < parsed_req.step_count; s += 1 {
+		if !parse_module(parsed_req.steps[s].component) { return }
+		c := validate_step_contract() or_return
+
+		if s == 0 {
+			if len(parsed_req.target_input) > 0 {
+				if !c.has_input { return }
+				if u64(len(parsed_req.target_input)) > u64(c.in_cap) { return }
+				if c.input_is_utf8 && !utf8_validate(parsed_req.target_input) { return }
+				if u64(c.in_ptr) + u64(len(parsed_req.target_input)) > u64(mem_size) { return }
+			}
+			reset_dirty_memory()
+			ever_used = true
+			prev_mem_pages = mem_pages
+			for seg_i: u32 = 0; seg_i < data_segment_count; seg_i += 1 {
+				seg := data_segments[seg_i]
+				if seg.bytes_length > 0 {
+					intrinsics.mem_copy_non_overlapping(&target_mem[seg.offset], &mod_data[seg.bytes_offset], int(seg.bytes_length))
+					mark_dirty_range(seg.offset, seg.bytes_length)
+				}
+			}
+			if len(parsed_req.target_input) > 0 {
+				intrinsics.mem_copy_non_overlapping(&target_mem[c.in_ptr], raw_data(parsed_req.target_input), len(parsed_req.target_input))
+				mark_dirty_range(c.in_ptr, u32(len(parsed_req.target_input)))
+			}
+			cur_len = u32(len(parsed_req.target_input))
+		} else {
+			if u64(cur_len) > u64(c.in_cap) { return }
+			if u64(c.in_ptr) + u64(cur_len) > u64(mem_size) { return }
+			handoff_target_memory(cur_ptr, c.in_ptr, cur_len)
+			ever_used = true
+			prev_mem_pages = mem_pages
+			for seg_i: u32 = 0; seg_i < data_segment_count; seg_i += 1 {
+				seg := data_segments[seg_i]
+				if seg.bytes_length > 0 {
+					intrinsics.mem_copy_non_overlapping(&target_mem[seg.offset], &mod_data[seg.bytes_offset], int(seg.bytes_length))
+					mark_dirty_range(seg.offset, seg.bytes_length)
+				}
+			}
+		}
+
+		if !apply_step_uniforms(&parsed_req.steps[s], &rem_budget) { return }
+		if rem_budget <= 0 { return }
+		if !run_function(exp_render, u64(cur_len), rem_budget) { return }
+		rem_budget = exec_rem_budget
+		res := exec_result
+
+		if (res >> 63) != 0 { return }
+		size := u32(res)
+		ptr := u32(res >> 32)
+		if size > c.out_cap { return }
+		if u64(ptr) + u64(size) > u64(mem_size) { return }
+		if c.output_is_utf8 && !utf8_validate(target_mem[ptr:ptr + size]) { return }
+
+		cur_ptr = ptr
+		cur_len = size
+	}
+
+	return u32(uintptr(&target_mem[cur_ptr])), cur_len, true
+}
+
+run_request :: #force_no_inline proc "contextless" (budget: u32) -> (out_ptr: u32, out_len: u32, ok: bool) {
+	if parsed_req.step_count > 1 {
+		return run_pipeline(budget)
+	}
+
+	reset_dirty_memory()
+
+	if !parse_module(parsed_req.steps[0].component) { return }
+	c := validate_step_contract() or_return
+
+	if len(parsed_req.target_input) > 0 {
+		if !c.has_input { return }
+		if u64(len(parsed_req.target_input)) > u64(c.in_cap) { return }
+		if c.input_is_utf8 && !utf8_validate(parsed_req.target_input) { return }
+		if u64(c.in_ptr) + u64(len(parsed_req.target_input)) > u64(mem_size) { return }
 	}
 
 	ever_used = true
@@ -3542,47 +4060,24 @@ run_request :: #force_no_inline proc "contextless" (req: ^Request, budget: u32) 
 			mark_dirty_range(seg.offset, seg.bytes_length)
 		}
 	}
-	if len(req.target_input) > 0 {
-		intrinsics.mem_copy_non_overlapping(&target_mem[in_ptr_val], raw_data(req.target_input), len(req.target_input))
-		mark_dirty_range(in_ptr_val, u32(len(req.target_input)))
+	if len(parsed_req.target_input) > 0 {
+		intrinsics.mem_copy_non_overlapping(&target_mem[c.in_ptr], raw_data(parsed_req.target_input), len(parsed_req.target_input))
+		mark_dirty_range(c.in_ptr, u32(len(parsed_req.target_input)))
 	}
 
 	rem_budget := i32(budget)
-	for u: u32 = 0; u < req.uniform_count; u += 1 {
-		uf := req.uniforms[u]
-		setter_fn := find_uniform_setter(uf.key) or_return
-		sft := types[funcs[setter_fn].type_index]
-		if sft.params != 1 || sft.results != 1 { return }
-		pt := type_params[sft.param_offset]
-		if pt != sft.result_type || pt == .V128 { return }
-
-		val: u64 = 0
-		switch pt {
-		case .I32: val = parse_uniform_i32(uf.value) or_return
-		case .I64: val = parse_uniform_i64(uf.value) or_return
-		case .F32:
-			fv := parse_uniform_f64(uf.value) or_return
-			val = u64(transmute(u32)f32(fv))
-		case .F64:
-			fv := parse_uniform_f64(uf.value) or_return
-			val = transmute(u64)fv
-		case .V128: return
-		}
-		if rem_budget <= 0 { return }
-		if !run_function(setter_fn, val, rem_budget) { return }
-		rem_budget = exec_rem_budget
-	}
+	if !apply_step_uniforms(&parsed_req.steps[0], &rem_budget) { return }
 
 	if rem_budget <= 0 { return }
-	if !run_function(exp_render, u64(len(req.target_input)), rem_budget) { return }
+	if !run_function(exp_render, u64(len(parsed_req.target_input)), rem_budget) { return }
 	res := exec_result
 
 	if (res >> 63) != 0 { return }
 	size := u32(res)
 	ptr := u32(res >> 32)
-	if size > output_cap { return }
+	if size > c.out_cap { return }
 	if u64(ptr) + u64(size) > u64(mem_size) { return }
-	if output_is_utf8 && !utf8_validate(target_mem[ptr:ptr + size]) { return }
+	if c.output_is_utf8 && !utf8_validate(target_mem[ptr:ptr + size]) { return }
 
 	return u32(uintptr(&target_mem[ptr])), size, true
 }
