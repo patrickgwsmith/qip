@@ -48,7 +48,7 @@ The URL uses HTTPS. For a test on one computer, a client can accept `http`
 for a loopback address. A client must keep the URL secret. The server must not write
 capabilities to its logs and must not put them in requests to third parties.
 
-### Find the capability type
+<h3 id="find-the-capability-type">Find the capability type</h3>
 
 A capability is opaque, so a client cannot read its type from the URL. The
 server tells the client the type with the HTTP `Allow` header
@@ -261,7 +261,7 @@ the next entry. Before a client applies an `update` entry, it runs each wake
 that is before the `time_ms` of the entry. A wake at the same time as the
 entry does not run. The entry runs in its place.
 
-### The channel clock
+<h3 id="the-channel-clock">The channel clock</h3>
 
 ```text
 event: time
@@ -401,7 +401,7 @@ uniforms, such as size and focus, are set only before a render. They can
 change the frame that a client shows, but not the component state. Thus the image bytes can be different on different terminals. Shared
 update uniforms need a later protocol version.
 
-### Run ahead and replay
+<h3 id="run-ahead-and-replay">Run ahead and replay</h3>
 
 A client can run wakes before the next entry arrives. Then an animation
 plays when there is no input. Run each wake when the estimated channel clock
