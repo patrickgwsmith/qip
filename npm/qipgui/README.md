@@ -91,8 +91,11 @@ a component and then runs with no network access. With `connect`:
   the channel gives.
 - If the URL permits editing, your keys and pointer events in the qipgui
   window are sent to the server, and from there to everyone on the channel.
-  Nothing you type changes the component until the server sends it back, so
-  input takes one round trip to show.
+  qipgui also runs your input at once as a prediction, so it shows without
+  waiting for the server. When the log brings someone else's input that the
+  server put first, qipgui replays the log in the server's order and then
+  your input that is still on its way. Input the server refuses disappears
+  from your window.
 - Before starting, qipgui sends a `HEAD` request to check the server's `Allow`
   header. If `Allow` omits `POST`, qipgui joins as a viewer without asking and
   never sends input. If `Allow` lists `POST` (or is omitted), qipgui asks

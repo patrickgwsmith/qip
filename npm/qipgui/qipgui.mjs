@@ -424,10 +424,12 @@ export function channelStatusText({ host, connection, role, seq, message }) {
 
 // With channel set ({ url, view, fetch }), the component, its input, the update times and
 // all key and pointer events come from the channel's log instead of from this terminal.
-// Local keys and pointer events are only sent to the server, and take effect when they
-// come back in the log. The component's wakes run on an estimate of the channel clock, and
-// a log entry that arrives after a wake with a later time causes a replay. Focus reaches
-// the component only as a render-only uniform, so it cannot make clients differ.
+// An editor's keys and pointer events are sent to the server and also run at once as a
+// prediction, at the estimated channel time, so they show without a round trip. The
+// component's wakes run on the same estimate. A log entry that arrives after a wake with a
+// later time, or while predicted input is waiting for the log, causes a replay: the log in
+// server order, then the input that is still unconfirmed. Focus reaches the component
+// only as a render-only uniform, so it cannot make clients differ.
 // channel.onStage(stage, timeline) is called each time a module entry or a replay makes a
 // new instance. See docs/qipgui-sync-protocol.md.
 export async function runGUI({
@@ -624,6 +626,7 @@ export async function runGUI({
       }
       return { wake: finishUpdate(), accepted };
     },
+    unconfirmed: (ordinal) => client?.unconfirmed(ordinal) ?? false,
   });
   // Runs the next wake when the estimated channel clock reaches it.
   const scheduleChannelWake = () => {
@@ -674,8 +677,9 @@ export async function runGUI({
     scheduleChannelWake();
   };
 
-  // Channel mode: keys and pointer events go to the server. Focus stays local,
-  // which is safe because it only affects rendering.
+  // Channel mode: keys and pointer events go to the server, and an editor runs them at
+  // once as a prediction. Focus stays local, which is safe because it only affects
+  // rendering.
   const sendEvents = (events) => {
     if (!stage) return;
     const inputs = [];
@@ -685,7 +689,24 @@ export async function runGUI({
         inputs.push({ type: "key", keysym: event.keysym, flags: event.flags & ~FLAG_KEY_DOWN });
       } else if (event.type === "pointer") inputs.push(event);
     }
-    if (inputs.length) client.send(inputs);
+    if (!inputs.length) return;
+    const ordinals = client.send(inputs);
+    // A module that is still loading would get the input after it starts, so wait for the log.
+    const now = timeline.now(performance.now());
+    if (!ordinals || loading || now === null) return;
+    const predicted = inputs.map((input, index) => ({ ordinal: ordinals[index], input })).filter(({ ordinal }) => ordinal !== null);
+    if (timeline.predict(now, predicted)) dirty = true;
+    scheduleChannelWake();
+  };
+  // Channel mode: input that was predicted will never reach the log, so remove it.
+  const onLost = () => {
+    if (settled || loading || !stage) return;
+    try {
+      if (timeline.settle()) renderSoon();
+      scheduleChannelWake();
+    } catch (error) {
+      fail(error);
+    }
   };
 
   const runUpdate = (events, forceRender = false, requestedTime = 0) => {
@@ -844,7 +865,7 @@ export async function runGUI({
     if (!graphics) throw new Error("this terminal did not answer a Kitty graphics protocol query; try kitty, Ghostty or WezTerm");
     if (channel) {
       client = new ChannelClient({
-        url: channel.url, view: channel.view, fetch: channel.fetch, retryMS: channel.retryMS, apply: applyEntry,
+        url: channel.url, view: channel.view, fetch: channel.fetch, retryMS: channel.retryMS, apply: applyEntry, onLost,
         onTime: (time) => {
           live = true;
           timeline.observe(time, performance.now());

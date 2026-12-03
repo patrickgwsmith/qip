@@ -212,17 +212,28 @@ export function parseTimeEvent(event) {
 //   update(time, inputs)      run one update; returns { wake, accepted }, where wake is
 //                             the bigint that finish_update returned
 //
+//   unconfirmed(ordinal)      true while the local input with this ordinal is still
+//                             waiting to appear in the log (see ChannelClient.send)
+//
 // A wake that is earlier than the next log entry is part of the shared history, because
 // all clients run it at the same time with the same state. A client runs wakes ahead of
 // the log (advanceTo) so that animations play between entries. If an entry then arrives
 // with a time_ms that is not after the last update that ran, the timeline makes a new
 // instance and replays from the module entry. Replays do not render.
+//
+// An editor's own input can also run ahead of the log (predict), so it shows without
+// waiting for the server. A prediction is never part of the shared history: each entry
+// that arrives while one is held makes the timeline replay the log, and then run again
+// the predicted inputs that are still unconfirmed, after the entries. Inputs that reached
+// the log, or that the server will never log, drop out of the predictions.
 export class ChannelTimeline {
-  constructor({ reset, update }) {
+  constructor({ reset, update, unconfirmed = () => false }) {
     this.reset = reset;
     this.update = update;
+    this.unconfirmed = unconfirmed;
     this.module = null;
     this.entries = [];
+    this.predictions = [];
     this.lastEntryTime = 0n;
     this.ran = 0n;
     this.wake = null;
@@ -265,6 +276,8 @@ export class ChannelTimeline {
     this.lastEntryTime = entry.time;
     this.module = entry;
     this.entries = [];
+    // Input predicted for the module before this one would not apply to the new one.
+    this.predictions = [];
     this.reset(entry);
     this.run(entry.time, []);
   }
@@ -275,12 +288,37 @@ export class ChannelTimeline {
     if (entry.time <= this.lastEntryTime) throw new ChannelError("update time_ms must be greater than the previous entry");
     this.lastEntryTime = entry.time;
     this.entries.push(entry);
-    if (entry.time <= this.ran) {
+    // The state holds predicted input, so the entry must go before it.
+    if (entry.time <= this.ran || this.predictions.length) {
       this.replay();
       return true;
     }
     const woke = this.wakesBefore(entry.time) > 0;
     return this.run(entry.time, entry.inputs) || woke;
+  }
+
+  // Runs local input ahead of the log at time, an estimate of the channel clock. Each
+  // input is { ordinal, input }. Returns true when the frame can have changed.
+  predict(time, inputs) {
+    if (this.module === null || !inputs.length) return false;
+    const prediction = { time, inputs };
+    this.predictions.push(prediction);
+    return this.runPrediction(prediction);
+  }
+
+  runPrediction({ time, inputs }) {
+    // An entry that arrived after the prediction was made can be later than its time.
+    const at = time > this.ran ? time : this.ran + 1n;
+    const woke = this.wakesBefore(at) > 0;
+    return this.run(at, inputs.map(({ input }) => input)) || woke;
+  }
+
+  // Replays if a prediction holds input that is no longer unconfirmed, such as input
+  // that the server refused. Returns true when it replayed.
+  settle() {
+    if (!this.predictions.some(({ inputs }) => inputs.some(({ ordinal }) => !this.unconfirmed(ordinal)))) return false;
+    this.replay();
+    return true;
   }
 
   replay() {
@@ -291,6 +329,10 @@ export class ChannelTimeline {
       this.wakesBefore(entry.time);
       this.run(entry.time, entry.inputs);
     }
+    this.predictions = this.predictions
+      .map(({ time, inputs }) => ({ time, inputs: inputs.filter(({ ordinal }) => this.unconfirmed(ordinal)) }))
+      .filter(({ inputs }) => inputs.length);
+    for (const prediction of this.predictions) this.runPrediction(prediction);
   }
 
   // Runs the wakes up to and including time. Returns true if one ran.
@@ -339,13 +381,16 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 //   apply(entry)     async; called for each entry in sequence order, one at a time
 //   onStatus(status) called when the connection, the role or the message changes
 //   onTime(time)     called with the bigint time_ms of each time event
+//   onLost()         called when input that send() queued will never reach the log
 //   view             never send input, whatever the capability permits
 //
 // The role starts as "unknown" unless view is true. The server's Allow header (on HEAD,
 // GET, or POST) sets the role to "editor" or "viewer". If a server omits Allow, the
 // client learns its role from the first POST (202 or 403).
 export class ChannelClient {
-  constructor({ url, apply, onStatus = () => {}, onTime = () => {}, view = false, fetch = globalThis.fetch, retryMS = 250 }) {
+  constructor({
+    url, apply, onStatus = () => {}, onTime = () => {}, onLost = () => {}, view = false, fetch = globalThis.fetch, retryMS = 250,
+  }) {
     const channelURL = checkedURL(url, { loopback: true, name: "the channel URL" });
     if (channelURL.search || channelURL.hash) throw new ChannelError("the channel URL must not have a query or a fragment");
     this.host = channelURL.host;
@@ -355,13 +400,18 @@ export class ChannelClient {
     this.apply = apply;
     this.onStatus = onStatus;
     this.onTime = onTime;
+    this.onLost = onLost;
     this.fetch = fetch;
     this.retryMS = retryMS;
     this.status = { connection: "connecting", role: view ? "view-only" : "unknown", seq: null, message: "" };
     this.applied = null;
     this.lastTime = 0n;
     this.pending = [];
+    // The ordinal of pending[0]. Each queued input has an ordinal one more than the last.
+    this.pendingStart = 0;
     this.inflight = null;
+    // Batches that were sent and are not yet in the log, oldest first.
+    this.unlogged = [];
     this.lostInput = false;
     this.pumping = false;
     this.stopper = new AbortController();
@@ -375,7 +425,7 @@ export class ChannelClient {
   roleChanges(allowHeader) {
     const permits = allowPermitsPost(allowHeader);
     if (permits === null || this.status.role === "view-only") return { permits, changes: {} };
-    if (!permits) this.pending = [];
+    if (!permits) this.dropPending();
     return { permits, changes: { role: permits ? "editor" : "viewer" } };
   }
 
@@ -481,6 +531,8 @@ export class ChannelClient {
           if (entry.time !== undefined && entry.time <= this.lastTime) {
             throw new ChannelError(`entry ${entry.seq} has a time_ms that does not increase`);
           }
+          // A batch counts as logged before apply runs, so apply sees its inputs as confirmed.
+          if (entry.type === "update") this.logged(entry.updateID);
           try {
             await this.apply(entry);
           } catch (error) {
@@ -489,10 +541,13 @@ export class ChannelClient {
           if (this.stopper.signal.aborted) return false;
           this.applied = entry.seq;
           if (entry.time !== undefined) this.lastTime = entry.time;
-          if (entry.type === "update" && entry.updateID === this.inflight?.id) this.confirm();
           if (entry.type === "closed") {
-            const lost = this.pending.length > 0 || (this.inflight !== null && !this.inflight.confirmed) || this.lostInput;
+            // The server logs every batch it accepted before the closed entry.
+            const lost = this.pending.length > 0 || this.unlogged.length > 0 || this.lostInput;
+            this.pendingStart += this.pending.length;
             this.pending = [];
+            this.unlogged = [];
+            if (lost) this.onLost();
             this.setStatus({
               connection: "closed", seq: entry.seq,
               message: lost ? `${entry.reason}; unconfirmed input was lost` : entry.reason,
@@ -509,29 +564,65 @@ export class ChannelClient {
     }
   }
 
-  // The batch is in the log. Its POST is left alone: it ends with a response, a network
-  // failure or its timeout, and nothing waits for it or sends it again.
-  confirm() {
-    this.inflight.confirmed = true;
-    this.inflight.logged.abort();
+  // True while the input with this ordinal is queued or sent but not yet in the log.
+  unconfirmed(ordinal) {
+    if (ordinal >= this.pendingStart && ordinal < this.pendingStart + this.pending.length) return true;
+    return this.unlogged.some(({ from, to }) => ordinal >= from && ordinal < to);
+  }
+
+  dropPending() {
+    if (!this.pending.length) return;
+    this.pendingStart += this.pending.length;
+    this.pending = [];
+    this.onLost();
+  }
+
+  // A batch that the server will never log, such as one that it refused.
+  forget(batch) {
+    const index = this.unlogged.indexOf(batch);
+    if (index < 0) return;
+    this.unlogged.splice(index, 1);
+    this.onLost();
+  }
+
+  // An update entry arrived. If it is one of this client's batches, the batch is in the
+  // log. Its POST is left alone: it ends with a response, a network failure or its
+  // timeout, and nothing waits for it or sends it again.
+  logged(updateID) {
+    const index = this.unlogged.findIndex(({ id }) => id === updateID);
+    if (index < 0) return;
+    const [batch] = this.unlogged.splice(index, 1);
+    batch.confirmed = true;
+    batch.logged.abort();
     const changes = {};
     if (this.status.role === "unknown") changes.role = "editor";
     if (this.status.connection === "connected" && this.status.message) changes.message = "";
     if (Object.keys(changes).length) this.setStatus(changes);
   }
 
-  // Queues inputs for the next batch. Nothing is applied here: an input changes shared
-  // state only when it arrives in the log.
+  // Queues inputs for the next batch. An input changes shared state only when it arrives
+  // in the log. Returns the ordinal of each input (null for one that was dropped), which
+  // stays unconfirmed until the input is in the log or lost, or null if this client
+  // cannot send. A pointer move that replaces the last queued one takes its ordinal.
   send(inputs) {
-    if (!this.canSend) return;
+    if (!this.canSend) return null;
+    const ordinals = [];
     for (const input of inputs) {
       const last = this.pending.at(-1);
       // Only the latest position of a pointer that keeps the same buttons matters.
-      if (input.type === "pointer" && last?.type === "pointer" && last.mask === input.mask) this.pending[this.pending.length - 1] = input;
-      else if (this.pending.length < MAX_PENDING_INPUTS) this.pending.push(input);
-      else this.setStatus({ message: "input dropped: the server is not confirming it" });
+      if (input.type === "pointer" && last?.type === "pointer" && last.mask === input.mask) {
+        this.pending[this.pending.length - 1] = input;
+        ordinals.push(this.pendingStart + this.pending.length - 1);
+      } else if (this.pending.length < MAX_PENDING_INPUTS) {
+        ordinals.push(this.pendingStart + this.pending.length);
+        this.pending.push(input);
+      } else {
+        ordinals.push(null);
+        this.setStatus({ message: "input dropped: the server is not confirming it" });
+      }
     }
     this.pump();
+    return ordinals;
   }
 
   async pump() {
@@ -539,9 +630,15 @@ export class ChannelClient {
     this.pumping = true;
     try {
       while (this.pending.length && this.canSend) {
+        const from = this.pendingStart;
         const inputs = this.pending.splice(0, MAX_BATCH_INPUTS);
-        this.inflight = { id: randomBytes(12).toString("base64url"), confirmed: false, logged: new AbortController() };
-        await this.post(this.inflight, formatUpdateBody(this.inflight.id, inputs));
+        this.pendingStart += inputs.length;
+        const batch = {
+          id: randomBytes(12).toString("base64url"), from, to: from + inputs.length, confirmed: false, logged: new AbortController(),
+        };
+        this.inflight = batch;
+        this.unlogged.push(batch);
+        if (!await this.post(batch, formatUpdateBody(batch.id, inputs))) this.forget(batch);
         this.inflight = null;
       }
     } finally {
@@ -549,7 +646,8 @@ export class ChannelClient {
     }
   }
 
-  // Sends one batch until the server answers or the batch arrives in the log.
+  // Sends one batch until the server answers or the batch arrives in the log. Returns
+  // false if the server will not log it.
   async post(batch, body) {
     const stop = this.stopper.signal;
     for (let attempt = 0; !batch.confirmed && !stop.aborted; attempt += 1) {
@@ -563,33 +661,38 @@ export class ChannelClient {
         return { status: response.status, allow: response.headers.get("allow") };
       }).catch(() => ({ status: 0, allow: null })); // A timeout or a network failure: the batch stays pending.
       const { status, allow } = await Promise.race([request, aborted(batch.logged.signal).then(() => ({ status: 0, allow: null }))]);
-      if (batch.confirmed || stop.aborted) return;
+      if (batch.confirmed || stop.aborted) return true;
       if (status === 202) {
         const { permits, changes } = this.roleChanges(allow);
         if (permits === null && this.status.role === "unknown") changes.role = "editor";
         if (this.status.connection === "connected" && this.status.message) changes.message = "";
         if (Object.keys(changes).length) this.setStatus(changes);
-        return;
+        return true;
       }
       if (status === 403) {
-        this.pending = [];
-        return this.setStatus({ role: "viewer", message: "" });
+        this.dropPending();
+        this.setStatus({ role: "viewer", message: "" });
+        return false;
       }
       if (status === 410) {
         // The log reader shows the closed entry. Input that is not in the log is lost.
-        this.pending = [];
+        this.dropPending();
         this.lostInput = true;
-        return this.setStatus({ role: "viewer", message: "the channel is closed; input that was not confirmed is lost" });
+        this.setStatus({ role: "viewer", message: "the channel is closed; input that was not confirmed is lost" });
+        return false;
       }
       if (status === 404) {
-        this.pending = [];
-        return this.setStatus({ role: "viewer", message: "the channel no longer accepts input" });
+        this.dropPending();
+        this.setStatus({ role: "viewer", message: "the channel no longer accepts input" });
+        return false;
       }
       if (status >= 400 && status < 500 && status !== 429) {
-        return this.setStatus({ message: `the server rejected an input batch (HTTP ${status})` });
+        this.setStatus({ message: `the server rejected an input batch (HTTP ${status})` });
+        return false;
       }
       this.setStatus({ message: status ? `sending again (HTTP ${status})` : "sending again" });
       await sleep(Math.min(this.retryMS * 2 ** Math.min(attempt, 5), 5000), AbortSignal.any([batch.logged.signal, stop]));
     }
+    return true;
   }
 }

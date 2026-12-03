@@ -522,7 +522,7 @@ class FakeTTY extends EventEmitter {
 }
 
 // Runs qipgui connect against a fake terminal and keeps the stages it loads.
-function terminal(url, { view = false } = {}) {
+function terminal(url, { view = false, fetch } = {}) {
   const stdin = new FakeTTY();
   const stdout = new FakeTTY();
   stdout.input = stdin;
@@ -531,7 +531,7 @@ function terminal(url, { view = false } = {}) {
   const tracking = { prefetch: (entry) => loader.prefetch(entry), load: async (entry) => { stages.push(await loader.load(entry)); return stages.at(-1); } };
   const state = { stage: null, timeline: null };
   const onStage = (stage, timeline) => Object.assign(state, { stage, timeline });
-  const running = runGUI({ stdin, stdout, channel: { url, view, loader: tracking, retryMS: 10, onStage } });
+  const running = runGUI({ stdin, stdout, channel: { url, view, fetch, loader: tracking, retryMS: 10, onStage } });
   const frame = () => renderBytes(state.stage);
   const frames = () => stdout.chunks.filter((chunk) => chunk.includes("a=T")).length;
   return { stdin, stdout, running, stages, state, frame, frames, text: () => stdout.chunks.join("") };
@@ -588,7 +588,7 @@ test("two qipgui terminals on one channel show the same state as a replay of the
   await until(() => editor.frames() >= 1 && viewer.frames() >= 1, "first frames");
   const blank = editor.frame();
 
-  // Keys typed in the editor reach the server, not the local component.
+  // Keys typed in the editor reach the server, and the shared state follows the log.
   editor.stdin.emit("data", Buffer.from("12+30\r"));
   editor.stdin.emit("data", Buffer.from("\x1b[<0;40;40M\x1b[<0;40;40m"));
   // Input in the viewer's terminal changes nothing.
@@ -719,6 +719,111 @@ test("wakes that run ahead of the log are replayed when an earlier entry arrives
   assert.equal(hugeClock.now(15), big + 5n);
   assert.throws(() => new ChannelTimeline({ reset() {}, update: () => ({ wake: 0n }) }).startModule(moduleEntry), /wake time/);
   assert.throws(() => reference.timeline.applyUpdate(entryAt(3, 1300, [SNAKE_LEFT])), /must be greater/);
+});
+
+const CALC = (keysym) => [{ type: "key", keysym, flags: 1 }, { type: "key", keysym, flags: 0 }];
+
+test("predicted input runs at once and is replayed after the log entries that arrive first", async () => {
+  const data = await readFile("gui/calculator.wasm");
+  const integrity = `sha256-${(await import("node:crypto")).createHash("sha256").update(data).digest("base64")}`;
+  const moduleEntry = { seq: 0, type: "module", time: 1n, input: new Uint8Array(), url: "https://example.org/calculator.wasm", integrity };
+  const load = () => createChannelStageLoader({ fetch: async () => new Response(data) }).load(moduleEntry);
+  // The frame that the log alone gives.
+  const reference = async (entries) => {
+    const box = plainTimeline(await load());
+    box.timeline.startModule(moduleEntry);
+    for (const entry of entries) box.timeline.applyUpdate(entry);
+    return renderBytes(box.stage);
+  };
+  const pending = new Set();
+  const local = plainTimeline(await load());
+  local.timeline.unconfirmed = (ordinal) => pending.has(ordinal);
+  local.timeline.startModule(moduleEntry);
+  const predict = (time, ordinal, keysym) => {
+    const inputs = CALC(keysym).map((input, index) => ({ ordinal: ordinal + index, input }));
+    for (const { ordinal: each } of inputs) pending.add(each);
+    return local.timeline.predict(BigInt(time), inputs);
+  };
+
+  // This editor types 1. It shows before the server has it.
+  assert.ok(predict(100, 0, 0x31));
+  const own = { ...entryAt(2, 200, CALC(0x31)), updateID: "own" };
+  const other = { ...entryAt(1, 150, CALC(0x32)), updateID: "other" };
+  assert.deepEqual(renderBytes(local.stage), await reference([{ ...own, time: 100n }]));
+
+  // Another editor's 2 reaches the log first, so it goes before the predicted 1.
+  local.timeline.applyUpdate(other);
+  assert.equal(local.timeline.replays, 1);
+  assert.equal(local.timeline.predictions.length, 1);
+  assert.deepEqual(renderBytes(local.stage), await reference([other, { ...own, time: 151n }]));
+
+  // The 1 arrives in the log. It is no longer predicted, so it runs once.
+  pending.delete(0);
+  pending.delete(1);
+  local.timeline.applyUpdate(own);
+  assert.equal(local.timeline.predictions.length, 0);
+  const logged = await reference([other, own]);
+  assert.deepEqual(renderBytes(local.stage), logged);
+
+  // Input that the server will never log drops out when the timeline settles.
+  assert.ok(predict(300, 2, 0x33));
+  assert.notDeepEqual(renderBytes(local.stage), logged);
+  assert.equal(local.timeline.settle(), false, "nothing to settle while the input is unconfirmed");
+  pending.delete(2);
+  pending.delete(3);
+  assert.equal(local.timeline.settle(), true);
+  assert.equal(local.timeline.predictions.length, 0);
+  assert.deepEqual(renderBytes(local.stage), logged);
+});
+
+test("an editor shows its own input before the server answers, and removes input the server refuses", async (t) => {
+  const { channel } = await startServer(t);
+  let mode = "hold";
+  const held = [];
+  const slow = async (url, options = {}) => {
+    if (options.method !== "POST") return fetch(url, options);
+    if (mode === "refuse") return new Response(null, { status: 422 });
+    if (mode === "hold") await new Promise((resolve) => held.push(resolve));
+    return fetch(url, options);
+  };
+  const editor = terminal(channel.writeURL, { fetch: slow });
+  const viewer = terminal(channel.readURL, { view: true });
+  const errors = [];
+  for (const { running } of [editor, viewer]) running.catch((error) => errors.push(error));
+  t.after(() => {
+    for (const resolve of held) resolve();
+    for (const { stdin } of [editor, viewer]) stdin.emit("data", Buffer.from("\x03"));
+  });
+  await until(() => editor.frames() >= 1 && viewer.frames() >= 1 && editor.state.timeline?.now(performance.now()) !== null, "first frames");
+  const blank = editor.frame();
+
+  editor.stdin.emit("data", Buffer.from("7"));
+  await until(() => held.length === 1, "the POST is held");
+  assert.notDeepEqual(editor.frame(), blank, "the editor shows 7 at once");
+  assert.equal(channel.nextSeq, 1, "the server does not have it yet");
+  assert.deepEqual(viewer.frame(), blank);
+
+  // The server stores it: both terminals now show the logged state.
+  mode = "pass";
+  held.shift()();
+  await until(() => channel.nextSeq === 2, "the 7 in the log");
+  await until(() => editor.state.timeline.predictions.length === 0, "the prediction is confirmed");
+  await wait(50);
+  const seven = viewer.frame();
+  assert.notDeepEqual(seven, blank);
+  assert.deepEqual(editor.frame(), seven);
+
+  // A refused batch is removed from the editor's frame.
+  mode = "refuse";
+  editor.stdin.emit("data", Buffer.from("8"));
+  await until(() => editor.state.timeline.predictions.length === 0 && !editor.state.timeline.unconfirmed(2), "the refused 8 is dropped");
+  await wait(50);
+  assert.deepEqual(editor.frame(), seven);
+
+  for (const { stdin } of [editor, viewer]) stdin.emit("data", Buffer.from("\x03"));
+  await Promise.all([editor.running, viewer.running].map((running) => running.catch(() => {})));
+  assert.deepEqual(errors, []);
+  process.exitCode = 0;
 });
 
 test("the server sends its channel time after the replay and with each keepalive", async (t) => {

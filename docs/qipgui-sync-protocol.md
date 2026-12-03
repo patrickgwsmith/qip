@@ -404,7 +404,9 @@ event function returns can prevent a render that is not necessary. It does
 not change the log.
 
 All clients apply the same logged update times and the same wakes. A client
-must not use its local clock to set the time of an update. A client can use
+must not use its local clock to set the time of a logged update. A
+[prediction](#predict-local-input) can use the estimated channel clock,
+because a replay replaces it. A client can use
 its local clock to decide when to draw a frame.
 
 Do not give local state to the component in an update. Local presentation
@@ -433,6 +435,30 @@ The result is the same as on a client that did not run ahead. A replay
 calls only update functions until step 4, so it costs less than drawing.
 Because the clock estimate is a little behind the server, a replay occurs
 only when an entry is slower than usual.
+
+<h3 id="predict-local-input">Predict local input</h3>
+
+An editor can run its own input before the input arrives in the log, so the
+input shows without a round trip. This is a client choice. It does not
+change the protocol, and a prediction is never part of the shared history.
+
+1. Send the batch as in [Send input](#send-input). Keep the inputs of the
+   batch as predicted.
+2. Run the predicted inputs in one update at the estimated channel time, or
+   one millisecond after the last update that ran if that is later.
+3. When any entry arrives while predicted input is kept, replay as in
+   [Run ahead and replay](#run-ahead-and-replay). After the kept entries,
+   run each predicted input again, in the order the user made it, except
+   the inputs that are now in the log.
+4. Remove predicted input that the server will never log, such as input in
+   a batch that got a `403`, `404`, `410` or other refusal, and replay.
+
+An entry whose `update_id` is one of the editor's batches confirms its
+inputs, so they run once, at the entry's `time_ms`. Thus the frame can change
+a little when the entry arrives: the input moves to the server's time, and
+input from other editors that the server ordered first runs before it. After
+the last predicted input is confirmed or removed, the state is the same as
+on a client that did not predict.
 
 ### Apply a `closed` entry
 
