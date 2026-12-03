@@ -87,15 +87,30 @@ fn pixel(c: vec4f) -> vec4f {
 ```
 
 `make components-wgsl-wasm` builds `components/**/*.wgsl` this way, such as
-`components/rgba/invert.wgsl`. Kernels cannot read tile coordinates.
+`components/rgba/invert.wgsl`.
 
 A kernel reads a neighbor with `sample(dx, dy)`, as
-`components/rgba/box-blur-3x3.wgsl` does. The offsets must be integer
-literals or `const`s, so the compiler derives the halo from them and exports
-`calculate_halo_px` and `uniform_set_width_and_height`. Samples are clamped to
-the image, the same as the host's halo, so a module whose kernels sample gives
-the same pixels as running each kernel as its own stage. An offset that
-depends on a uniform, such as a blur radius, is not supported yet.
+`components/rgba/box-blur-3x3.wgsl` does. Each offset must be an integer
+literal or `const`, or an i32 expression clamped to them, so the compiler
+derives the halo from them and exports `calculate_halo_px` and
+`uniform_set_width_and_height`. A blur whose radius is a uniform clamps its
+offsets to the largest radius, as `components/rgba/wgsl/gaussian-blur.wgsl`
+does, and pays for that halo at every radius. Halos add up per axis, so a
+horizontal and a vertical pass of radius r need a halo of r, and the
+module's halo is at most 48. Samples are clamped to the image, the same as
+the host's halo, so a module whose kernels sample gives the same pixels as
+running each kernel as its own stage.
+
+Kernels may also call `pixel_position()`, the pixel centre in the image,
+`(x + 0.5, y + 0.5)`; `image_size()`, the width and height; and
+`input_pixel()`, the pixel the module received before any of its kernels
+ran, as `components/rgba/wgsl/unsharp-mask.wgsl` does to sharpen against its
+blur. All three are vec2f, vec2f and vec4f.
+
+`components/rgba/wgsl` holds WGSL ports of the WAT filters in
+`components/rgba`. `test/rgba-wgsl-ports.mjs` checks that each gives the same
+pixels as its WAT filter, and `tools/benchmark-rgba-wgsl-ports.mjs` times
+them.
 
 `text/wgsl/pixel-kernels.mjs` plans these kernels:
 
@@ -104,14 +119,17 @@ depends on a uniform, such as a blur radius, is not supported yet.
   host makes one tile pass for all of them, with a halo that is the sum of the
   kernels' halos. The output is bit for bit the same as running each stage in
   turn in f32. Each stage's names get an `s<i>_` prefix, so `brightness` in
-  stage 0 becomes the uniform `s0_brightness`.
+  stage 0 becomes the uniform `s0_brightness`. Only stage 0 may call
+  `input_pixel()`, since in a fused module it reads the first stage's input.
 - `pixelKernelPasses(source)` groups the kernels into passes. Each kernel
   that samples starts a pass, and point kernels join the pass before them.
 - `pixelKernelsToComputeShader(source)` wraps a kernel source in a WebGPU
   compute shader with one entry point per pass, `qip_pass0` and on, and one
   invocation per pixel. Dispatch them in order and swap `qip_src` and
-  `qip_dst` between passes. If a kernel samples, set the `qip_width` and
-  `qip_height` overrides to the image size. GPU output can differ from the
+  `qip_dst` between passes. If a kernel samples or calls `pixel_position()`
+  or `image_size()`, set the `qip_width` and `qip_height` overrides to the
+  image size. If a kernel calls `input_pixel()`, bind the module's input to
+  `qip_input` as well. GPU output can differ from the
   Wasm output by about one ulp, because the GPU can fuse multiply-adds.
 
 ## Reference Implementation Notes

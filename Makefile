@@ -1628,6 +1628,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/i-regexp-to-wasm.mjs
 	node --test test/validate-hostname.mjs
 	node --test test/wgsl-pixel-kernels.mjs
+	node --test test/rgba-wgsl-ports.mjs
 	node --test test/bmp-png.mjs
 	node --test test/bmp-b8g8r8a8-srgb-webp-lossy.mjs
 	node --test test/bmp-b8g8r8a8-srgb-avif-lossy.mjs

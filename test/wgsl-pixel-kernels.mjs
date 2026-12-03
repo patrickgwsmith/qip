@@ -242,3 +242,32 @@ test("compute wrapper starts a pass at each kernel that samples", async () => {
   // A member named `sample` does not make a kernel sample.
   assert.deepEqual(pixelKernelPasses("fn a(c: vec4f) -> vec4f { return c.sample; }\nfn b(c: vec4f) -> vec4f { return c; }"), [["a", "b"]]);
 });
+
+test("compute wrapper defines the tile builtins a kernel calls", () => {
+  const shader = pixelKernelsToComputeShader(
+    "fn k(c: vec4f) -> vec4f { return input_pixel() * (pixel_position() / image_size()).x; }",
+  );
+  assert.match(shader, /override qip_width: u32;/);
+  assert.match(shader, /fn pixel_position\(\) -> vec2f \{ return vec2f\(qip_pos\) \+ 0\.5; \}/);
+  assert.match(shader, /fn image_size\(\) -> vec2f/);
+  assert.match(shader, /@binding\(2\) var<storage, read> qip_input: array<vec4f>;/);
+  assert.match(shader, /qip_pos = vec2i\(i32\(id\.x % qip_width\), i32\(id\.x \/ qip_width\)\);\n  qip_index = id\.x;/);
+  assert.doesNotMatch(shader, /fn sample/);
+});
+
+test("fusion keeps input_pixel to the first stage", () => {
+  const sharpen = "fn k(c: vec4f) -> vec4f { return input_pixel() - c; }";
+  fusePixelKernels([sharpen, "fn k(c: vec4f) -> vec4f { return c; }"]);
+  assert.throws(() => fusePixelKernels(["fn k(c: vec4f) -> vec4f { return c; }", sharpen]), /stage 1 calls input_pixel/);
+});
+
+test("fused position kernels match running each stage in turn", async () => {
+  const sources = [await readFile("components/rgba/wgsl/vignette.wgsl", "utf8"), await kernelSource("box-blur-3x3")];
+  const fused = fusePixelKernels(sources);
+  const image = sampleTile(WIDTH * HEIGHT * 4);
+  let expected = image;
+  for (const source of sources) expected = runImage(await instantiateTile(await compile(source)), expected, WIDTH, HEIGHT);
+  const fusedModule = await compile(fused.source);
+  assertBitsEqual(runImage(await instantiateTile(fusedModule), image, WIDTH, HEIGHT), expected);
+  await execFileAsync(qip, ["run", "-i", fusedModule, "--", ...tileCheckers]);
+});

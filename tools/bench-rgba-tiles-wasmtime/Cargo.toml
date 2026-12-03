@@ -1,0 +1,13 @@
+[package]
+name = "bench-rgba-tiles-wasmtime"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wasmtime = { version = "49", default-features = false, features = ["std", "runtime", "cranelift"] }
+
+[profile.release]
+debug = false
+
+[workspace]

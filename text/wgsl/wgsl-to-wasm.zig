@@ -156,16 +156,25 @@
 //!     return (sample(-1, 0) + c + sample(1, 0)) / 3.0;
 //!   }
 //!
-//! Each offset must be an integer literal or `const`, so the compiler knows
-//! the footprint without running the kernel: a kernel's halo is its largest
-//! |dx| or |dy|, and the module's halo is the sum over its kernels, at most
-//! 32. A module whose kernels sample exports `calculate_halo_px` and
-//! `uniform_set_width_and_height`. Each sampling kernel starts a pass that
-//! reads the previous pass's output and writes a region that shrinks by the
-//! kernel's halo, so the last pass writes the 64x64 core; point kernels join
-//! the pass before them. Samples are clamped to the image, as the host clamps
-//! the halo, so a fused module gives the same pixels as running each kernel
-//! as its own stage.
+//! Each offset must be an integer literal or `const`, or an i32 expression
+//! clamped to them, such as `sample(clamp(i - r, -12, 12), 0)`, so the
+//! compiler knows the footprint without running the kernel: a kernel's reach
+//! is its largest |dx| and its largest |dy|, and the module's halo is the
+//! larger of their sums over its kernels, at most 48. A module whose kernels
+//! sample exports `calculate_halo_px` and `uniform_set_width_and_height`.
+//! Each sampling kernel starts a pass that reads the previous pass's output
+//! and writes a region that shrinks by the kernel's reach on each axis, so
+//! the last pass writes the 64x64 core; point kernels join the pass before
+//! them. Samples are clamped to the image, as the host clamps the halo, so a
+//! fused module gives the same pixels as running each kernel as its own
+//! stage. The halo is fixed, so a kernel whose radius is a uniform pays for
+//! its largest radius.
+//!
+//! Kernels may also call `pixel_position()`, the pixel centre in the image
+//! as a vec2f, `(x + 0.5, y + 0.5)` as for a fragment shader; `image_size()`,
+//! the image's width and height as a vec2f; and `input_pixel()`, the pixel
+//! the module received, before any kernel ran. A module that calls them also
+//! exports `uniform_set_width_and_height`.
 //!
 //! WGSL's defined behavior replaces Wasm traps: integer division by zero
 //! returns the dividend, remainder by zero returns 0, signed MIN / -1 returns
@@ -225,12 +234,17 @@ const GLOBAL_FIRST_OVERRIDE: u32 = 1;
 // buffer of the same size follows it.
 const TILE_INPUT_PTR: u32 = 0;
 const TILE_SIZE: u32 = 64;
-const MAX_HALO: u32 = 32;
+const MAX_HALO: u32 = 48;
 const FN_TILE: u32 = 2;
 // Only modules whose kernels sample have `sample`, so kernels follow it there.
 const FN_SAMPLE: u32 = 3;
 // Tile state globals, after the overrides in a module whose kernels sample.
-const TileState = enum(u32) { width, height, x0, y0, col, row, lo, hi };
+// In a module whose kernels sample or call pixel_position, image_size or
+// input_pixel, they come first, at GLOBAL_FIRST_OVERRIDE, and the overrides
+// follow them, so kernel code can name them before the overrides are known.
+// `input_at` is the address of the current pixel's copy of the input.
+const TileState = enum(u32) { width, height, x0, y0, col, row, lo_x, hi_x, lo_y, hi_y, input_at };
+const TILE_STATE_COUNT: u32 = @typeInfo(TileState).@"enum".fields.len;
 
 var input_buf: [INPUT_CAP]u8 = undefined;
 var output_buf: [OUTPUT_CAP]u8 = undefined;
@@ -800,11 +814,20 @@ var allow_void_call = false;
 var kernel_count: usize = 0;
 var in_kernel = false;
 var kernel_returned = false;
-// Each kernel's halo, the largest |dx| or |dy| it samples, and their sum.
-var kernel_halos: [MAX_KERNELS]u8 = undefined;
+// Each kernel's reach, the largest |dx| and |dy| it samples, and their sums
+// over the kernels, per axis. The module's halo is the larger sum.
+var kernel_reach: [MAX_KERNELS][2]u8 = undefined;
 var kernel_samples: [MAX_KERNELS]bool = undefined;
+var tile_reach: [2]u32 = .{ 0, 0 };
 var tile_halo: u32 = 0;
 var tile_samples = false;
+// Set before parsing when a kernel module names sample, pixel_position,
+// image_size or input_pixel; it then has the TileState globals.
+var tile_state = false;
+var tile_uses_position = false;
+var tile_uses_input = false;
+// The first override's global index.
+var override_base: u32 = GLOBAL_FIRST_OVERRIDE;
 
 // Opt-in, bounded compute IR. Capture only after the scalar parser validates
 // each expression. If this budget is exceeded, retain the scalar compilation.
@@ -1085,9 +1108,12 @@ fn emitLiteral(w: *Buf, lit: Literal) CompileError!void {
 // ---------------------------------------------------------------------------
 // Expressions
 
-const NodeKind = enum(u8) { lit, local, override, gid_x, array_len, load, lane, swizzle, unary, binary, call, sample, texture_dims, user_call, const_load };
+const NodeKind = enum(u8) { lit, local, override, gid_x, array_len, load, lane, swizzle, unary, binary, call, sample, texture_dims, user_call, const_load, tile_builtin };
 
-const Callee = enum(u8) { abs, sign, min, max, clamp, select, sqrt, inverse_sqrt, floor, ceil, trunc, round, fract, sin, cos, tan, asin, acos, atan, atan2, tanh, exp, exp2, log, log2, pow, step, smoothstep, dot, length, distance, normalize, mix, to_f32, to_i32, to_u32, to_bool, vec2f, vec3f, vec4f, vec2i, vec2u, vec4u, texture_load, dpdx, dpdy, fwidth, unpack4xU8, pack4xU8 };
+// A pixel kernel's zero-argument builtins, the `op` of a tile_builtin node.
+const TileBuiltin = enum(u8) { pixel_position, image_size, input_pixel };
+
+const Callee = enum(u8) { abs, sign, min, max, clamp, select, sqrt, inverse_sqrt, floor, ceil, trunc, round, fract, sin, cos, tan, asin, acos, atan, atan2, tanh, exp, exp2, log, log2, pow, step, smoothstep, dot, length, distance, normalize, mix, to_f32, to_i32, to_u32, to_bool, vec2f, vec3f, vec4f, vec2i, vec2u, vec4u, texture_load, dpdx, dpdy, fwidth, unpack4xU8, pack4xU8, sample_at };
 
 const Node = struct {
     kind: NodeKind,
@@ -2760,7 +2786,7 @@ fn applyCall(entry: OpEntry, argc: u8) CompileError!void {
         .min, .max, .dot, .pow, .atan2, .step, .distance => 2,
         .clamp, .select, .mix, .smoothstep => 3,
         .vec2f, .vec3f, .vec4f, .vec2i, .vec2u, .vec4u => @min(argc, vecLen(conversionTarget(callee).?)),
-        .texture_load => 2,
+        .texture_load, .sample_at => 2,
         else => 1,
     };
     if (argc != want or val_len < argc) return fail(entry.offset, .type_mismatch);
@@ -2888,6 +2914,19 @@ fn applyCall(entry: OpEntry, argc: u8) CompileError!void {
             };
             if (!ok) return fail(entry.offset, .type_mismatch);
         },
+        .sample_at => {
+            // sample(dx, dy) with runtime offsets, each bounded by a clamp
+            // to constants, so the halo is still known at compile time.
+            if (!in_kernel) return fail(entry.offset, .unsupported);
+            var reach: [2]u32 = undefined;
+            for (kids[0..2], 0..) |kid, axis| {
+                if (!convertible(nodes[kid].ty, .i32)) return fail(nodes[kid].offset, .type_mismatch);
+                reach[axis] = offsetBound(kid) orelse return fail(nodes[kid].offset, .unsupported);
+            }
+            try noteSampleReach(reach[0], reach[1], entry.offset);
+            opnd = .i32;
+            ty = .vec4f;
+        },
         .texture_load => {
             // textureLoad(t, coords, level) after the texture argument.
             if (!isIVec(t0) or vecLen(t0) != 2 or !isInt(nodes[kids[1]].ty)) return fail(entry.offset, .type_mismatch);
@@ -3001,23 +3040,89 @@ fn parseSampleOffset() CompileError!i32 {
     return @intCast(if (negate) -lit.int_value else lit.int_value);
 }
 
-// `sample(dx, dy)` in a pixel kernel; the name is the current token.
+// Records that the current kernel samples up to rx columns and ry rows away.
+fn noteSampleReach(rx: u32, ry: u32, at: u32) CompileError!void {
+    kernel_samples[kernel_count] = true;
+    const reach = &kernel_reach[kernel_count];
+    for ([2]u32{ rx, ry }, 0..) |r, axis| if (r > reach[axis]) {
+        if (tile_reach[axis] + r > MAX_HALO) return fail(at, .unsupported);
+        reach[axis] = @intCast(r);
+    };
+}
+
+// The token after a constant sample offset at `at`, an integer literal or
+// `const`, optionally negated, or null when there is none.
+fn constOffsetEnd(at: usize) ?usize {
+    var i = at;
+    if (tokens[i].kind == .minus) i += 1;
+    const t = tokens[i];
+    const known = t.kind == .int_lit or (t.kind == .ident and for (consts[0..const_count]) |c| {
+        if (sameName(c.name, t)) break true;
+    } else false);
+    return if (known) i + 1 else null;
+}
+
+// Whether `sample(` at pos has two constant offsets: `dx, dy)` or `dx, dy,)`.
+fn constantSampleOffsets() bool {
+    const i = constOffsetEnd(pos + 2) orelse return false;
+    if (tokens[i].kind != .comma) return false;
+    const j = constOffsetEnd(i + 1) orelse return false;
+    return tokens[j].kind == .r_paren or (tokens[j].kind == .comma and tokens[j + 1].kind == .r_paren);
+}
+
+// |v| of a constant integer node: a literal or `const`, or one negated.
+fn constIntBound(index: u16) ?u32 {
+    const node = nodes[index];
+    if (node.kind == .unary and @as(Tk, @enumFromInt(node.op)) == .minus) return constIntBound(node.kids[0]);
+    if (node.kind != .lit or !(node.ty == .abstract_int or node.ty == .i32)) return null;
+    if (@abs(node.lit.int_value) > MAX_HALO) return null;
+    return @intCast(@abs(node.lit.int_value));
+}
+
+// The largest |offset| a runtime sample offset can take: a constant, or a
+// clamp whose low and high bounds are constants.
+fn offsetBound(index: u16) ?u32 {
+    if (constIntBound(index)) |b| return b;
+    const node = nodes[index];
+    if (node.kind != .call or @as(Callee, @enumFromInt(node.op)) != .clamp) return null;
+    const lo = constIntBound(node.kids[1]) orelse return null;
+    const hi = constIntBound(node.kids[2]) orelse return null;
+    return @max(lo, hi);
+}
+
+// `sample(dx, dy)` in a pixel kernel; the name is the current token. With
+// constant offsets it is one node. Otherwise it opens a call whose arguments
+// must each be a constant or a clamp to constants (see offsetBound).
 fn parseSample(t: Token) CompileError!bool {
     if (!in_kernel) return fail(t.start, .unsupported);
+    if (!constantSampleOffsets()) {
+        pos += 2;
+        try pushOp(.{ .kind = .call, .op = @intFromEnum(Callee.sample_at), .offset = t.start });
+        return false;
+    }
     pos += 2;
     const dx = try parseSampleOffset();
     _ = try expect(.comma);
     const dy = try parseSampleOffset();
     if (peek().kind == .comma) _ = advance();
     _ = try expect(.r_paren);
-    const reach: u8 = @intCast(@max(@abs(dx), @abs(dy)));
-    kernel_samples[kernel_count] = true;
-    const halo = &kernel_halos[kernel_count];
-    if (reach > halo.*) {
-        if (tile_halo + reach > MAX_HALO) return fail(t.start, .unsupported);
-        halo.* = reach;
-    }
+    try noteSampleReach(@abs(dx), @abs(dy), t.start);
     _ = try pushNode(.{ .kind = .sample, .ty = .vec4f, .lit = .{ .ty = .i32, .int_value = dx }, .ref = @bitCast(dy), .offset = t.start });
+    return true;
+}
+
+// pixel_position(), image_size() or input_pixel() in a pixel kernel.
+fn parseTileBuiltin(t: Token, which: TileBuiltin) CompileError!bool {
+    if (!in_kernel) return fail(t.start, .unsupported);
+    pos += 2;
+    _ = try expect(.r_paren);
+    switch (which) {
+        .pixel_position => tile_uses_position = true,
+        .input_pixel => tile_uses_input = true,
+        .image_size => {},
+    }
+    const ty: Ty = if (which == .input_pixel) .vec4f else .vec2f;
+    _ = try pushNode(.{ .kind = .tile_builtin, .op = @intFromEnum(which), .ty = ty, .offset = t.start });
     return true;
 }
 
@@ -3063,6 +3168,7 @@ fn parseIdentOperand() CompileError!bool {
             return true;
         }
         if (std.mem.eql(u8, name, "sample")) return parseSample(t);
+        if (std.meta.stringToEnum(TileBuiltin, name)) |which| return parseTileBuiltin(t, which);
         if (lookupHelper(t)) |index| {
             pos += 2;
             if (peek().kind == .r_paren) {
@@ -3324,6 +3430,7 @@ fn concretize(root: u16, want: ?Ty) CompileError!void {
                         const level = node.kids[1];
                         try setNodeTy(level, defaultTy(nodes[level].ty));
                     },
+                    .sample_at => for (node.kids[0..2]) |kid| try setNodeTy(kid, .i32),
                     .to_f32, .to_i32, .to_u32, .to_bool => {
                         const arg = node.opnd_ty;
                         node.opnd_ty = if (isAbstract(arg) and convertible(arg, node.ty)) node.ty else defaultTy(arg);
@@ -4497,7 +4604,7 @@ fn emitNode(node: Node) CompileError!void {
         .local => try body.localGet(node.ref),
         .override => {
             try body.byte(0x23);
-            try body.uleb(GLOBAL_FIRST_OVERRIDE + node.ref);
+            try body.uleb(override_base + node.ref);
         },
         .gid_x => try body.localGet(0),
         .array_len => {
@@ -4512,6 +4619,30 @@ fn emitNode(node: Node) CompileError!void {
             try body.uleb(FN_SAMPLE);
         },
         .lane => try body.simdLane(if (isIVec(node.opnd_ty)) SIMD_I32X4_EXTRACT_LANE else SIMD_F32X4_EXTRACT_LANE, node.op),
+        .tile_builtin => switch (@as(TileBuiltin, @enumFromInt(node.op))) {
+            // The pixel centre, (x0 + col + 0.5, y0 + row + 0.5), as the
+            // fragment shader's position.
+            .pixel_position => for ([2][2]TileState{ .{ .x0, .col }, .{ .y0, .row } }, 0..) |axis, lane| {
+                try globalGet(&body, axis[0]);
+                try globalGet(&body, axis[1]);
+                try body.byte(0x6a); // i32.add
+                try body.byte(0xb2); // f32.convert_i32_s
+                try body.f32Const(0.5);
+                try body.byte(0x92); // f32.add
+                if (lane == 0) try body.simd(SIMD_F32X4_SPLAT) else try body.simdLane(SIMD_F32X4_REPLACE_LANE, 1);
+            },
+            .image_size => for ([2]TileState{ .width, .height }, 0..) |state, lane| {
+                try globalGet(&body, state);
+                try body.byte(0xb2);
+                if (lane == 0) try body.simd(SIMD_F32X4_SPLAT) else try body.simdLane(SIMD_F32X4_REPLACE_LANE, 1);
+            },
+            .input_pixel => {
+                try globalGet(&body, .input_at);
+                try body.simd(SIMD_LOAD);
+                try body.byte(4);
+                try body.uleb(0);
+            },
+        },
         .user_call => {
             try body.byte(0x10);
             try body.uleb(helperFn(node.op));
@@ -4675,6 +4806,10 @@ fn emitNode(node: Node) CompileError!void {
                 try body.simd(SIMD_I32X4_SPLAT);
             },
             .texture_load => try emitTextureLoad(),
+            .sample_at => {
+                try body.byte(0x10);
+                try body.uleb(FN_SAMPLE);
+            },
             .dpdx, .dpdy, .fwidth => |callee| {
                 if (!isVec(node.ty)) try body.simd(SIMD_F32X4_SPLAT);
                 try body.i32Const(@intFromEnum(callee) - @intFromEnum(Callee.dpdx));
@@ -5508,7 +5643,7 @@ fn parseKernel(fn_tok: Token) CompileError!void {
     return_ty = .vec4f;
     in_kernel = true;
     kernel_returned = false;
-    kernel_halos[kernel_count] = 0;
+    kernel_reach[kernel_count] = .{ 0, 0 };
     kernel_samples[kernel_count] = false;
     while (block_len > 0) {
         if (peek().kind == .eof) return fail(peek().start, .syntax);
@@ -5518,7 +5653,8 @@ fn parseKernel(fn_tok: Token) CompileError!void {
     // Every path must return; requiring a final `return` proves that simply.
     if (!kernel_returned) return fail(tokens[pos - 1].start, .unsupported);
     try emitFunction(&kernel_code);
-    tile_halo += kernel_halos[kernel_count];
+    for (&tile_reach, kernel_reach[kernel_count]) |*total, r| total.* += r;
+    tile_halo = @max(tile_reach[0], tile_reach[1]);
     tile_samples = tile_samples or kernel_samples[kernel_count];
     kernel_count += 1;
 }
@@ -5669,7 +5805,7 @@ fn emitResetOverrides(w: *Buf) CompileError!void {
     for (overrides[0..override_count], 0..) |o, i| {
         try emitLiteral(w, o.value);
         try w.byte(0x24);
-        try w.uleb(GLOBAL_FIRST_OVERRIDE + i);
+        try w.uleb(override_base + i);
     }
 }
 
@@ -5753,7 +5889,7 @@ fn emitRender(w: *Buf) CompileError!void {
 // A fragment module's `width` uniform and the derived height follow the
 // overrides.
 fn globalWidth() u32 {
-    return @intCast(GLOBAL_FIRST_OVERRIDE + override_count);
+    return @intCast(override_base + override_count);
 }
 
 // Fragment render: one call of the entry per pixel, in row order, with the
@@ -6315,7 +6451,7 @@ fn emitModule() CompileError!usize {
     if (!vectorized and scalar_code.len != 0) try w.raw(scalar_code.bytes[0..scalar_code.len]) else try emitFunction(&w);
     if (uses_derivatives) try emitDerivFunction(&w);
     try w.raw(helper_code.bytes[0..helper_code.len]);
-    for (overrides[0..override_count], 0..) |o, i| try emitSetter(&w, @intCast(GLOBAL_FIRST_OVERRIDE + i), o.ty);
+    for (overrides[0..override_count], 0..) |o, i| try emitSetter(&w, @intCast(override_base + i), o.ty);
     if (fragment_entry) try emitSetter(&w, globalWidth(), .u32);
     w.endSize(at);
 
@@ -6354,12 +6490,22 @@ fn scratchPtr() u32 {
     return TILE_INPUT_PTR + tileBytes();
 }
 
+// input_pixel() reads this copy of the tile as the host passed it.
+fn inputCopyPtr() u32 {
+    return TILE_INPUT_PTR + 2 * tileBytes();
+}
+
+fn tilePages() u32 {
+    const end = if (tile_uses_input) inputCopyPtr() + tileBytes() else if (tile_samples) scratchPtr() + tileBytes() else tileBytes();
+    return (end + 0xffff) / 0x10000;
+}
+
 fn firstKernelFn() u32 {
     return if (tile_samples) FN_SAMPLE + 1 else FN_SAMPLE;
 }
 
 fn stateGlobal(state: TileState) u32 {
-    return @intCast(GLOBAL_FIRST_OVERRIDE + override_count + @intFromEnum(state));
+    return GLOBAL_FIRST_OVERRIDE + @intFromEnum(state);
 }
 
 fn globalGet(w: *Buf, state: TileState) CompileError!void {
@@ -6379,12 +6525,47 @@ fn emitKernelCalls(w: *Buf, from: usize, to: usize) CompileError!void {
     }
 }
 
+// Sets the row and col globals, and input_at, for the pixel at byte p.
+fn emitPointPosition(w: *Buf, p: u32) CompileError!void {
+    const span = tileSpan();
+    if (tile_uses_position) {
+        const pow2 = span & (span - 1) == 0;
+        try w.localGet(p);
+        if (pow2) {
+            try w.i32Const(@intCast(@ctz(span * 16)));
+            try w.byte(0x76); // i32.shr_u
+        } else {
+            try w.i32Const(@intCast(span * 16));
+            try w.byte(0x6e); // i32.div_u
+        }
+        try globalSet(w, .row);
+        try w.localGet(p);
+        try w.i32Const(4);
+        try w.byte(0x76);
+        if (pow2) {
+            try w.i32Const(@intCast(span - 1));
+            try w.byte(0x71); // i32.and
+        } else {
+            try w.i32Const(@intCast(span));
+            try w.byte(0x70); // i32.rem_u
+        }
+        try globalSet(w, .col);
+    }
+    if (tile_uses_input) {
+        try w.localGet(p);
+        try w.i32Const(@intCast(inputCopyPtr()));
+        try w.byte(0x6a);
+        try globalSet(w, .input_at);
+    }
+}
+
 // for (p = 0; p < tile bytes; p += 16) store(p, kernels(load(p))), in place.
 fn emitPointPass(w: *Buf, p: u32, from: usize, to: usize) CompileError!void {
     try w.raw(&.{ 0x02, 0x40, 0x03, 0x40 });
     try w.localGet(p);
     try w.i32Const(@bitCast(tileBytes()));
     try w.raw(&.{ 0x4f, 0x0d, 0x01 }); // i32.ge_u br_if 1
+    try emitPointPosition(w, p);
     try w.localGet(p);
     try w.localGet(p);
     try w.simd(SIMD_LOAD);
@@ -6406,28 +6587,33 @@ const TILE_ROW: u32 = 2;
 const TILE_COL: u32 = 3;
 const TILE_P: u32 = 4;
 
-// Runs kernels [from, to) on rows and columns [inset, span - inset) into
-// the scratch buffer, with samples reading [read, span - read), then copies
-// those rows back so the next pass reads them in place.
-fn emitSamplePass(w: *Buf, from: usize, to: usize, read: u32, inset: u32) CompileError!void {
+// Runs kernels [from, to) on columns [inset[0], span - inset[0]) and rows
+// [inset[1], span - inset[1]) into the scratch buffer, with samples reading
+// the region inset by `read`, then copies those rows back so the next pass
+// reads them in place.
+fn emitSamplePass(w: *Buf, from: usize, to: usize, read: [2]u32, inset: [2]u32) CompileError!void {
     const span = tileSpan();
-    try w.i32Const(@intCast(read));
-    try globalSet(w, .lo);
-    try w.i32Const(@intCast(span - 1 - read));
-    try globalSet(w, .hi);
-    try w.i32Const(@intCast(inset));
+    try w.i32Const(@intCast(read[0]));
+    try globalSet(w, .lo_x);
+    try w.i32Const(@intCast(span - 1 - read[0]));
+    try globalSet(w, .hi_x);
+    try w.i32Const(@intCast(read[1]));
+    try globalSet(w, .lo_y);
+    try w.i32Const(@intCast(span - 1 - read[1]));
+    try globalSet(w, .hi_y);
+    try w.i32Const(@intCast(inset[1]));
     try w.localSet(TILE_ROW);
     try w.raw(&.{ 0x02, 0x40, 0x03, 0x40 });
     try w.localGet(TILE_ROW);
-    try w.i32Const(@intCast(span - inset));
+    try w.i32Const(@intCast(span - inset[1]));
     try w.raw(&.{ 0x4f, 0x0d, 0x01 }); // i32.ge_u br_if 1
     try w.localGet(TILE_ROW);
     try globalSet(w, .row);
-    try w.i32Const(@intCast(inset));
+    try w.i32Const(@intCast(inset[0]));
     try w.localSet(TILE_COL);
     try w.raw(&.{ 0x02, 0x40, 0x03, 0x40 });
     try w.localGet(TILE_COL);
-    try w.i32Const(@intCast(span - inset));
+    try w.i32Const(@intCast(span - inset[0]));
     try w.raw(&.{ 0x4f, 0x0d, 0x01 });
     try w.localGet(TILE_COL);
     try globalSet(w, .col);
@@ -6440,6 +6626,12 @@ fn emitSamplePass(w: *Buf, from: usize, to: usize, read: u32, inset: u32) Compil
     try w.i32Const(4);
     try w.byte(0x74);
     try w.localTee(TILE_P);
+    if (tile_uses_input) {
+        try w.localGet(TILE_P);
+        try w.i32Const(@intCast(inputCopyPtr()));
+        try w.byte(0x6a);
+        try globalSet(w, .input_at);
+    }
     try w.localGet(TILE_P);
     try w.simd(SIMD_LOAD);
     try w.byte(4);
@@ -6460,8 +6652,8 @@ fn emitSamplePass(w: *Buf, from: usize, to: usize, read: u32, inset: u32) Compil
     try w.raw(&.{ 0x0c, 0x00, 0x0b, 0x0b });
     // The copy also moves scratch columns outside the region, but no later
     // pass reads them.
-    const start = (inset * span + inset) * 16;
-    const end = ((span - 1 - inset) * span + span - inset) * 16;
+    const start = (inset[1] * span + inset[0]) * 16;
+    const end = ((span - 1 - inset[1]) * span + span - inset[0]) * 16;
     try w.i32Const(@intCast(TILE_INPUT_PTR + start));
     try w.i32Const(@intCast(scratchPtr() + start));
     try w.i32Const(@intCast(end - start));
@@ -6470,7 +6662,7 @@ fn emitSamplePass(w: *Buf, from: usize, to: usize, read: u32, inset: u32) Compil
 
 fn emitTile(w: *Buf) CompileError!void {
     const at = try w.beginSize();
-    if (!tile_samples) {
+    if (!tile_state) {
         try w.raw(&.{ 1, 1, 0x7f }); // (local $p i32) after the x and y parameters
         try emitPointPass(w, 2, 0, kernel_count);
         try w.byte(0x0b);
@@ -6485,16 +6677,24 @@ fn emitTile(w: *Buf) CompileError!void {
     try w.localGet(1);
     try w.raw(&.{ 0xfc, 0x00 });
     try globalSet(w, .y0);
+    if (tile_uses_input) {
+        try w.i32Const(@intCast(inputCopyPtr()));
+        try w.i32Const(@intCast(TILE_INPUT_PTR));
+        try w.i32Const(@intCast(tileBytes()));
+        try w.raw(&.{ 0xfc, 0x0a, 0x00, 0x00 }); // memory.copy
+    }
     // Point kernels before the first sampling kernel run on the whole buffer.
     var k: usize = 0;
     while (k < kernel_count and !kernel_samples[k]) k += 1;
     if (k > 0) try emitPointPass(w, TILE_P, 0, k);
-    var inset: u32 = 0;
+    // An axis whose kernels reach less than the halo starts further in, so
+    // every axis ends on the 64x64 core.
+    var inset = [2]u32{ tile_halo - tile_reach[0], tile_halo - tile_reach[1] };
     while (k < kernel_count) {
         var end = k + 1;
         while (end < kernel_count and !kernel_samples[end]) end += 1;
         const read = inset;
-        inset += kernel_halos[k];
+        for (&inset, kernel_reach[k]) |*i, r| i.* += r;
         try emitSamplePass(w, k, end, read, inset);
         k = end;
     }
@@ -6515,7 +6715,7 @@ fn emitKeep(w: *Buf, v: u32, m: u32, is_max: bool) CompileError!void {
 
 // out = the buffer index of pos + d, clamped to the image and then to the
 // pass's read region.
-fn emitSampleAxis(w: *Buf, d: u32, out: u32, at: TileState, origin: TileState, size: TileState) CompileError!void {
+fn emitSampleAxis(w: *Buf, d: u32, out: u32, at: TileState, origin: TileState, size: TileState, lo: TileState, hi: TileState) CompileError!void {
     const m: u32 = 4;
     try globalGet(w, at);
     try w.localGet(d);
@@ -6535,10 +6735,10 @@ fn emitSampleAxis(w: *Buf, d: u32, out: u32, at: TileState, origin: TileState, s
     try globalGet(w, origin);
     try w.byte(0x6b);
     try w.localSet(out);
-    try globalGet(w, .lo);
+    try globalGet(w, lo);
     try w.localSet(m);
     try emitKeep(w, out, m, true);
-    try globalGet(w, .hi);
+    try globalGet(w, hi);
     try w.localSet(m);
     try emitKeep(w, out, m, false);
 }
@@ -6547,8 +6747,8 @@ fn emitSampleAxis(w: *Buf, d: u32, out: u32, at: TileState, origin: TileState, s
 fn emitSample(w: *Buf) CompileError!void {
     const at = try w.beginSize();
     try w.raw(&.{ 1, 3, 0x7f }); // (local $col i32) (local $row i32) (local $m i32)
-    try emitSampleAxis(w, 0, 2, .col, .x0, .width);
-    try emitSampleAxis(w, 1, 3, .row, .y0, .height);
+    try emitSampleAxis(w, 0, 2, .col, .x0, .width, .lo_x, .hi_x);
+    try emitSampleAxis(w, 1, 3, .row, .y0, .height, .lo_y, .hi_y);
     try w.localGet(3);
     try w.i32Const(@intCast(tileSpan()));
     try w.byte(0x6c);
@@ -6580,8 +6780,10 @@ fn emitSetWidthAndHeight(w: *Buf) CompileError!void {
 fn emitTileModule() CompileError!usize {
     var w = Buf{ .bytes = &output_buf };
     try w.raw(&.{ 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 });
-    // Functions after the setters, in a module whose kernels sample.
-    const extra: u32 = if (tile_samples) 2 else 0;
+    // Functions after the setters: calculate_halo_px in a module whose
+    // kernels sample, and uniform_set_width_and_height in one with state.
+    const halo_fn: u32 = if (tile_samples) 1 else 0;
+    const extra: u32 = halo_fn + @intFromBool(tile_state);
     const first_setter = firstKernelFn() + kernel_count;
     const fn_count = first_setter + override_count + extra;
 
@@ -6605,12 +6807,13 @@ fn emitTileModule() CompileError!usize {
     if (tile_samples) try w.byte(6);
     for (0..kernel_count) |_| try w.byte(2);
     for (overrides[0..override_count]) |o| try w.byte(setterType(o.ty));
-    if (tile_samples) try w.raw(&.{ 0, 1 });
+    if (tile_samples) try w.byte(0);
+    if (tile_state) try w.byte(1);
     w.endSize(at);
 
     try w.byte(5); // memory section: fixed size
     at = try w.beginSize();
-    const pages: u32 = if (tile_samples) (scratchPtr() + tileBytes() + 0xffff) / 0x10000 else 1;
+    const pages = tilePages();
     try w.raw(&.{ 1, 1 });
     try w.uleb(pages);
     try w.uleb(pages);
@@ -6618,21 +6821,22 @@ fn emitTileModule() CompileError!usize {
 
     try w.byte(6); // global section
     at = try w.beginSize();
-    const state_count: u32 = if (tile_samples) @typeInfo(TileState).@"enum".fields.len else 0;
+    const state_count: u32 = if (tile_state) TILE_STATE_COUNT else 0;
     try w.uleb(1 + override_count + state_count);
-    // Unused here; it keeps override globals at GLOBAL_FIRST_OVERRIDE.
+    // Unused here; it keeps the state and override globals at
+    // GLOBAL_FIRST_OVERRIDE.
     try w.raw(&.{ 0x7f, 0, 0x41, 0, 0x0b });
-    for (overrides[0..override_count]) |o| {
-        try w.raw(&.{ valType(o.ty), 1 });
-        try emitLiteral(&w, o.value);
-        try w.byte(0x0b);
-    }
     for (0..state_count) |i| {
         const state: TileState = @enumFromInt(i);
         // Without uniform_set_width_and_height, samples clamp only to the tile.
         const initial: i32 = if (state == .width or state == .height) std.math.maxInt(i32) else 0;
         try w.raw(&.{ 0x7f, 1 });
         try w.i32Const(initial);
+        try w.byte(0x0b);
+    }
+    for (overrides[0..override_count]) |o| {
+        try w.raw(&.{ valType(o.ty), 1 });
+        try emitLiteral(&w, o.value);
         try w.byte(0x0b);
     }
     w.endSize(at);
@@ -6660,9 +6864,11 @@ fn emitTileModule() CompileError!usize {
         try w.name("calculate_halo_px");
         try w.byte(0);
         try w.uleb(first_setter + override_count);
+    }
+    if (tile_state) {
         try w.name("uniform_set_width_and_height");
         try w.byte(0);
-        try w.uleb(first_setter + override_count + 1);
+        try w.uleb(first_setter + override_count + halo_fn);
     }
     w.endSize(at);
 
@@ -6674,11 +6880,9 @@ fn emitTileModule() CompileError!usize {
     try emitTile(&w);
     if (tile_samples) try emitSample(&w);
     try w.raw(kernel_code_buf[0..kernel_code.len]);
-    for (overrides[0..override_count], 0..) |o, i| try emitSetter(&w, @intCast(GLOBAL_FIRST_OVERRIDE + i), o.ty);
-    if (tile_samples) {
-        try emitGetter(&w, tile_halo);
-        try emitSetWidthAndHeight(&w);
-    }
+    for (overrides[0..override_count], 0..) |o, i| try emitSetter(&w, @intCast(override_base + i), o.ty);
+    if (tile_samples) try emitGetter(&w, tile_halo);
+    if (tile_state) try emitSetWidthAndHeight(&w);
     w.endSize(at);
 
     return w.len;
@@ -6710,8 +6914,11 @@ fn compile(source: []const u8) CompileError!usize {
     kernel_count = 0;
     kernel_code.len = 0;
     in_kernel = false;
+    tile_reach = .{ 0, 0 };
     tile_halo = 0;
     tile_samples = false;
+    tile_uses_position = false;
+    tile_uses_input = false;
     ir_node_len = 0;
     ir_stmt_len = 0;
     ir_complete = vectorize_invocations != 0;
@@ -6726,6 +6933,14 @@ fn compile(source: []const u8) CompileError!usize {
         if (at.kind == .at and (isWord(word, "compute") or isWord(word, "fragment"))) stage_module = true;
         if (at.kind == .at and isWord(word, "fragment")) fragment_module = true;
     }
+    // A kernel module that names a tile builtin keeps the TileState globals
+    // ahead of its overrides (see TileState).
+    tile_state = false;
+    if (!stage_module) for (tokens[0..tok_count], tokens[1 .. tok_count + 1]) |t, next| {
+        if (t.kind != .ident or next.kind != .l_paren) continue;
+        if (std.mem.eql(u8, text(t), "sample") or std.meta.stringToEnum(TileBuiltin, text(t)) != null) tile_state = true;
+    };
+    override_base = GLOBAL_FIRST_OVERRIDE + if (tile_state) TILE_STATE_COUNT else 0;
     if (fragment_module) for (tokens[0..tok_count], tokens[1 .. tok_count + 1]) |t, next| {
         const callee = if (t.kind == .ident and next.kind == .l_paren) lookupCallee(text(t)) else null;
         if (callee == .dpdx or callee == .dpdy or callee == .fwidth) uses_derivatives = true;
@@ -7045,13 +7260,15 @@ test "derives a sampling module's halo from its constant offsets" {
 test "rejects sample offsets that are not constant or are too far" {
     const runtime = "fn k(c: vec4f) -> vec4f { let d = 1; return sample(d, 0); }";
     try expectRejected(runtime, std.mem.indexOf(u8, runtime, "d, 0").?, .unsupported);
-    const far = "fn k(c: vec4f) -> vec4f { return sample(0, -33); }";
-    try expectRejected(far, std.mem.indexOf(u8, far, "33").?, .unsupported);
+    const far = "fn k(c: vec4f) -> vec4f { return sample(0, -49); }";
+    try expectRejected(far, std.mem.indexOf(u8, far, "49").?, .unsupported);
     const unsigned = "fn k(c: vec4f) -> vec4f { return sample(1u, 0); }";
     try expectRejected(unsigned, std.mem.indexOf(u8, unsigned, "1u").?, .type_mismatch);
+    // The halo sums per axis, so 30 columns and 19 rows would fit.
+    _ = try compile("fn a(c: vec4f) -> vec4f { return sample(30, 0); }\nfn b(c: vec4f) -> vec4f { return sample(0, 19); }");
     const total =
-        \\fn a(c: vec4f) -> vec4f { return sample(20, 0); }
-        \\fn b(c: vec4f) -> vec4f { return sample(0, 13); }
+        \\fn a(c: vec4f) -> vec4f { return sample(30, 0); }
+        \\fn b(c: vec4f) -> vec4f { return sample(19, 0); }
     ;
     try expectRejected(total, std.mem.lastIndexOf(u8, total, "sample").?, .unsupported);
     const compute =
@@ -7059,6 +7276,78 @@ test "rejects sample offsets that are not constant or are too far" {
         \\@compute @workgroup_size(64) fn main() { v[0] = sample(0, 0); }
     ;
     try expectRejected(compute, std.mem.indexOf(u8, compute, "sample").?, .unsupported);
+}
+
+test "bounds runtime sample offsets by their clamps, per axis" {
+    const shader =
+        \\override radius: f32 = 2.0;
+        \\fn h(c: vec4f) -> vec4f {
+        \\  let r = i32(radius);
+        \\  var sum = vec4f(0.0);
+        \\  for (var j = 0; j <= 24; j++) {
+        \\    if j > 2 * r { break; }
+        \\    sum += sample(clamp(j - r, -12, 12), 0);
+        \\  }
+        \\  return sum;
+        \\}
+        \\fn v(c: vec4f) -> vec4f { return sample(0, clamp(i32(radius), -5, 7)); }
+    ;
+    const size = try compile(shader);
+    const module = output_buf[0..size];
+    try testing.expectEqual(@as(u32, 12), tile_reach[0]);
+    try testing.expectEqual(@as(u32, 7), tile_reach[1]);
+    try testing.expectEqual(@as(u32, 12), tile_halo);
+    try testing.expect(std.mem.indexOf(u8, module, "calculate_halo_px") != null);
+    // Three passes of radius 16 on each axis fit in a halo of 48.
+    var wide: [6][]const u8 = undefined;
+    for (&wide, 0..) |*k, i| k.* = if (i % 2 == 0) "fn k(c: vec4f) -> vec4f { return sample(clamp(i32(c.x), -16, 16), 0); }\n" else "fn k(c: vec4f) -> vec4f { return sample(0, -16); }\n";
+    var joined: [1024]u8 = undefined;
+    var len: usize = 0;
+    for (wide) |k| {
+        @memcpy(joined[len..][0..k.len], k);
+        len += k.len;
+    }
+    _ = try compile(joined[0..len]);
+    try testing.expectEqual(@as(u32, 48), tile_halo);
+
+    const unclamped = "fn k(c: vec4f) -> vec4f { let d = i32(c.x); return sample(d, 0); }";
+    try expectRejected(unclamped, std.mem.indexOf(u8, unclamped, "d, 0").?, .unsupported);
+    const runtime_bound = "fn k(c: vec4f) -> vec4f { let n = i32(c.y); return sample(clamp(i32(c.x), -n, n), 0); }";
+    try expectRejected(runtime_bound, std.mem.indexOf(u8, runtime_bound, "clamp").?, .unsupported);
+    const far_bound = "fn k(c: vec4f) -> vec4f { return sample(0, clamp(i32(c.x), -49, 0)); }";
+    try expectRejected(far_bound, std.mem.indexOf(u8, far_bound, "clamp").?, .unsupported);
+    const float_offset = "fn k(c: vec4f) -> vec4f { return sample(clamp(c.x, -1.0, 1.0), 0); }";
+    try expectRejected(float_offset, std.mem.indexOf(u8, float_offset, "clamp").?, .type_mismatch);
+}
+
+test "gives kernels the pixel position, image size and input pixel" {
+    const shader =
+        \\override gain: f32 = 1.0;
+        \\fn k(c: vec4f) -> vec4f {
+        \\  let p = pixel_position() / image_size();
+        \\  return input_pixel() * p.x * gain;
+        \\}
+    ;
+    const size = try compile(shader);
+    const module = output_buf[0..size];
+    try testing.expect(tile_uses_position and tile_uses_input and !tile_samples);
+    // The uniform follows the tile state globals.
+    try testing.expectEqual(GLOBAL_FIRST_OVERRIDE + TILE_STATE_COUNT, override_base);
+    try testing.expect(std.mem.indexOf(u8, module, "uniform_set_width_and_height") != null);
+    try testing.expect(std.mem.indexOf(u8, module, "uniform_set_gain") != null);
+    // Without samples, the host needs no halo.
+    try testing.expect(std.mem.indexOf(u8, module, "calculate_halo_px") == null);
+    // A point kernel module without them keeps its overrides first.
+    _ = try compile("override gain: f32 = 1.0; fn k(c: vec4f) -> vec4f { return c * gain; }");
+    try testing.expectEqual(GLOBAL_FIRST_OVERRIDE, override_base);
+
+    const compute =
+        \\@group(0) @binding(0) var<storage, read_write> v: array<vec4f>;
+        \\@compute @workgroup_size(64) fn main() { v[0] = input_pixel(); }
+    ;
+    try expectRejected(compute, std.mem.indexOf(u8, compute, "input_pixel").?, .unsupported);
+    const argument = "fn k(c: vec4f) -> vec4f { return input_pixel(1); }";
+    try expectRejected(argument, std.mem.indexOf(u8, argument, "1)").?, .syntax);
 }
 
 test "compiles a fragment shader with a texture and a width uniform" {
