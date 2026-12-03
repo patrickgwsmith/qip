@@ -6,15 +6,20 @@ QIP uses *component* to mean a small unit that follows a QIP contract. A QIP com
 
 ## Create the project
 
-Create a .NET 8 console application and add Wasmtime:
+Create a .NET 10 console application and add Wasmtime:
 
 ```bash
-dotnet new console --framework net8.0 --output markdown-example
+dotnet new console --framework net10.0 --output markdown-example
 cd markdown-example
-dotnet add package Wasmtime --version 44.0.0
+dotnet add package Wasmtime --version 50.0.1
 ```
 
-Put the downloaded component next to the project file:
+Download the component next to the project file, or build it from this
+repository with `make text/markdown/gfm-commonmark.0.31.2.wasm`:
+
+```bash
+curl -fLO https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+```
 
 ```text
 markdown-example/
@@ -121,7 +126,7 @@ The input span is used only before calling `render`. A span returned by Wasmtime
 
 ## Traps and reuse
 
-If `render` traps, Wasmtime throws an exception. Treat that render as failed and
+If `render` traps, Wasmtime throws a `TrapException`. Treat that render as failed and
 do not read the output buffer; it may contain stale or partial bytes. Discard
 that instance and instantiate the module again before another render.
 
@@ -132,6 +137,68 @@ must not receive concurrent calls.
 For an ASP.NET application, keep the `Engine` and compiled `Module` in a
 factory, then create a store and instance for each scope or pool entry. Do not
 share one instance across concurrent requests.
+
+## Other components
+
+The same calls run any Content component. Its exports tell you what changes:
+
+| Export | What the host does |
+| --- | --- |
+| `input_bytes_cap` instead of `input_utf8_cap` | Copies raw bytes in. The input does not need to be UTF-8. |
+| `output_bytes_cap` instead of `output_utf8_cap` | Keeps the output as bytes instead of decoding a string. |
+| `uniform_set_<key>` | Calls the setter after writing input and before `render`. |
+| No `input_ptr` | The component is a generator: skip the input steps and call `render(0)`. |
+| `failure_modes_per_input_offset` | On rejection, divide the low 32 bits by its value: the quotient is the input offset and the remainder is the failure mode. See [optional failure detail](/docs/content-component#optional-failure-detail). |
+
+This variant passes bytes in and returns bytes. With
+[`bytes/bytes-to-sha256.wasm`](https://qip.dev/bytes/bytes-to-sha256.wasm) it
+returns the 32-byte SHA-256 digest of the input:
+
+```csharp
+static byte[] RenderBytes(byte[] input, Instance instance)
+{
+    var memory = instance.GetMemory("memory")
+        ?? throw new InvalidOperationException("Component does not export memory");
+    var inputPtr = instance.GetFunction<int>("input_ptr")
+        ?? throw new InvalidOperationException("Component does not export input_ptr");
+    var inputCap = instance.GetFunction<int>("input_bytes_cap")
+        ?? throw new InvalidOperationException("Component does not export input_bytes_cap");
+    var render = instance.GetFunction<int, long>("render")
+        ?? throw new InvalidOperationException("Component does not export render");
+
+    int capacity = inputCap();
+    if (input.Length > capacity)
+        throw new ArgumentException($"Input exceeds capacity: {input.Length} > {capacity}");
+    input.AsSpan().CopyTo(memory.GetSpan(inputPtr(), input.Length));
+
+    ulong packed = unchecked((ulong)render(input.Length));
+    if ((packed >> 63) != 0)
+        throw new ArgumentException("Component rejected input");
+    int outputSize = unchecked((int)(uint)packed);
+    int outputPtr = (int)(packed >> 32);
+    return memory.GetSpan(outputPtr, outputSize).ToArray();
+}
+```
+
+`ToArray()` copies the output out of component memory, so a later render cannot
+change the returned bytes.
+
+[`text/currency-format-en-us.wasm`](https://qip.dev/text/currency-format-en-us.wasm)
+takes a decimal amount as UTF-8 and a `currency` uniform holding an ISO 4217
+numeric code. Resolve the setter with the other exports, then call it between
+copying the input and calling `render`:
+
+```csharp
+var setCurrency = instance.GetFunction<int, int>("uniform_set_currency")
+    ?? throw new InvalidOperationException("Component does not export uniform_set_currency");
+// ... copy "1234567.895" to input_ptr() ...
+setCurrency(840); // US dollars
+// ... call render; the output is "$1,234,567.90"
+```
+
+A component resets its uniforms to their defaults after each render, so set
+every uniform you need before every call. Some setters carry a suffix after
+`__`, such as `uniform_set_quality__0x64`; see [Uniforms](/docs/uniforms).
 
 ## Run untrusted Wasm through the QIP host
 

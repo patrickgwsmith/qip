@@ -29,7 +29,12 @@ bundle lock --add-platform x86_64-linux
 
 Use the platforms the application actually deploys to. A platform without a precompiled gem needs a Rust toolchain to build the native extension. Once the example works in your app, keep the tested Wasmtime version and deployment platforms in `Gemfile.lock`.
 
-Put the downloaded component next to the Ruby script:
+Download the component next to the Ruby script, or build it from this repository
+with `make text/markdown/gfm-commonmark.0.31.2.wasm`:
+
+```bash
+curl -fLO https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+```
 
 ```text
 markdown-example/

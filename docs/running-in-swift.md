@@ -6,7 +6,7 @@ QIP uses *component* to mean a small unit that follows a QIP contract. A QIP com
 
 ## Create the package
 
-This example uses Swift 6.3 and WasmKit 0.3.1:
+This example uses Swift 6.3 and WasmKit 0.5.0:
 
 ```swift
 // swift-tools-version: 6.3
@@ -22,7 +22,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/swiftwasm/WasmKit.git",
-            .upToNextMinor(from: "0.3.1")
+            .upToNextMinor(from: "0.5.0")
         ),
     ],
     targets: [
@@ -39,22 +39,29 @@ let package = Package(
 )
 ```
 
-WasmKit 0.3.1's package manifest requires Swift 6.3 and declares macOS 15 and iOS 18 as its minimum Apple platforms. Confirm those deployment targets fit the app before adopting this version. Once the example works in your app, keep the resolved version in `Package.resolved`.
+WasmKit 0.5.0's package manifest requires Swift 6.3 and declares macOS 15 and iOS 18 as its minimum Apple platforms. Confirm those deployment targets fit the app before adopting this version. Once the example works in your app, keep the resolved version in `Package.resolved`.
 
-Put the component in the target's resources:
+Download the component into the target's resources, or build it from this
+repository with `make text/markdown/gfm-commonmark.0.31.2.wasm`:
+
+```bash
+mkdir -p Sources/MarkdownExample/Resources
+curl -fL -o Sources/MarkdownExample/Resources/gfm-commonmark.0.31.2.wasm \
+  https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+```
 
 ```text
 markdown-example/
 ├── Package.swift
 └── Sources/MarkdownExample/
-    ├── MarkdownExample.swift
+    ├── main.swift
     └── Resources/
         └── gfm-commonmark.0.31.2.wasm
 ```
 
 ## Render Markdown
 
-Create `Sources/MarkdownExample/MarkdownExample.swift` for a trusted GFM component that you built, tested, or admitted through a controlled artifact process. This example assumes its exports and behavior follow the QIP Content contract. `markdownToHTML` returns a `String` on success and throws on failure; the caller uses `try`.
+Create `Sources/MarkdownExample/main.swift` for a trusted GFM component that you built, tested, or admitted through a controlled artifact process. This example assumes its exports and behavior follow the QIP Content contract. The file must be named `main.swift`, because Swift only allows top-level code there. `markdownToHTML` returns a `String` on success and throws on failure; the caller uses `try`.
 
 ```swift
 import Foundation
@@ -83,7 +90,7 @@ func markdownToHTML(_ markdown: String, instance: Instance) throws -> String {
     }
 
     let inputStart = try callI32(instance, "input_ptr")
-    memory.withUnsafeMutableBufferPointer(
+    try memory.withUnsafeMutableBufferPointer(
         offset: UInt(inputStart),
         count: source.count
     ) { destination in
@@ -102,11 +109,11 @@ func markdownToHTML(_ markdown: String, instance: Instance) throws -> String {
     let outputSize = Int(UInt32(truncatingIfNeeded: packed))
     let outputStart = Int((packed >> 32) & 0x7fff_ffff)
 
-    return memory.withUnsafeBufferPointer(
+    return try memory.withUnsafeBufferPointer(
         offset: UInt(outputStart),
         count: outputSize
     ) { output in
-        String(decoding: output.bindMemory(to: UInt8.self), as: UTF8.self)
+        String(decoding: output, as: UTF8.self)
     }
 }
 
@@ -182,7 +189,7 @@ The loader is runtime-specific; the QIP calls are not:
    one packed `i64` value.
 7. Swift copies the accepted output range into a `String`.
 
-The unsafe buffer pointers do not escape their closures. In particular, the input view is gone before calling `render`; WebAssembly execution may grow memory and invalidate an earlier view.
+The unsafe buffer pointers do not escape their closures. In particular, the input view is gone before calling `render`; WebAssembly execution may grow memory and invalidate an earlier view. If a range is outside memory, WasmKit throws a `Trap` instead of calling the closure.
 
 The function checks input capacity and render rejection. It relies on the trusted component's memory-range and UTF-8 output promises. `String(decoding:as:)` copies the output but replaces invalid UTF-8; it is not a validator. Do not use this direct call flow to validate arbitrary Wasm. See [Known and untrusted components](/docs/content-component#known-and-untrusted-components).
 
@@ -195,6 +202,80 @@ instance and instantiate the module again before another render.
 The example renders once. For repeated renders, keep the store and instance and call `markdownToHTML` again. Each instance owns mutable memory; concurrent calls could overwrite another call's input. Keep an instance on one actor or serial executor, or create one instance per worker or pool entry.
 
 WasmKit is an interpreter. Its Swift implementation and cross-platform packaging keep integration straightforward, but a JIT or ahead-of-time runtime may be faster for sustained high-throughput transforms. Benchmark the actual component and device before adding a more complex runtime bridge.
+
+## Other components
+
+The same calls run any Content component. Its exports tell you what changes:
+
+| Export | What the host does |
+| --- | --- |
+| `input_bytes_cap` instead of `input_utf8_cap` | Copies raw bytes in. The input does not need to be UTF-8. |
+| `output_bytes_cap` instead of `output_utf8_cap` | Keeps the output as bytes instead of decoding a string. |
+| `uniform_set_<key>` | Calls the setter after writing input and before `render`. |
+| No `input_ptr` | The component is a generator: skip the input steps and call `render(0)`. |
+| `failure_modes_per_input_offset` | On rejection, divide the low 32 bits by its value: the quotient is the input offset and the remainder is the failure mode. See [optional failure detail](/docs/content-component#optional-failure-detail). |
+
+This variant passes bytes in and returns bytes. With
+[`bytes/bytes-to-sha256.wasm`](https://qip.dev/bytes/bytes-to-sha256.wasm) it
+returns the 32-byte SHA-256 digest of the input:
+
+```swift
+func renderBytes(_ input: [UInt8], instance: Instance) throws -> [UInt8] {
+    guard let memory = instance.exports[memory: "memory"] else {
+        throw MarkdownRendererError.missingExport("memory")
+    }
+    guard let render = instance.exports[function: "render"] else {
+        throw MarkdownRendererError.missingExport("render")
+    }
+    let capacity = try callI32(instance, "input_bytes_cap")
+    guard input.count <= capacity else {
+        throw MarkdownRendererError.inputTooLarge(actual: input.count, capacity: capacity)
+    }
+
+    let inputStart = try callI32(instance, "input_ptr")
+    try memory.withUnsafeMutableBufferPointer(
+        offset: UInt(inputStart),
+        count: input.count
+    ) { destination in
+        destination.copyBytes(from: input)
+    }
+
+    let results = try render([.i32(UInt32(input.count))])
+    guard results.count == 1, case .i64(let packed) = results[0] else {
+        throw MarkdownRendererError.invalidResult("render")
+    }
+    guard packed >> 63 == 0 else {
+        throw MarkdownRendererError.rejectedInput
+    }
+    let outputSize = Int(UInt32(truncatingIfNeeded: packed))
+    let outputStart = Int((packed >> 32) & 0x7fff_ffff)
+
+    return try memory.withUnsafeBufferPointer(
+        offset: UInt(outputStart),
+        count: outputSize
+    ) { output in
+        Array(output)
+    }
+}
+```
+
+[`text/currency-format-en-us.wasm`](https://qip.dev/text/currency-format-en-us.wasm)
+takes a decimal amount as UTF-8 and a `currency` uniform holding an ISO 4217
+numeric code. Look up the setter with the other exports, then call it between
+copying the input and calling `render`:
+
+```swift
+guard let setCurrency = instance.exports[function: "uniform_set_currency"] else {
+    throw MarkdownRendererError.missingExport("uniform_set_currency")
+}
+// ... copy "1234567.895" to input_ptr() ...
+_ = try setCurrency([.i32(840)]) // US dollars
+// ... call render; the output is "$1,234,567.90"
+```
+
+A component resets its uniforms to their defaults after each render, so set
+every uniform you need before every call. Some setters carry a suffix after
+`__`, such as `uniform_set_quality__0x64`; see [Uniforms](/docs/uniforms).
 
 ## Run untrusted Wasm through the QIP host
 
@@ -259,9 +340,10 @@ transform. See [Hard limits](/docs/hard-limits).
 
 `Process` is unavailable on iOS. An iOS app that accepts untrusted Wasm needs
 an in-process host that checks the QIP contract and enforces memory and
-execution limits before using the direct call flow. WasmKit's unsafe memory
-accessors can fail a precondition for an invalid range; they do not return an
-error that `markdownToHTML` can catch.
+execution limits before using the direct call flow. WasmKit's memory accessors
+throw for a range outside memory, but that is not a contract check: a module
+can still return a range inside memory that is larger than its declared output
+capacity, or run without finishing.
 
 ## Wasmtime for maximum performance
 
@@ -283,6 +365,12 @@ Wasmtime's Pulley interpreter avoids the native-code compiler requirement and is
 | macOS or server, simpler integration | WasmKit |
 | macOS or server, measured CPU bottleneck | Wasmtime with Cranelift |
 | iOS where Wasmtime is specifically required | Wasmtime with Pulley, accepting Tier 3 support and additional build work |
+| Any target, fixed reviewed components, no runtime | [Translate to C](/docs/qip-component-to-native#swift) and call it through Clang |
+
+Translation turns a reviewed component into a C header that is compiled into
+the app like any other source, so there is no interpreter, no executable
+memory, and no downloaded code. It accepts a bounded subset of WebAssembly and
+fails translation for anything outside it.
 
 Apple's [App Review Guideline 2.5.2](https://developer.apple.com/app-store/review/guidelines/) restricts downloading or executing code that introduces or changes app functionality. Keeping fixed QIP components in the submitted app bundle is a different boundary from downloading new modules after release, but App Review remains the authority for a particular product.
 
@@ -293,4 +381,4 @@ write bytes at `input_ptr()`, call `render`, and read the returned output range.
 
 Keep ordinary Swift code in charge of networking, persistence, authentication, logging, app lifecycle, and platform APIs. QIP fits the deterministic Markdown-to-HTML step and gives that code no access to the rest of the app.
 
-Use a normal Swift library when the transform intentionally needs app objects, callbacks, or Apple frameworks throughout its execution. Use another WebAssembly runtime when WasmKit's deployment targets or interpreter performance do not fit the product.
+Use a normal Swift library when the transform intentionally needs app objects, callbacks, or Apple frameworks throughout its execution. Use another WebAssembly runtime, or [translate the component to C](/docs/qip-component-to-native#swift), when WasmKit's deployment targets or interpreter performance do not fit the product.

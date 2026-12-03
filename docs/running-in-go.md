@@ -17,7 +17,12 @@ go mod init example.com/markdown-example
 go get github.com/tetratelabs/wazero@v1.11.0
 ```
 
-Put the downloaded component next to the Go source:
+Download the component next to the Go source, or build it from this repository
+with `make text/markdown/gfm-commonmark.0.31.2.wasm`:
+
+```bash
+curl -fLO https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+```
 
 ```text
 markdown-example/

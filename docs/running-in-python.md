@@ -16,7 +16,12 @@ python -m pip install wasmtime
 
 Wasmtime publishes frequent major versions. Once the example works in your app, record the tested version in your lock file or dependency constraints.
 
-Put the downloaded component next to the Python script:
+Download the component next to the Python script, or build it from this repository
+with `make text/markdown/gfm-commonmark.0.31.2.wasm`:
+
+```bash
+curl -fLO https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+```
 
 ```text
 markdown-example/

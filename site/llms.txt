@@ -16,7 +16,7 @@ qip favors explicit contracts and simple pipelines. QIP components are sandboxed
 - [TUI components](/docs/tui-components.md): UTF-8 and ANSI presentation, keyboard input, and terminal-host rules.
 - [Uniforms](/docs/uniforms.md): Optional numeric configuration exports and host behavior.
 - [Module patterns](/docs/module-patterns.md): Practical implementation patterns for QIP components.
-- [Comply](/docs/comply.md): Compliance oracle bridge, reusable executable oracles, and ABI verification guidance.
+- [Compliance Oracles](/docs/comply.md): Compliance oracle bridge, reusable executable oracles, and ABI verification guidance.
 - [Running in JavaScript](/docs/running-in-javascript.md): Direct `.wasm` imports with allocation-free UTF-8 encoding into QIP component memory.
 - [Running QIP in Python](/docs/running-in-python.md): Load a QIP WebAssembly Core module from disk and call its UTF-8 content contract with Wasmtime.
 - [qip CLI](/docs/qip-cli.md): Commands, runtime guardrails, and CLI-specific host behavior.
