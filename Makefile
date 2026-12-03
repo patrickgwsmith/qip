@@ -472,10 +472,13 @@ application/wasm/qip-content-interpreter-odin.wasm: application/wasm/qip-content
 # A 768 MiB interpreter machine for WARC recipes' large memories, plus a
 # 128 MiB site input, three 64 MiB archive buffers and the 32 MiB target body.
 # qip-router-get, qip-router-get-body and qip-router-head are thin roots over
-# lib/qip-router.zig.
+# lib/qip-router.zig. qip-router-warc also holds the 256 MiB whole-site archive.
 QIP_ROUTER_ZIG_MODULES = --dep qip_router -Mroot=$< --dep wasm_interpreter --dep content_interpreter_request -Mqip_router=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig
-application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm: ZIG_WASM_MAX_MEMORY = 2147483648
-application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm: application/wasm/%.wasm: application/wasm/%.zig application/wasm/lib/qip-router.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
+application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm application/wasm/qip-router-warc.wasm: ZIG_WASM_MAX_MEMORY = 2147483648
+# A whole-site build is all interpreter dispatch, so qip-router-warc trades size
+# for speed: ReleaseFast with SIMD builds this site in 77 s instead of 110 s.
+application/wasm/qip-router-warc.wasm: ZIG_WASM_FLAGS = $(ZIG_WASM_SIMD_FLAGS)
+application/wasm/qip-router-get.wasm application/wasm/qip-router-get-body.wasm application/wasm/qip-router-head.wasm application/wasm/qip-router-warc.wasm: application/wasm/%.wasm: application/wasm/%.zig application/wasm/lib/qip-router.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(QIP_ROUTER_ZIG_MODULES) -femit-bin=$@
 
 # Interpreter memory, plus 32 tiles of per-byte counters and the KTX2 output.
@@ -1559,6 +1562,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/html-adjacent.mjs
 	node --test test/html-link-extractor.mjs
 	node --test test/youtube-id-extractor.mjs
+	node --test test/qip-router-warc.mjs
 	node --test test/shortcode-to-emoji.mjs
 	node --test test/html-to-accessibility-tree.mjs
 	node --test test/luhn.mjs
@@ -1839,7 +1843,7 @@ test-zig: $(ZIG_TEST_FILES)
 		elif [ "$$f" = "application/wasm/qip-content-interpreter.zig" ] || [ "$$f" = "application/wasm/qip-interpret-memory-page-writes-csv.zig" ] || [ "$$f" = "application/wasm/qipok.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request -Mroot="$$f" --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter -Mroot=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
-		elif [ "$$f" = "application/wasm/qip-router-get.zig" ] || [ "$$f" = "application/wasm/qip-router-get-body.zig" ] || [ "$$f" = "application/wasm/qip-router-head.zig" ]; then \
+		elif [ "$$f" = "application/wasm/qip-router-get.zig" ] || [ "$$f" = "application/wasm/qip-router-get-body.zig" ] || [ "$$f" = "application/wasm/qip-router-head.zig" ] || [ "$$f" = "application/wasm/qip-router-warc.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep qip_router -Mroot="$$f" --dep wasm_interpreter --dep content_interpreter_request -Mqip_router=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \
 			if [ "$$f" = "application/wasm/qip-router-get.zig" ]; then \
 				$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request -Mroot=application/wasm/lib/qip-router.zig --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig || status=1; \

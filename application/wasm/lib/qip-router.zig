@@ -2,7 +2,8 @@
 //! request path against a whole site, running every recipe in the bounded Zig
 //! Wasm interpreter. `qip-router-get.wasm`, `qip-router-get-body.wasm` and
 //! `qip-router-head.wasm` are thin roots over it that differ only in what they
-//! output; see `Output`.
+//! output; see `Output`. `qip-router-warc.wasm` builds the whole site as one
+//! WARC instead; see `renderWarc`.
 //!
 //! Input is `multipart/form-data` with two parts:
 //! - `site`: the site root, including its `_recipes`, `_components` and
@@ -137,7 +138,19 @@ pub fn setInstructionBudget(value: u32) u32 {
 pub fn render(input_size: u32, output_form: Output) RenderResult {
     if (input_size > INPUT_CAP) @trap();
     budget_remaining = instruction_budget;
-    const output = handle(input_buf[0..input_size], output_form) catch {
+    return renderResult(handle(input_buf[0..input_size], output_form));
+}
+
+/// Builds the whole site as one transformed WARC, like `qip-router warc`, with
+/// `budget` instructions shared by every recipe. See `handleWarc`.
+pub fn renderWarc(input_size: u32, budget: u64) RenderResult {
+    if (input_size > INPUT_CAP) @trap();
+    budget_remaining = budget;
+    return renderResult(handleWarc(input_buf[0..input_size]));
+}
+
+fn renderResult(result: Fail![]const u8) RenderResult {
+    const output = result catch {
         const offset: u32 = @intCast(@min(failure_offset, (std.math.maxInt(u32) - FAILURE_MODES) / FAILURE_MODES));
         return .{ .output_size = offset * FAILURE_MODES + @intFromEnum(failure_mode), .output_ptr = 0, .failed = 1 };
     };
@@ -898,9 +911,13 @@ fn runStep(entry: *const Entry, input: []const u8, current_type: *TypeName) Fail
     const clears_type = machine.hasFunctionExport("output_utf8_cap") and machine.hasFunctionExport("input_bytes_cap");
 
     if (budget_remaining == 0) return fail(.budget_exhausted, offset);
-    machine.continueFor(@intCast(@min(budget_remaining, std.math.maxInt(usize))));
-    const used: u64 = machine.counters.instructions;
-    budget_remaining -|= used;
+    // `continueFor` counts in `usize`, 32 bits here, so a recipe that needs
+    // more than that (as whole-site WARC recipes do) runs in chunks.
+    while (machine.status == .ready and budget_remaining > 0) {
+        const before = machine.counters.instructions;
+        machine.continueFor(@intCast(@min(budget_remaining, 1 << 31)));
+        budget_remaining -|= machine.counters.instructions - before;
+    }
     if (machine.status == .ready) return fail(.budget_exhausted, offset);
     const output = (machine.contentOutput() catch return fail(.recipe_failed, offset)) orelse return fail(.recipe_failed, offset);
     const bytes = switch (output) {
@@ -1016,6 +1033,10 @@ fn hexLower(bytes: []const u8, out: []u8) void {
     }
 }
 
+/// The scheme and host that prefix every record's `WARC-Target-URI`. A single
+/// request always uses `ORIGIN`; a whole-site WARC uses the site's CNAME.
+var warc_origin: []const u8 = ORIGIN;
+
 /// Appends a WARC 1.1 response record, as `buildWarcRecord` in the Node router.
 fn appendRecord(archive: *Writer, pathname: []const u8, response: *const Response) Fail!void {
     var head_buf: [512]u8 = undefined;
@@ -1025,7 +1046,7 @@ fn appendRecord(archive: *Writer, pathname: []const u8, response: *const Respons
 
     var id_hash = Sha256.init(.{});
     id_hash.update("qip:warc-response:v1\x00");
-    id_hash.update(ORIGIN);
+    id_hash.update(warc_origin);
     id_hash.update(pathname);
     id_hash.update("\x00");
     id_hash.update(http_head);
@@ -1047,7 +1068,7 @@ fn appendRecord(archive: *Writer, pathname: []const u8, response: *const Respons
         "WARC-Date: 2000-01-01T00:00:00Z\r\nWARC-Record-ID: <urn:uuid:{s}-{s}-{s}-{s}-{s}>\r\n" ++
         "WARC-Payload-Digest: sha256:{s}\r\nContent-Type: application/http; msgtype=response\r\n" ++
         "Content-Length: {d}\r\n\r\n", .{
-        ORIGIN,           pathname,
+        warc_origin,      pathname,
         id_hex[0..8],     id_hex[8..12],
         id_hex[12..16],   id_hex[16..20],
         id_hex[20..32],   &digest_hex,
@@ -1311,6 +1332,12 @@ fn headerValue(block: []const u8, wanted: []const u8) ?[]const u8 {
 fn findWarcResponse(archive: []const u8, pathname: []const u8, offset: usize) Fail!Response {
     var uri_buf: [MAX_REQUEST_PATH * 3 + 32]u8 = undefined;
     const uri = std.fmt.bufPrint(&uri_buf, "{s}{s}", .{ ORIGIN, pathname }) catch return fail(.too_large, path_offset);
+    return try scanWarc(archive, uri, offset) orelse fail(.recipe_failed, offset);
+}
+
+/// Validates every record of the archive as `parseWarcResponses` does, and
+/// returns the first response record for `uri` when one is given.
+fn scanWarc(archive: []const u8, wanted_uri: ?[]const u8, offset: usize) Fail!?Response {
     var found: ?Response = null;
     var cursor: usize = 0;
     while (cursor < archive.len) {
@@ -1333,7 +1360,8 @@ fn findWarcResponse(archive: []const u8, pathname: []const u8, offset: usize) Fa
             const declared_len = if (declared.len == 0) 0 else decimal(declared) orelse return fail(.recipe_failed, offset);
             if (declared_len != body.len) return fail(.recipe_failed, offset);
             const target_uri = headerValue(warc_head, "warc-target-uri") orelse "";
-            if (found == null and std.mem.eql(u8, target_uri, uri)) {
+            const wanted = if (wanted_uri) |uri| std.mem.eql(u8, target_uri, uri) else false;
+            if (found == null and wanted) {
                 const first_line_end = std.mem.indexOf(u8, http_head, "\r\n") orelse http_head.len;
                 var fields = std.mem.tokenizeAny(u8, http_head[0..first_line_end], " \t");
                 _ = fields.next();
@@ -1347,8 +1375,157 @@ fn findWarcResponse(archive: []const u8, pathname: []const u8, offset: usize) Fa
         }
         cursor = payload_end + 4;
     }
-    return found orelse fail(.recipe_failed, offset);
+    return found;
 }
+
+// ---------------------------------------------------------------------------
+// Whole-site WARC
+
+/// The largest whole-site archive: the size the site's `application/warc`
+/// recipes accept as input.
+pub const WARC_CAP: usize = 256 * MIB;
+/// Holds the archive between WARC recipes. A recipe has read its input by the
+/// time it finishes, so its output can overwrite the archive it was given.
+var whole_site_buf: [WARC_CAP]u8 = undefined;
+var archive_paths: [MAX_ROUTES + MAX_ENTRIES][]const u8 = undefined;
+var cname_origin_buf: ["https://".len + 1024]u8 = undefined;
+
+/// The Node router's `warc` without a content filter or `--host`: one record
+/// per route, component and element in path order, then the
+/// `application/warc` recipes once over the whole archive. Input is
+/// `multipart/form-data` with only a `site` part.
+fn handleWarc(input: []const u8) Fail![]const u8 {
+    var parts = request.PartIterator.init(input, &input_content_type) catch return fail(.invalid_request, 0);
+    var site: ?[]const u8 = null;
+    while (parts.next() catch return fail(.invalid_request, parts.cursor)) |part| {
+        if (!std.mem.eql(u8, part.name, "site") or site != null) return fail(.invalid_request, inputOffset(part.body));
+        site = part.body;
+    }
+    const site_bytes = site orelse return fail(.invalid_request, 0);
+    path_offset = 0;
+    try loadSite(site_bytes);
+    warc_origin = try cnameOrigin();
+
+    var archive = Writer{ .bytes = &whole_site_buf };
+    for (try wholeSitePaths()) |pathname| {
+        const base = try baseResponse(pathname) orelse continue;
+        try appendRecord(&archive, pathname, &base.response);
+    }
+    // appendRecord writes every payload digest, so the archive needs no
+    // digest pass before the first recipe.
+    var current = archive.written();
+    const chain = findChain("application/warc") orelse return current;
+    var media_type = TypeName{};
+    media_type.set("application/warc");
+    var last_offset: usize = 0;
+    for (chain.steps[0..chain.count]) |step| {
+        const entry = &entries[step];
+        const output = try runStep(entry, current, &media_type);
+        current = try applyDigests(output, &whole_site_buf, entry.header_offset);
+        last_offset = entry.header_offset;
+    }
+    _ = try scanWarc(current, null, last_offset);
+    return current;
+}
+
+/// `cnameOrigin` in the Node router: a root `CNAME` file holding one bare
+/// domain makes every record `https://<domain>`. Otherwise `ORIGIN`.
+fn cnameOrigin() Fail![]const u8 {
+    for (entries[0..entry_count]) |entry| {
+        if (!std.mem.eql(u8, entry.path, "CNAME")) continue;
+        const domain = std.mem.trim(u8, entry.body, " \t\r\n\x0b\x0c");
+        if (domain.len == 0 or domain.len > cname_origin_buf.len - "https://".len or
+            !std.unicode.utf8ValidateSlice(domain)) return fail(.invalid_site, entry.header_offset);
+        for (domain) |byte| {
+            if (byte <= ' ' or std.mem.indexOfScalar(u8, "/?#@:", byte) != null) return fail(.invalid_site, entry.header_offset);
+        }
+        @memcpy(cname_origin_buf[0.."https://".len], "https://");
+        @memcpy(cname_origin_buf["https://".len..][0..domain.len], domain);
+        return cname_origin_buf[0 .. "https://".len + domain.len];
+    }
+    return ORIGIN;
+}
+
+/// `archivePaths` in the Node router: every canonical route path, component
+/// and element, without repeats, in JavaScript string order.
+fn wholeSitePaths() Fail![]const []const u8 {
+    var count: usize = 0;
+    for (routes[0..route_count]) |route| {
+        const offset = entries[route.entry].header_offset;
+        var canonical_buf: [MAX_REQUEST_PATH * 3 + 8]u8 = undefined;
+        const canonical = canonicalPath(route.path, &canonical_buf) orelse return fail(.invalid_site, offset);
+        if (std.mem.eql(u8, canonical, route.path)) {
+            archive_paths[count] = route.path;
+        } else {
+            // A file such as `a%20b.txt` has a route its canonical path never
+            // reaches. The Node router fails the build on it, so this does too.
+            if (!resolves(canonical)) return fail(.invalid_site, offset);
+            archive_paths[count] = try storeJoined(&.{canonical}, offset);
+        }
+        count += 1;
+    }
+    for (entries[0..entry_count]) |entry| {
+        const joined: []const []const u8 = switch (entry.kind) {
+            .component => &.{ "/", entry.path["_components/".len..] },
+            .element => &.{ "/elements/", entry.path["_elements/".len..] },
+            else => continue,
+        };
+        archive_paths[count] = try storeJoined(joined, entry.header_offset);
+        count += 1;
+    }
+    const paths = archive_paths[0..count];
+    std.mem.sort([]const u8, paths, {}, utf16LessThan);
+    var unique: usize = 0;
+    for (paths) |path| {
+        if (unique > 0 and std.mem.eql(u8, paths[unique - 1], path)) continue;
+        paths[unique] = path;
+        unique += 1;
+    }
+    return paths[0..unique];
+}
+
+/// Whether `baseResponse` finds something at `pathname`.
+fn resolves(pathname: []const u8) bool {
+    if (findRoute(pathname) != null) return true;
+    if (pathname.len > 1 and findPrefixedEntry("_components/", pathname[1..], .component) != null) return true;
+    return std.mem.startsWith(u8, pathname, "/elements/") and
+        findPrefixedEntry("_elements/", pathname["/elements/".len..], .element) != null;
+}
+
+/// Orders valid UTF-8 strings by their UTF-16 code units, as JavaScript's `<`
+/// does. It differs from byte order only where a character above U+FFFF meets
+/// one from U+E000 to U+FFFF.
+fn utf16LessThan(_: void, a: []const u8, b: []const u8) bool {
+    var a_units = Utf16Units{ .bytes = a };
+    var b_units = Utf16Units{ .bytes = b };
+    while (true) {
+        const x = a_units.next() orelse return b_units.next() != null;
+        const y = b_units.next() orelse return false;
+        if (x != y) return x < y;
+    }
+}
+
+const Utf16Units = struct {
+    bytes: []const u8,
+    index: usize = 0,
+    low: ?u16 = null,
+
+    fn next(self: *Utf16Units) ?u16 {
+        if (self.low) |unit| {
+            self.low = null;
+            return unit;
+        }
+        if (self.index >= self.bytes.len) return null;
+        const len = std.unicode.utf8ByteSequenceLength(self.bytes[self.index]) catch 1;
+        const end = @min(self.index + len, self.bytes.len);
+        const code_point: u21 = std.unicode.utf8Decode(self.bytes[self.index..end]) catch self.bytes[self.index];
+        self.index = end;
+        if (code_point < 0x10000) return @intCast(code_point);
+        const offset = code_point - 0x10000;
+        self.low = @intCast(0xdc00 + (offset & 0x3ff));
+        return @intCast(0xd800 + (offset >> 10));
+    }
+};
 
 // ---------------------------------------------------------------------------
 // Kindred Route references in HTML
@@ -2555,4 +2732,14 @@ test "HTML text and attribute escaping" {
     var attr_out = Writer{ .bytes = &buf };
     try writeEscapedHtmlAttr(&attr_out, "<a & \"b\">");
     try std.testing.expectEqualStrings("&lt;a &amp; &quot;b&quot;&gt;", attr_out.written());
+}
+
+test "JavaScript string order for whole-site paths" {
+    try std.testing.expect(utf16LessThan({}, "/a", "/b"));
+    try std.testing.expect(utf16LessThan({}, "/a", "/a/b"));
+    try std.testing.expect(!utf16LessThan({}, "/a", "/a"));
+    // U+1F600 is a surrogate pair (D83D DE00), which sorts before U+FF21.
+    try std.testing.expect(utf16LessThan({}, "/\u{1F600}", "/\u{FF21}"));
+    try std.testing.expect(!utf16LessThan({}, "/\u{FF21}", "/\u{1F600}"));
+    try std.testing.expect(std.mem.order(u8, "/\u{FF21}", "/\u{1F600}") == .lt);
 }

@@ -18,6 +18,7 @@
 //! imports are not supported.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const MAX_MODULE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TARGET_MEMORY_BYTES: usize = 192 * 1024 * 1024;
@@ -392,6 +393,12 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         memory_written: [max_memory_bytes / 8]u8 = undefined,
         memory_pages_read: [memory_page_words]u64 = undefined,
         memory_pages_written: [memory_page_words]u64 = undefined,
+        /// Pages whose bytes in `memory` or `memory_written` may be non-zero
+        /// (including data segments and target inputs from prior loads).
+        /// Persisted across `loadWithOptions` so subsequent loads zero only
+        /// dirty pages rather than the full target memory.
+        memory_dirty: [memory_page_words]u64 = [_]u64{0} ** memory_page_words,
+        memory_zeroed_pages: u32 = 0,
         /// Store, memory.copy, and memory.fill operations that touched each page.
         memory_page_writes: [max_memory_pages]u64 = undefined,
         /// Bytes written to each page, counting rewrites of the same byte again.
@@ -458,7 +465,6 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             self.data_segment_count = 0;
             self.instruction_count = 0;
             self.branch_table_target_count = 0;
-            self.memory_initialized = false;
             self.memory_size = 0;
             self.memory_pages = 0;
             self.stack_count = 0;
@@ -491,10 +497,12 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                 const end = start + segment.bytes_length;
                 if (end > self.memory_size) return Error.InvalidSection;
                 @memcpy(self.memory[start..end], self.module[segment.bytes_offset .. segment.bytes_offset + segment.bytes_length]);
+                markMemoryPages(&self.memory_dirty, start, segment.bytes_length);
             }
             if (self.target_input.len > 0) {
                 const start: usize = self.target_input_ptr;
                 @memcpy(self.memory[start .. start + self.target_input.len], self.target_input);
+                markMemoryPages(&self.memory_dirty, start, self.target_input.len);
             }
             if (self.options.render) {
                 try self.beginRender();
@@ -593,6 +601,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             if (bytes.len == 0) return;
             @memcpy(self.memory[address..@intCast(end)], bytes);
             markMemoryPages(&self.memory_pages_written, address, bytes.len);
+            markMemoryPages(&self.memory_dirty, address, bytes.len);
         }
 
         /// Ends the pending imported function call with a trap.
@@ -638,8 +647,15 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         fn resetMemory(self: *Self) void {
             const page_words = std.math.divCeil(usize, self.memory_pages, MEMORY_PAGE_WORD_BITS) catch unreachable;
             if (!self.memory_initialized) {
-                @memset(self.memory[0..self.memory_size], 0);
-                @memset(self.memory_written[0 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                @memset(&self.memory_dirty, 0);
+                if (builtin.cpu.arch == .wasm32) {
+                    // Fresh WebAssembly linear memory is zero-initialized by spec.
+                    self.memory_zeroed_pages = max_memory_pages;
+                } else {
+                    @memset(self.memory[0..self.memory_size], 0);
+                    @memset(self.memory_written[0 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                    self.memory_zeroed_pages = self.memory_pages;
+                }
                 @memset(self.memory_pages_read[0..page_words], 0);
                 @memset(self.memory_pages_written[0..page_words], 0);
                 @memset(self.memory_page_writes[0..self.memory_pages], 0);
@@ -650,14 +666,28 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                 return;
             }
 
-            var page: usize = 0;
-            while (page < self.memory_pages) : (page += 1) {
-                const mask = @as(u64, 1) << @intCast(page % MEMORY_PAGE_WORD_BITS);
-                if ((self.memory_pages_written[page / MEMORY_PAGE_WORD_BITS] & mask) == 0) continue;
-                const start = page * WASM_PAGE_BYTES;
-                const end = @min(start + WASM_PAGE_BYTES, self.memory_size);
-                @memset(self.memory[start..end], 0);
-                @memset(self.memory_written[start / 8 .. std.math.divCeil(usize, end, 8) catch unreachable], 0);
+            // Zero only pages marked dirty since the last clean state (including
+            // data segments, inputs, and writes from prior module loads).
+            for (&self.memory_dirty, 0..) |*word_ptr, word_index| {
+                var bits = word_ptr.*;
+                if (bits == 0) continue;
+                word_ptr.* = 0;
+                while (bits != 0) {
+                    const bit: usize = @ctz(bits);
+                    bits &= bits - 1;
+                    const page = word_index * MEMORY_PAGE_WORD_BITS + bit;
+                    if (page >= max_memory_pages) break;
+                    const start = page * WASM_PAGE_BYTES;
+                    const end = start + WASM_PAGE_BYTES;
+                    @memset(self.memory[start..end], 0);
+                    @memset(self.memory_written[start / 8 .. end / 8], 0);
+                }
+            }
+            if (builtin.cpu.arch != .wasm32 and self.memory_pages > self.memory_zeroed_pages) {
+                const start = @as(usize, self.memory_zeroed_pages) * WASM_PAGE_BYTES;
+                @memset(self.memory[start..self.memory_size], 0);
+                @memset(self.memory_written[start / 8 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                self.memory_zeroed_pages = self.memory_pages;
             }
             @memset(self.memory_pages_read[0..page_words], 0);
             @memset(self.memory_pages_written[0..page_words], 0);
@@ -1675,11 +1705,15 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
             self.last_read_access = self.last_access;
             self.last_access_kind = .read;
-            self.markMemoryRead(@intCast(effective), width);
-            var value: u64 = 0;
-            var i: u8 = 0;
-            while (i < width) : (i += 1) value |= @as(u64, self.memory[@as(usize, @intCast(effective)) + i]) << @intCast(i * 8);
-            return value;
+            const start: usize = @intCast(effective);
+            self.markMemoryRead(start, width);
+            return switch (width) {
+                1 => self.memory[start],
+                2 => std.mem.readInt(u16, self.memory[start..][0..2], .little),
+                4 => std.mem.readInt(u32, self.memory[start..][0..4], .little),
+                8 => std.mem.readInt(u64, self.memory[start..][0..8], .little),
+                else => unreachable,
+            };
         }
 
         fn readMemory128(self: *Self, address: u32, offset: u32) Error!u128 {
@@ -1701,12 +1735,15 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
             self.last_write_access = self.last_access;
             self.last_access_kind = .write;
-            var i: u8 = 0;
-            while (i < width) : (i += 1) {
-                const byte_address = @as(usize, @intCast(effective)) + i;
-                self.memory[byte_address] = @truncate(value >> @intCast(i * 8));
+            const start: usize = @intCast(effective);
+            switch (width) {
+                1 => self.memory[start] = @truncate(value),
+                2 => std.mem.writeInt(u16, self.memory[start..][0..2], @truncate(value), .little),
+                4 => std.mem.writeInt(u32, self.memory[start..][0..4], @truncate(value), .little),
+                8 => std.mem.writeInt(u64, self.memory[start..][0..8], value, .little),
+                else => unreachable,
             }
-            self.markMemoryWritten(@intCast(effective), width);
+            self.markMemoryWritten(start, width);
         }
 
         fn writeMemory128(self: *Self, address: u32, offset: u32, value: u128) Error!void {
@@ -1762,6 +1799,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             if (self.counters.first_memory_write_instruction == null)
                 self.counters.first_memory_write_instruction = self.counters.instructions -| 1;
             markMemoryPages(&self.memory_pages_written, start, length);
+            markMemoryPages(&self.memory_dirty, start, length);
             countMemoryPageAccess(&self.memory_page_writes, &self.memory_page_bytes_written, start, length);
             const end = start + length;
             var address = start;

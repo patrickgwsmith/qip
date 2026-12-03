@@ -78,6 +78,42 @@ failure modes are the same.
 All three components are thin roots over `application/wasm/lib/qip-router.zig`, which
 holds the router. They differ only in what they output.
 
+## Whole-site WARC
+
+`qip-router-warc.wasm` builds the whole site as one transformed WARC, like
+`qip-router warc -C site`. Its request has only the `site` field:
+
+```sh
+make -j application/wasm/qip-router-warc.wasm
+qipx run application/wasm/qip-router-warc.wasm -F site=@site.multipart > site.warc
+```
+
+It writes one response record per route, component and element, in the same
+order as the Node router, with each page's content recipes and server-rendered
+blocks applied. Then the site's `application/warc` recipes run once over the
+whole archive, so routes that only a whole-site build makes, such as
+`/sitemap.xml`, are included. A root `CNAME` file sets the records' origin to
+`https://<domain>`. Content filters, `--host` and `--check-kindred` aren't
+supported. Like the Node router, it rejects a file whose canonical path no route
+serves, such as `a%20b.txt`, with mode 1.
+
+On this site the output is byte-identical to `npx qip-router warc`: 1,257
+records, 84.7 MB. It takes about 77 seconds, against about 1.3 seconds for the
+Node router. Content recipes for every route take about 11 seconds of that, and
+the `application/warc` recipes the rest, most of it in
+`10-add-open-graph-image-inter-png`.
+
+Unlike the other router components, `qip-router-warc.wasm` is built with
+`-O ReleaseFast` and SIMD. That makes it about 300 KB rather than 170 KB, and
+brings this build down from about 110 seconds.
+
+The whole site needs about 2.5 trillion instructions, so the budget is set in
+millions with `instruction_budget_millions`. The default is ten million, which
+is ten trillion instructions. The archive can be up to 256 MiB, the input size
+the site's WARC recipes accept. Mode 2 is never used.
+
+All four components are thin roots over the same library.
+
 ## View source
 
 The router has no `/view-source` of its own. Instead,
@@ -230,8 +266,8 @@ Pages of this site take 100 to 300 million instructions, mostly in the
 
 The whole request, site included, can be up to 128 MiB. Each recipe runs in a fresh
 interpreter instance with up to 768 MiB of memory, because WARC recipes declare
-more than 512 MiB. A response or WARC archive can be up to 64 MiB, and the
-target page up to 32 MiB. The component itself needs up to 2 GiB of memory.
+more than 512 MiB. A response or WARC archive can be up to 64 MiB (256 MiB for
+`qip-router-warc`), and the target page up to 32 MiB. The component itself needs up to 2 GiB of memory.
 
 ## Failures
 
