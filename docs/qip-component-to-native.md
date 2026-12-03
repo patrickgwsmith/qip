@@ -297,7 +297,7 @@ which round half to even in the default rounding mode. Generated code never
 changes the rounding mode, so a host that calls `fesetround` must restore it
 before calling into a component.
 
-### Generated Code Shape
+<h3 id="generated-code-shape">Generated Code Shape</h3>
 
 Each translated function keeps its Wasm operand stack and locals in small
 `qip_val` arrays indexed by constants and a runtime `sp`. That looks expensive,
