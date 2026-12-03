@@ -465,6 +465,10 @@ application/wasm/qip-content-interpreter.wasm application/wasm/qip-interpret-mem
 application/wasm/qip-content-interpreter.wasm application/wasm/qip-interpret-memory-page-writes-csv.wasm application/wasm/qipok.wasm: application/wasm/%.wasm: application/wasm/%.zig application/wasm/lib/content-interpreter-request.zig application/wasm/lib/wasm-interpreter.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep wasm_interpreter --dep content_interpreter_request -Mroot=$< --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -femit-bin=$@
 
+application/wasm/qip-content-interpreter-odin.wasm: ODIN_WASM_MAX_MEMORY = 217055232
+application/wasm/qip-content-interpreter-odin.wasm: application/wasm/qip-content-interpreter-odin.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -strict-target-features -target-features:simd128,bulk-memory -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
 # A 768 MiB interpreter machine for WARC recipes' large memories, plus a
 # 128 MiB site input, three 64 MiB archive buffers and the 32 MiB target body.
 # qip-router-get, qip-router-get-body and qip-router-head are thin roots over
