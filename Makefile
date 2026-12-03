@@ -1322,6 +1322,22 @@ text/base64-decode-odin-simd.wasm: text/base64-decode-odin-simd.odin
 text/hello-odin.wasm: text/hello-odin.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -extra-linker-flags:"--max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
+application/x-ndjson/ndjson-count.wasm: ODIN_WASM_MAX_MEMORY = 9437184
+application/x-ndjson/ndjson-count.wasm: application/x-ndjson/ndjson-count.odin application/x-ndjson/lib/json_scan.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
+application/x-ndjson/ndjson-must-be-valid.wasm: ODIN_WASM_MAX_MEMORY = 9437184
+application/x-ndjson/ndjson-must-be-valid.wasm: application/x-ndjson/ndjson-must-be-valid.odin application/x-ndjson/lib/json_scan.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
+application/x-ndjson/ndjson-to-json-array.wasm: ODIN_WASM_MAX_MEMORY = 9437184
+application/x-ndjson/ndjson-to-json-array.wasm: application/x-ndjson/ndjson-to-json-array.odin application/x-ndjson/lib/json_scan.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
+application/x-ndjson/json-array-to-ndjson.wasm: ODIN_WASM_MAX_MEMORY = 9437184
+application/x-ndjson/json-array-to-ndjson.wasm: application/x-ndjson/json-array-to-ndjson.odin application/x-ndjson/lib/json_scan.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
 text/wc-odin.wasm: ODIN_WASM_MAX_MEMORY = 6291456
 text/wc-odin.wasm: text/wc-odin.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -extra-linker-flags:"--max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
@@ -1489,7 +1505,9 @@ test-warc-libs:
 test-qip-router-help: qip
 	QIP_BIN=$(QIP_BIN) sh test/qip-router-help.sh
 
-test-node: qip components recipes/application/warc/25-add-content-size.wasm compliance/warc-connect-search-params.comply.wasm test/fixtures/wasm-debugger-bulk-memory.wasm test/fixtures/wasm-debugger-call-indirect.wasm test/fixtures/qip-content-interpreter-uniforms.wasm test/fixtures/qip-router-get-float-simd.wasm test/fixtures/uniform-setter-suffix.wasm test/fixtures/uniform-setter-duplicate.wasm compliance/qip-router-partial-blocks.comply.wasm
+NDJSON_ODIN_TARGETS := application/x-ndjson/ndjson-count.wasm application/x-ndjson/ndjson-must-be-valid.wasm application/x-ndjson/ndjson-to-json-array.wasm application/x-ndjson/json-array-to-ndjson.wasm
+
+test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add-content-size.wasm compliance/warc-connect-search-params.comply.wasm test/fixtures/wasm-debugger-bulk-memory.wasm test/fixtures/wasm-debugger-call-indirect.wasm test/fixtures/qip-content-interpreter-uniforms.wasm test/fixtures/qip-router-get-float-simd.wasm test/fixtures/uniform-setter-suffix.wasm test/fixtures/uniform-setter-duplicate.wasm compliance/qip-router-partial-blocks.comply.wasm
 	node --check site/qip-runner.js
 	node test/qip-runner-smoke.mjs
 	node --test test/bytes-to-sha256.mjs
@@ -1498,6 +1516,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/json-schema-to-wasm.mjs
 	node --test test/gzip-bgzf.mjs
 	node --test test/bytes-xor.mjs
+	node --test test/ndjson.mjs
 	node --test test/zstd.mjs
 	node --test test/recipe-finder.mjs
 	node --test test/qip-mcp.mjs

@@ -64,6 +64,15 @@ Related tools: [syntax highlighter](/syntax-highlight) and [HTML accessibility t
 
 Related tool: [JSON Schema validator](/json-schema), with examples, conformance results and a speed comparison with ata-validator and @cfworker/json-schema.
 
+## NDJSON (`application/x-ndjson`)
+
+Newline-delimited JSON holds one JSON value per line. These components are written in Odin. They skip lines that hold only spaces, tabs, or a carriage return.
+
+- [`ndjson-count.wasm`](/application/x-ndjson/ndjson-count.wasm) outputs the number of non-blank lines as a decimal number and a newline. It does not parse the lines.
+- [`ndjson-must-be-valid.wasm`](/application/x-ndjson/ndjson-must-be-valid.wasm) outputs the input unchanged when every non-blank line holds exactly one JSON value, and reports the offset where a line stops being valid.
+- [`ndjson-to-json-array.wasm`](/application/x-ndjson/ndjson-to-json-array.wasm) converts the lines to one minified JSON array, so NDJSON can feed `application/json` components such as `json-prettify.wasm`.
+- [`json-array-to-ndjson.wasm`](/application/x-ndjson/json-array-to-ndjson.wasm) converts a top-level JSON array to NDJSON, one minified element per line, and rejects any other top-level value.
+
 ## XML (`application/xml`)
 
 - [`xml-must-be-well-formed.wasm`](/application/xml/xml-must-be-well-formed.wasm) accepts an XML 1.0 document unchanged if it is well-formed, like `xmllint --noout`, and reports the offset where it stops being well-formed. It works for OPML, RSS, Atom and SVG. It reads UTF-8, US-ASCII and ISO-8859-1, does not fetch or validate against DTDs, and does not reject namespace errors such as an undeclared prefix.
