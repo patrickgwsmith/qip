@@ -311,6 +311,10 @@ image/svg+xml/svg-to-pdf-inter-font.wasm: ZIG_WASM_MAX_MEMORY = 12582912
 image/svg+xml/svg-to-pdf-inter-font.wasm: image/svg+xml/svg-to-pdf-inter-font.zig image/svg+xml/sRGB2014.icc font/ttf/lib/ttf.zig fixtures/inter-4.1/inter-display-regular.zig fixtures/inter-4.1/inter-display-bold.zig fixtures/inter-4.1/inter-display-italic.zig fixtures/inter-4.1/inter-display-bold-italic.zig fixtures/inter-4.1/ttf/InterDisplay-Regular.ttf fixtures/inter-4.1/ttf/InterDisplay-Bold.ttf fixtures/inter-4.1/ttf/InterDisplay-Italic.ttf fixtures/inter-4.1/ttf/InterDisplay-BoldItalic.ttf
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ttf --dep inter_regular --dep inter_bold --dep inter_italic --dep inter_bold_italic -Mroot=$< -Mttf=font/ttf/lib/ttf.zig -Minter_regular=fixtures/inter-4.1/inter-display-regular.zig -Minter_bold=fixtures/inter-4.1/inter-display-bold.zig -Minter_italic=fixtures/inter-4.1/inter-display-italic.zig -Minter_bold_italic=fixtures/inter-4.1/inter-display-bold-italic.zig -femit-bin=$@
 
+image/svg+xml/svg-to-pdf-with-fonts.wasm: ZIG_WASM_MAX_MEMORY = 41943040
+image/svg+xml/svg-to-pdf-with-fonts.wasm: image/svg+xml/svg-to-pdf-with-fonts.zig image/svg+xml/sRGB2014.icc font/ttf/lib/ttf.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ttf -Mroot=$< -Mttf=font/ttf/lib/ttf.zig -femit-bin=$@
+
 text/csv/time-series-csv-to-svg-polylines.wasm: text/csv/time-series-csv-to-svg-polylines.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
@@ -1496,6 +1500,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/time-series-polylines.mjs
 	node --test test/fiscal-quarter-bars.mjs
 	node --test test/svg-to-pdf-inter-font.mjs
+	node --test test/svg-to-pdf-with-fonts.mjs
 	node --test test/ktx2-diff.mjs
 	node --test test/svg-rasterizer-rgba32float-simd.mjs
 	node --test test/svg-rasterizer-features.mjs
@@ -1662,6 +1667,11 @@ test-wasm-bounded-output: application/wasm/wasm-bounded-output.wasm
 
 test-wasm-memory-resumable: application/wasm/wasm-memory-resumable.wasm
 	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) application/wasm/wasm-memory-resumable.zig
+
+.PHONY: test-svg-to-pdf-with-fonts
+test-svg-to-pdf-with-fonts: qip image/svg+xml/svg-to-pdf-with-fonts.wasm application/pdf/pdf-extract-text.wasm
+	$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ttf -Mroot=image/svg+xml/svg-to-pdf-with-fonts.zig -Mttf=font/ttf/lib/ttf.zig
+	node --test test/svg-to-pdf-with-fonts.mjs
 
 .PHONY: test-ktx2-diff
 test-ktx2-diff: qip image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm application/json/diff-score-combine.wasm image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm image/svg+xml/svg-rasterize-thorvg-to-ktx2-r8g8b8a8-srgb.wasm image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb-simd.wasm
@@ -1859,6 +1869,8 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep javascript -Mroot="$$f" -Mjavascript=text/html/lib/syntax-highlight-javascript.zig || status=1; \
 		elif [ "$$f" = "image/svg+xml/svg-to-pdf-inter-font.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ttf --dep inter_regular --dep inter_bold --dep inter_italic --dep inter_bold_italic -Mroot="$$f" -Mttf=font/ttf/lib/ttf.zig -Minter_regular=fixtures/inter-4.1/inter-display-regular.zig -Minter_bold=fixtures/inter-4.1/inter-display-bold.zig -Minter_italic=fixtures/inter-4.1/inter-display-italic.zig -Minter_bold_italic=fixtures/inter-4.1/inter-display-bold-italic.zig || status=1; \
+		elif [ "$$f" = "image/svg+xml/svg-to-pdf-with-fonts.zig" ]; then \
+			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ttf -Mroot="$$f" -Mttf=font/ttf/lib/ttf.zig || status=1; \
 		elif [ "$$f" = "image/svg+xml/svg-polylines-exponential-moving-average.zig" ] || [ "$$f" = "image/svg+xml/svg-polylines-rolling-mean.zig" ] || [ "$$f" = "image/svg+xml/svg-polylines-add-mean-lines.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep polyline_smoothing -Mroot="$$f" -Mpolyline_smoothing=image/svg+xml/lib/polyline-smoothing.zig || status=1; \
 		elif [ "$$f" = "text/csv/fiscal-quarter-csv-to-svg-bars.zig" ] || [ "$$f" = "image/svg+xml/svg-bars-add-y-axis.zig" ] || [ "$$f" = "image/svg+xml/svg-bars-add-quarter-x-axis.zig" ] || [ "$$f" = "image/svg+xml/svg-bars-add-rolling-mean.zig" ]; then \

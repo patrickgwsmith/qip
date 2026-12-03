@@ -39,6 +39,7 @@ Related tools: [convert WebP to PNG](/image/webp-to-png) and [convert to WebP](/
 - [`svg-recolor-current-color.wasm`](/image/svg+xml/svg-recolor-current-color.wasm) replaces supported `currentColor` uses with a supplied color.
 - [`svg-text-to-path-skia-with-fonts.wasm`](/image/svg+xml/svg-text-to-path-skia-with-fonts.wasm) replaces each `<text>` with a `<path>` of glyph outlines laid out by Skia, using only the TrueType, OpenType, WOFF, or WOFF2 fonts sent with the SVG as `multipart/related` parts. It keeps the rest of the SVG source unchanged.
 - [`svg-to-pdf-inter-font.wasm`](/image/svg+xml/svg-to-pdf-inter-font.wasm) converts a strict SVG vector subset to single-page PDF/A-2b with complete embedded Inter Regular, Bold, Italic, and Bold Italic text. It preserves paths, groups, affine transforms, supported native gradients, and element/group opacity; unsupported SVG rejects rather than rasterizing.
+- [`svg-to-pdf-with-fonts.wasm`](/image/svg+xml/svg-to-pdf-with-fonts.wasm) converts a strict SVG vector subset and caller-supplied static TrueType fonts (`multipart/related`) to single-page PDF/A-2b with embedded selectable text, rounded rectangles, `text-anchor`, native gradients, and isolated transparency groups.
 - [`svg-to-data-uri.wasm`](/image/svg+xml/svg-to-data-uri.wasm) percent-encodes SVG bytes as a data URI.
 
 Related tools: [compare SVG rasterizers](/image/svg-rasterize), [encode SVG as data URI](/image/svg-data-uri), [QR code](/image/qr), and [Open Graph image](/image/og-image).
