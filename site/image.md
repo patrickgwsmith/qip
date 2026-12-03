@@ -145,6 +145,9 @@ Related tool: [vectorize image](/image/vectorize).
 ### Floating-point pipeline
 
 - [`ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.wasm`](/image/ktx2/ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.wasm) converts 8-bit sRGB pixels to 32-bit floating-point RGBA pixels.
+- [`ktx2-rgba32float-color-blind-protan.wasm`](/image/ktx2/ktx2-rgba32float-color-blind-protan.wasm) simulates protanopia and protanomaly in linear BT.709 light using Machado 2009 (`severity` 0–1, default 1).
+- [`ktx2-rgba32float-color-blind-deutan.wasm`](/image/ktx2/ktx2-rgba32float-color-blind-deutan.wasm) simulates deuteranopia and deuteranomaly in linear BT.709 light using Machado 2009 (`severity` 0–1, default 1).
+- [`ktx2-rgba32float-color-blind-tritan.wasm`](/image/ktx2/ktx2-rgba32float-color-blind-tritan.wasm) simulates tritanopia and tritanomaly in linear BT.709 light using Brettel 1997 (`severity` 0–1, default 1).
 - [`ktx2-rgba32float-look-warm-fade.wasm`](/image/ktx2/ktx2-rgba32float-look-warm-fade.wasm) applies the warm-fade color look.
 - [`ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm`](/image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm) converts floating-point RGBA pixels to an 8-bit sRGB BMP image.
 - [`ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm`](/image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm) converts floating-point RGBA pixels to 8-bit sRGB KTX2.

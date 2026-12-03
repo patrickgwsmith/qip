@@ -155,6 +155,28 @@ place, preserves alpha and container bytes, and retains excursions outside the
 LUT's 0 through 1 domain. The LUT is source code in this repository and is
 covered by the repository's Apache-2.0 license.
 
+Three linear BT.709 colour vision deficiency (CVD) simulation filters accept and
+emit the canonical linear RGBA32F KTX2 profile:
+
+- `ktx2-rgba32float-color-blind-protan.wasm` simulates protanopia and
+  protanomaly (L-cone deficiency) with the Machado, Oliveira, and Fernandes
+  (2009) 3×3 linear-RGB matrices.
+- `ktx2-rgba32float-color-blind-deutan.wasm` simulates deuteranopia and
+  deuteranomaly (M-cone deficiency) with the Machado, Oliveira, and Fernandes
+  (2009) 3×3 linear-RGB matrices.
+- `ktx2-rgba32float-color-blind-tritan.wasm` simulates tritanopia and
+  tritanomaly (S-cone deficiency) with the Brettel, Viénot, and Mollon (1997)
+  two-half-plane projection in Smith & Pokorny (1975) LMS space, using Judd-Vos
+  BT.709 primaries and RGB white as the neutral axis.
+
+Each filter exposes a `severity` uniform (`0` through `1`, default `1`) and
+resets it to `1` after each render. The protan and deutan filters interpolate
+across Machado's 0.1 severity steps; the tritan filter blends linearly between
+the input and the Brettel dichromacy projection. All three write to a disjoint
+output buffer, preserve alpha and container bytes, leave linear float values
+unclamped so HDR headroom is retained until sRGB conversion, and trap on
+non-finite RGB values or a profile mismatch.
+
 `ktx2-rgba32float-display-p3-linear-to-ktx2-rgba32float-display-p3.wasm`
 applies the Display P3 transfer function to RGB in place. It preserves alpha
 and extended float values. Use it at a presentation boundary which accepts
@@ -306,6 +328,18 @@ npx qipdo qip.dev \
   image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm \
   image/ktx2/ktx2-r8g8b8a8-srgb-to-webp-lossy.wasm \
   -i input.webp -o output.webp
+```
+
+To simulate deuteranomaly on a PNG and write PNG:
+
+```sh
+npx qipdo qip.dev \
+  image/png/png-to-ktx2-r8g8b8a8-srgb.wasm \
+  image/ktx2/ktx2-r8g8b8a8-srgb-to-ktx2-rgba32float.wasm \
+  image/ktx2/ktx2-rgba32float-color-blind-deutan.wasm -u severity=0.8 \
+  image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm \
+  image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm \
+  -i input.png -o deutan.png
 ```
 
 The KTX2 payload costs 16 bytes per pixel. The converters reserve about 512

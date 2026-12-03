@@ -296,6 +296,9 @@ image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-r8g8b8a8-srgb.wasm: image/bmp/bmp-b8g8r8a8-s
 image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm image/ktx2/ktx2-rgba32float-look-warm-fade.wasm: image/ktx2/%.wasm: image/ktx2/%.zig image/lib/ktx2-rgba32float.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba32float -Mroot=$< -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig -femit-bin=$@
 
+image/ktx2/ktx2-rgba32float-color-blind-protan.wasm image/ktx2/ktx2-rgba32float-color-blind-deutan.wasm image/ktx2/ktx2-rgba32float-color-blind-tritan.wasm: image/ktx2/%.wasm: image/ktx2/%.zig image/ktx2/lib/color-blind-rgba32float.zig image/lib/ktx2-rgba32float.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba32float -Mroot=$< -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig -femit-bin=$@
+
 image/ktx2/ktx2-rgba32float-display-p3-linear-to-ktx2-rgba32float-display-p3.wasm: image/ktx2/ktx2-rgba32float-display-p3-linear-to-ktx2-rgba32float-display-p3.zig image/lib/ktx2-rgba32float-display-p3-linear.zig image/lib/ktx2-rgba32float-display-p3.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep ktx2_rgba32float_display_p3_linear --dep ktx2_rgba32float_display_p3 -Mroot=$< -Mktx2_rgba32float_display_p3_linear=image/lib/ktx2-rgba32float-display-p3-linear.zig --dep ktx2_rgba32float_display_p3_linear -Mktx2_rgba32float_display_p3=image/lib/ktx2-rgba32float-display-p3.zig -femit-bin=$@
 
@@ -853,6 +856,9 @@ image/jpeg/jpeg-to-ktx2-r8g8b8a8-srgb-zig-progressive.wasm: ZIG_WASM_MAX_MEMORY 
 image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-rgba32float.wasm: ZIG_WASM_MAX_MEMORY = 536870912
 image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm: ZIG_WASM_MAX_MEMORY = 536870912
 image/ktx2/ktx2-rgba32float-look-warm-fade.wasm: ZIG_WASM_MAX_MEMORY = 1073741824
+image/ktx2/ktx2-rgba32float-color-blind-protan.wasm: ZIG_WASM_MAX_MEMORY = 1073741824
+image/ktx2/ktx2-rgba32float-color-blind-deutan.wasm: ZIG_WASM_MAX_MEMORY = 1073741824
+image/ktx2/ktx2-rgba32float-color-blind-tritan.wasm: ZIG_WASM_MAX_MEMORY = 1073741824
 image/ktx2/ktx2-rgba32float-display-p3-linear-to-ktx2-rgba32float-display-p3.wasm: ZIG_WASM_MAX_MEMORY = 536870912
 image/ktx2/ktx2-r8g8b8a8-srgb-resize-down-lanczos3.wasm: ZIG_WASM_MAX_MEMORY = 335544320
 image/ktx2/ktx2-r8g8b8a8-srgb-resize-up-mitchell.wasm: ZIG_WASM_MAX_MEMORY = 335544320
@@ -1704,6 +1710,7 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/bmp-b8g8r8a8-srgb-webp-lossless.mjs
 	node --test test/bmp-b8g8r8a8-icc-to-srgb.mjs
 	node --test test/ktx2-rgba32float.mjs
+	node --test test/ktx2-color-blind.mjs
 	node --test test/ktx2-display-p3.mjs
 	node --test test/ktx2-rgba8-srgb.mjs
 	node --test test/ktx2-rgba8-webp.mjs
@@ -1961,7 +1968,7 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep inflate -Mroot="$$f" -Minflate=bytes/lib/inflate.zig || status=1; \
 		elif [ "$$f" = "gui/colosseum.zig" ] || [ "$$f" = "gui/highway-chase.zig" ] || [ "$$f" = "gui/hovercraftsman.zig" ] || [ "$$f" = "gui/rotunda.zig" ] || [ "$$f" = "gui/liars-dice.zig" ] || [ "$$f" = "gui/macos9-desktop.zig" ] || [ "$$f" = "gui/macosx-leopard-desktop.zig" ] || [ "$$f" = "gui/org_planner.zig" ] || [ "$$f" = "gui/peon-gold.zig" ] || [ "$$f" = "gui/vertical-shooter.zig" ] || [ "$$f" = "gui/windows95-desktop.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
-		elif [ "$$f" = "image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-rgba32float.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-look-warm-fade.zig" ]; then \
+		elif [ "$$f" = "image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-rgba32float.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-look-warm-fade.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-color-blind-protan.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-color-blind-deutan.zig" ] || [ "$$f" = "image/ktx2/ktx2-rgba32float-color-blind-tritan.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba32float -Mroot="$$f" -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig || status=1; \
 		elif [ "$$f" = "gui/chronograph.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_rgba32float_display_p3_linear -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_rgba32float_display_p3_linear=image/lib/ktx2-rgba32float-display-p3-linear.zig || status=1; \
