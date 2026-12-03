@@ -87,7 +87,7 @@ class Channel {
     this.lastTime = 0;
     this.startedAt = performance.now();
     this.updates = new Map(); // update_id -> { body, seq, time }
-    this.streams = new Set();
+    this.streams = new Map(); // response -> keepalive timer
     this.closed = false;
     this.tokens = limits.batchesPerSecond;
     this.refilledAt = performance.now();
@@ -115,10 +115,15 @@ class Channel {
     this.entries.push(entry);
     if (type === "closed") this.closed = true;
     this.log(`seq ${seq} ${type}${type === "update" ? ` (${data.length - 1} inputs)` : ""}`);
-    for (const stream of this.streams) {
+    for (const [stream, keepalive] of this.streams) {
       stream.write(entry.text);
-      if (type === "closed") stream.end();
-      else if (stream.writableLength > SLOW_STREAM_BYTES) stream.destroy();
+      if (type === "closed") {
+        clearInterval(keepalive);
+        stream.end();
+      } else if (stream.writableLength > SLOW_STREAM_BYTES) {
+        clearInterval(keepalive);
+        stream.destroy();
+      }
     }
     if (type === "closed") {
       this.streams.clear();
@@ -144,7 +149,10 @@ class Channel {
 
   // Cuts every open stream without closing the channel.
   dropStreams() {
-    for (const stream of this.streams) stream.destroy();
+    for (const [stream, keepalive] of this.streams) {
+      clearInterval(keepalive);
+      stream.destroy();
+    }
     this.streams.clear();
   }
 
@@ -197,8 +205,9 @@ class Channel {
     if (this.closed) return response.end();
     // After the replay, so a client does not run wakes past entries that it has not read.
     response.write(this.timeEvent());
-    this.streams.add(response);
     const keepalive = setInterval(() => response.write(this.timeEvent()), this.keepaliveMS);
+    keepalive.unref();
+    this.streams.set(response, keepalive);
     response.on("close", () => {
       clearInterval(keepalive);
       this.streams.delete(response);
@@ -244,7 +253,9 @@ export function createChannelServer({ limits = {}, prune = false, log = () => {}
     const { channel, write } = access;
     if (request.method === "GET" || request.method === "HEAD") {
       const text = url.searchParams.get("after") ?? request.headers["last-event-id"] ?? null;
-      if (text !== null && !/^(?:0|[1-9][0-9]{0,15})$/.test(text)) throw new HTTPError(400, "the cursor is not valid");
+      if (text !== null && (!/^(?:0|[1-9][0-9]{0,15})$/.test(text) || !Number.isSafeInteger(Number(text)))) {
+        throw new HTTPError(400, "the cursor is not valid");
+      }
       const cursor = text === null ? null : Number(text);
       if (request.method === "GET") return channel.subscribe(response, cursor, write);
       // The same status and headers as the GET, with no body and no stream (RFC 9110, 9.3.2).
@@ -340,7 +351,7 @@ async function main(args) {
   await host.listen(port);
   const channel = host.createChannel(host.addModule(await readFile(modulePath)), inputPath ? await readFile(inputPath) : undefined);
   process.stdout.write(
-    `View:  node npm/qipgui/qipgui.mjs connect --view ${channel.readURL}\n` +
+    `View:  node npm/qipgui/qipgui.mjs connect ${channel.readURL}\n` +
     `Edit:  node npm/qipgui/qipgui.mjs connect ${channel.writeURL}\n` +
     `Commands: module <file.wasm> [input-file], prefetch <file.wasm>, drop, close [reason], quit\n`,
   );

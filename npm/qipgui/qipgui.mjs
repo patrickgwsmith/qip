@@ -252,6 +252,7 @@ export function validateGUIBinary(data, label = "GUI component") {
   if (!timed && (exports.has("key_event") || exports.has("pointer_event"))) {
     throw new Error("GUI component events need begin_update_at and finish_update");
   }
+  return module;
 }
 
 const EVENT_EXPORTS = ["begin_update_at", "finish_update", "key_event", "pointer_event"];
@@ -278,14 +279,14 @@ export function validateTransformBinary(data, label) {
 }
 
 // Instantiates a validated module as a stage that runWithTransforms and runGUI accept.
-export function createStage(data, label, uniforms = []) {
-  const exports = new WebAssembly.Instance(new WebAssembly.Module(data)).exports;
+export function createStage(data, label, uniforms = [], { module, uniformParamTypes } = {}) {
+  const exports = new WebAssembly.Instance(module ?? new WebAssembly.Module(data)).exports;
   const inputless = exports.input_ptr === undefined;
   const inputCapacity = exports.input_bytes_cap ?? exports.input_utf8_cap;
   const outputCapacity = exports.output_bytes_cap ?? exports.output_utf8_cap;
   const stage = {
     label,
-    component: { exports, uniformParamTypes: readUniformParamTypes(data, label) },
+    component: { exports, uniformParamTypes: uniformParamTypes ?? readUniformParamTypes(data, label) },
     inputless,
     inputCapacity: inputless || typeof inputCapacity !== "function" ? 0 : inputCapacity(),
     outputCapacity: outputCapacity(),
@@ -364,13 +365,13 @@ class Stats {
 
 // Loads the module of a channel's module entry as a stage, after the integrity check.
 // A prefetch entry starts the download early; the module entry then reuses it.
-export function createChannelStageLoader({ transforms = [], fetch = globalThis.fetch } = {}) {
+export function createChannelStageLoader({ transforms = [], fetch = globalThis.fetch, signal } = {}) {
   const downloads = new Map();
   const download = (entry) => {
     if (!downloads.has(entry.integrity)) {
       // Keep only a few modules: the server decides how many prefetch entries it sends.
       if (downloads.size >= 4) downloads.delete(downloads.keys().next().value);
-      downloads.set(entry.integrity, fetchModule(entry, { fetch }));
+      downloads.set(entry.integrity, fetchModule(entry, { fetch, signal }));
     }
     return downloads.get(entry.integrity);
   };
@@ -389,13 +390,14 @@ export function createChannelStageLoader({ transforms = [], fetch = globalThis.f
       }
       const label = entry.url;
       try {
-        validateGUIBinary(data, label);
-        const names = new Set(WebAssembly.Module.exports(new WebAssembly.Module(data)).map(({ name }) => name));
+        const module = validateGUIBinary(data, label);
+        const names = new Set(WebAssembly.Module.exports(module).map(({ name }) => name));
         if (!names.has("begin_update_at") || !names.has("finish_update")) {
           throw new Error(`${label} does not export begin_update_at and finish_update, which a channel needs`);
         }
-        // A replay needs a new instance of the same module.
-        const make = () => Object.assign(createStage(data, label), { fresh: make });
+        const uniformParamTypes = readUniformParamTypes(data, label);
+        // A replay needs a new instance of the same compiled module.
+        const make = () => Object.assign(createStage(data, label, [], { module, uniformParamTypes }), { fresh: make });
         const stage = make();
         checkChain([stage, ...transforms]);
         return stage;
@@ -424,10 +426,10 @@ export function channelStatusText({ host, connection, role, seq, message }) {
 // all key and pointer events come from the channel's log instead of from this terminal.
 // Local keys and pointer events are only sent to the server, and take effect when they
 // come back in the log. The component's wakes run on an estimate of the channel clock, and
-// a log entry that arrives after a wake with a later time causes a replay. Focus does not
-// reach the component, because it would make clients differ. channel.onStage(stage,
-// timeline) is called each time a module entry or a replay makes a new instance. See
-// docs/qipgui-sync-protocol.md.
+// a log entry that arrives after a wake with a later time causes a replay. Focus reaches
+// the component only as a render-only uniform, so it cannot make clients differ.
+// channel.onStage(stage, timeline) is called each time a module entry or a replay makes a
+// new instance. See docs/qipgui-sync-protocol.md.
 export async function runGUI({
   stage = null, transforms = [], input = new Uint8Array(), size = "auto", transport = "direct", stats = null,
   stdin = process.stdin, stdout = process.stdout, channel = null,
@@ -599,8 +601,10 @@ export async function runGUI({
   // Channel mode: applies one log entry. Only the times and inputs in the log, and the
   // wakes that they cause, change the component's state, so every client reaches the
   // same state.
+  let channelLoader = null;
   let loadedStage = null;
   let loading = false;
+  let live = false;
   let channelClosed = false;
   let channelTimer = null;
   const timeline = new ChannelTimeline({
@@ -608,7 +612,6 @@ export async function runGUI({
       // A module entry uses the instance that the loader made. A replay makes a new one.
       useStage(loadedStage ?? stage.fresh(), entry.input);
       loadedStage = null;
-      applyUniforms(stage, { columns: stdout.columns || 80, lines: stdout.rows || 24 });
       unpackRender(stage, exports.render(source.byteLength));
       channel.onStage?.(stage, timeline);
     },
@@ -626,13 +629,14 @@ export async function runGUI({
   const scheduleChannelWake = () => {
     if (channelTimer !== null) clearTimeout(channelTimer);
     channelTimer = null;
-    if (settled || channelClosed || loading || timeline.wake === null) return;
+    if (settled || channelClosed || loading || !live || timeline.wake === null) return;
     const now = timeline.now(performance.now());
     if (now === null) return;
-    const delay = Math.min(Math.max(0, Number(timeline.wake - now)), 2 ** 31 - 1);
+    const diff = timeline.wake - now;
+    const delay = diff <= 0n ? 0 : diff > 2147483647n ? 2147483647 : Number(diff);
     channelTimer = setTimeout(() => {
       channelTimer = null;
-      if (settled || loading) return;
+      if (settled || loading || !live) return;
       try {
         if (timeline.advanceTo(timeline.now(performance.now()))) renderSoon();
         scheduleChannelWake();
@@ -642,32 +646,38 @@ export async function runGUI({
     }, delay);
   };
   const applyEntry = async (entry) => {
-    if (entry.type === "prefetch") return channel.loader.prefetch(entry);
+    if (entry.type === "prefetch") return channelLoader.prefetch(entry);
     if (entry.type === "closed") {
       // No entry follows, so no later time confirms a wake. The last frame stays.
       channelClosed = true;
+      live = false;
       return scheduleChannelWake();
     }
-    timeline.observe(entry.time, performance.now());
     if (entry.type === "module") {
       loading = true;
+      scheduleChannelWake();
       try {
-        loadedStage = await channel.loader.load(entry);
+        loadedStage = await channelLoader.load(entry);
       } finally {
         loading = false;
       }
       if (settled) return;
+      if (live) timeline.observe(entry.time, performance.now());
       timeline.startModule(entry);
       pointerMask = 0;
       pointerInside = false;
       renderSoon();
-    } else if (timeline.applyUpdate(entry)) renderSoon();
+    } else {
+      if (live) timeline.observe(entry.time, performance.now());
+      if (timeline.applyUpdate(entry)) renderSoon();
+    }
     scheduleChannelWake();
   };
 
   // Channel mode: keys and pointer events go to the server. Focus stays local,
   // which is safe because it only affects rendering.
   const sendEvents = (events) => {
+    if (!stage) return;
     const inputs = [];
     for (const event of events) {
       if (event.type === "key") {
@@ -833,18 +843,23 @@ export async function runGUI({
     await Promise.race([probeDone, timeout]);
     if (!graphics) throw new Error("this terminal did not answer a Kitty graphics protocol query; try kitty, Ghostty or WezTerm");
     if (channel) {
-      channel.loader ??= createChannelStageLoader({ transforms, fetch: channel.fetch });
       client = new ChannelClient({
         url: channel.url, view: channel.view, fetch: channel.fetch, retryMS: channel.retryMS, apply: applyEntry,
         onTime: (time) => {
+          live = true;
           timeline.observe(time, performance.now());
           scheduleChannelWake();
         },
         onStatus: (status) => {
+          if (status.connection !== "connected") {
+            live = false;
+            scheduleChannelWake();
+          }
           statusText = channelStatusText(status);
           if (terminalActive && !settled) stdout.write(statusLine());
         },
       });
+      channelLoader = channel.loader ?? createChannelStageLoader({ transforms, fetch: channel.fetch, signal: client.stopper.signal });
       client.setStatus({});
       // After the closed entry the last frame stays up until the user exits.
       client.run().catch(fail);
@@ -885,7 +900,8 @@ function usage() {
     `  -h, --help                 Show this help\n\n` +
     `connect joins a shared channel. Unlike the local form, it uses the network while it\n` +
     `runs: the channel's server chooses the component, and your keys and pointer events\n` +
-    `are sent to that server when the URL permits editing. It asks before it starts.\n\n` +
+    `are sent to that server when the URL permits editing. It asks before starting when\n` +
+    `the URL permits editing.\n\n` +
     `      --view                 Only watch: never send input\n` +
     `  -y, --yes                  Do not ask before input is sent to the server\n\n` +
     `Requires a terminal with the Kitty graphics protocol and SGR pixel mouse reports.\n` +
@@ -945,13 +961,16 @@ export function parseArgs(args) {
 }
 
 // Says what leaves this machine, and asks before any input can be sent.
-export async function confirmConnect(host, { stdin = process.stdin, stderr = process.stderr } = {}) {
+export async function confirmConnect(host, { stdin = process.stdin, stderr = process.stderr, knownEditor = false } = {}) {
   if (!stdin.isTTY) throw new Error("qipgui connect sends your input to a server; pass --yes to permit that, or --view to only watch");
   const prompt = createInterface({ input: stdin, output: stderr });
   try {
+    const inputLine = knownEditor
+      ? `Your keys and pointer events in this window are sent to ${host}.\n`
+      : `If this URL permits editing, your keys and pointer events in this window are sent to ${host}.\n`;
     const answer = await prompt.question(
       `qipgui connect is not local. ${host} chooses the component that runs here.\n` +
-      `If this URL permits editing, your keys and pointer events in this window are sent to ${host}.\n` +
+      inputLine +
       `Use --view to only watch. Continue? [y/N] `,
     );
     return /^y(es)?$/i.test(answer.trim());
@@ -960,21 +979,24 @@ export async function confirmConnect(host, { stdin = process.stdin, stderr = pro
   }
 }
 
-async function connect(options) {
+export async function connect(options, { fetch = globalThis.fetch, stdin = process.stdin, stderr = process.stderr, run = runGUI } = {}) {
   // Checks the URL before the prompt, so the host that the prompt names is the real one.
-  const { host } = new ChannelClient({ url: options.connect, apply: () => {} });
+  const probe = new ChannelClient({ url: options.connect, view: options.view, fetch, apply: () => {} });
   const transforms = [];
   for (const { path, uniforms } of options.components) {
     const data = await loadWasm(path, (bytes) => validateTransformBinary(bytes, path));
     transforms.push(createStage(data, path, uniforms));
   }
-  if (!options.view && !options.yes && !(await confirmConnect(printable(host)))) {
+  let canWrite = null;
+  if (!options.view && !options.yes) canWrite = await probe.probe();
+  if (!options.view && canWrite !== false && !options.yes &&
+      !(await confirmConnect(printable(probe.host), { stdin, stderr, knownEditor: canWrite === true }))) {
     process.exitCode = 1;
     return;
   }
-  await runGUI({
+  await run({
     transforms, size: options.size, transport: options.transport, stats: options.stats ? new Stats() : null,
-    channel: { url: options.connect, view: options.view },
+    channel: { url: options.connect, view: options.view, fetch },
   });
 }
 

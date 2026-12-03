@@ -16,12 +16,21 @@ export class ChannelError extends Error {}
 
 // Reads one application/x-www-form-urlencoded field line. The first value of a name wins.
 export function parseFieldLine(line) {
-  if (line === "" || /[\r\n]/.test(line)) throw new ChannelError("a field line is empty or has a line break");
+  if (line === "" || line.startsWith("?") || /[\r\n]/.test(line)) {
+    throw new ChannelError("a field line is empty, starts with ?, or has a line break");
+  }
   const fields = new Map();
   for (const [name, value] of new URLSearchParams(line)) {
     if (!fields.has(name)) fields.set(name, value);
   }
   return fields;
+}
+
+// Parses an HTTP Allow header (RFC 9110, section 10.2.1): returns true if POST is listed,
+// false if the header is present without POST, and null if the header is absent.
+export function allowPermitsPost(header) {
+  if (header === null || header === undefined) return null;
+  return header.split(",").some((token) => token.replace(/^[ \t]+|[ \t]+$/g, "") === "POST");
 }
 
 export function formatFieldLine(fields) {
@@ -60,10 +69,9 @@ export class SSEParser {
       const name = colon < 0 ? line : line.slice(0, colon);
       let value = colon < 0 ? "" : line.slice(colon + 1);
       if (value.startsWith(" ")) value = value.slice(1);
-      this.event ??= { id: null, event: null, data: [] };
-      if (name === "data") this.event.data.push(value);
-      else if (name === "event") this.event.event = value;
-      else if (name === "id") this.event.id = value;
+      if (name === "data") (this.event ??= { id: null, event: null, data: [] }).data.push(value);
+      else if (name === "event") (this.event ??= { id: null, event: null, data: [] }).event = value;
+      else if (name === "id") (this.event ??= { id: null, event: null, data: [] }).id = value;
     }
     return events;
   }
@@ -82,16 +90,16 @@ function required(fields, name) {
 
 function i32(fields, name) {
   const text = required(fields, name);
-  const value = /^-?[0-9]{1,10}$/.test(text) ? Number(text) : NaN;
+  const value = /^(?:0|-?[1-9][0-9]{0,9})$/.test(text) ? Number(text) : NaN;
   if (!(value >= -2147483648 && value <= 2147483647)) throw new ChannelError(`${name} is not an i32 decimal integer`);
   return value;
 }
 
 function timeMS(fields) {
   const text = required(fields, "time_ms");
-  if (!/^[0-9]{1,19}$/.test(text)) throw new ChannelError("time_ms is not a decimal integer");
+  if (!/^[1-9][0-9]{0,18}$/.test(text)) throw new ChannelError("time_ms is not a decimal integer");
   const value = BigInt(text);
-  if (value < 1n || value > I64_MAX) throw new ChannelError("time_ms is outside 1 to the i64 maximum");
+  if (value > I64_MAX) throw new ChannelError("time_ms is outside 1 to the i64 maximum");
   return value;
 }
 
@@ -172,11 +180,18 @@ export function parseEntry(event, options = {}) {
       return { seq, type, time: timeMS(first), updateID, inputs: event.data.slice(1).map(parseInputLine) };
     }
     if (type === "module") {
+      if (event.data.length !== 1) throw new ChannelError("a module entry must have one data line");
       const input = base64(first.get("input") ?? "", "input");
       return { seq, type, time: timeMS(first), ...moduleFields(first, options), input: new Uint8Array(input) };
     }
-    if (type === "prefetch") return { seq, type, ...moduleFields(first, options) };
-    if (type === "closed") return { seq, type, reason: required(first, "reason") };
+    if (type === "prefetch") {
+      if (event.data.length !== 1) throw new ChannelError("a prefetch entry must have one data line");
+      return { seq, type, ...moduleFields(first, options) };
+    }
+    if (type === "closed") {
+      if (event.data.length !== 1) throw new ChannelError("a closed entry must have one data line");
+      return { seq, type, reason: required(first, "reason") };
+    }
   } catch (error) {
     if (error instanceof ChannelError) throw new ChannelError(`entry ${seq} is not valid: ${error.message}`);
     throw error;
@@ -208,6 +223,7 @@ export class ChannelTimeline {
     this.update = update;
     this.module = null;
     this.entries = [];
+    this.lastEntryTime = 0n;
     this.ran = 0n;
     this.wake = null;
     this.offset = null;
@@ -218,12 +234,12 @@ export class ChannelTimeline {
   // The estimate is behind the server by the shortest delay seen, so wakes rarely run
   // past an entry that is still on its way.
   observe(time, localMS) {
-    const offset = Number(time) - localMS;
+    const offset = time - BigInt(Math.floor(localMS));
     if (this.offset === null || offset > this.offset) this.offset = offset;
   }
 
   now(localMS) {
-    return this.offset === null ? null : BigInt(Math.floor(localMS + this.offset));
+    return this.offset === null ? null : BigInt(Math.floor(localMS)) + this.offset;
   }
 
   run(time, inputs) {
@@ -245,6 +261,8 @@ export class ChannelTimeline {
   }
 
   startModule(entry) {
+    if (entry.time <= this.lastEntryTime) throw new ChannelError("module time_ms must be greater than the previous entry");
+    this.lastEntryTime = entry.time;
     this.module = entry;
     this.entries = [];
     this.reset(entry);
@@ -253,6 +271,9 @@ export class ChannelTimeline {
 
   // Applies an update entry. Returns true when the frame can have changed.
   applyUpdate(entry) {
+    if (this.module === null) throw new ChannelError("an update arrived before a module");
+    if (entry.time <= this.lastEntryTime) throw new ChannelError("update time_ms must be greater than the previous entry");
+    this.lastEntryTime = entry.time;
     this.entries.push(entry);
     if (entry.time <= this.ran) {
       this.replay();
@@ -281,7 +302,7 @@ export class ChannelTimeline {
 // Downloads a module and stops unless its bytes have the SHA-256 digest in integrity.
 export async function fetchModule({ url, integrity }, { fetch = globalThis.fetch, signal } = {}) {
   const timeout = AbortSignal.timeout(30_000);
-  const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  const response = await fetch(url, { redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!response.ok) throw new ChannelError(`${url} returned HTTP ${response.status}`);
   const chunks = [];
   let length = 0;
@@ -296,6 +317,11 @@ export async function fetchModule({ url, integrity }, { fetch = globalThis.fetch
   }
   return bytes;
 }
+
+const aborted = (signal) => new Promise((resolve) => {
+  if (signal.aborted) return resolve();
+  signal.addEventListener("abort", () => resolve(), { once: true });
+});
 
 const sleep = (ms, signal) => new Promise((resolve) => {
   if (signal.aborted) return resolve();
@@ -315,8 +341,9 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 //   onTime(time)     called with the bigint time_ms of each time event
 //   view             never send input, whatever the capability permits
 //
-// The role starts as "unknown": a capability is opaque, so the client learns that it is an
-// editor from the first accepted batch and that it is a viewer from the first 403.
+// The role starts as "unknown" unless view is true. The server's Allow header (on HEAD,
+// GET, or POST) sets the role to "editor" or "viewer". If a server omits Allow, the
+// client learns its role from the first POST (202 or 403).
 export class ChannelClient {
   constructor({ url, apply, onStatus = () => {}, onTime = () => {}, view = false, fetch = globalThis.fetch, retryMS = 250 }) {
     const channelURL = checkedURL(url, { loopback: true, name: "the channel URL" });
@@ -332,8 +359,10 @@ export class ChannelClient {
     this.retryMS = retryMS;
     this.status = { connection: "connecting", role: view ? "view-only" : "unknown", seq: null, message: "" };
     this.applied = null;
+    this.lastTime = 0n;
     this.pending = [];
     this.inflight = null;
+    this.lostInput = false;
     this.pumping = false;
     this.stopper = new AbortController();
   }
@@ -341,6 +370,31 @@ export class ChannelClient {
   setStatus(changes) {
     Object.assign(this.status, changes);
     this.onStatus({ ...this.status, host: this.host });
+  }
+
+  roleChanges(allowHeader) {
+    const permits = allowPermitsPost(allowHeader);
+    if (permits === null || this.status.role === "view-only") return { permits, changes: {} };
+    if (!permits) this.pending = [];
+    return { permits, changes: { role: permits ? "editor" : "viewer" } };
+  }
+
+  // Probes the events URL with HEAD to learn whether the capability permits POST
+  // (true, false, or null if the server sent no Allow header) before opening a stream.
+  async probe({ signal } = {}) {
+    const timeout = AbortSignal.timeout(POST_TIMEOUT_MS);
+    const response = await this.fetch(this.eventsURL, {
+      method: "HEAD", redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    await response.body?.cancel();
+    if (response.status === 404) throw new ChannelError("the channel does not exist or the server deleted it");
+    if (response.status >= 400 && response.status < 500) {
+      throw new ChannelError(`the server refused the channel request with HTTP ${response.status}`);
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { permits, changes } = this.roleChanges(response.headers.get("allow"));
+    if (changes.role && changes.role !== this.status.role) this.setStatus(changes);
+    return permits;
   }
 
   get canSend() {
@@ -362,6 +416,7 @@ export class ChannelClient {
       try {
         if (await this.readStream()) return;
       } catch (error) {
+        if (signal.aborted) return;
         if (error instanceof ChannelError) {
           this.stop();
           throw error;
@@ -389,26 +444,33 @@ export class ChannelClient {
         throw new ChannelError(`the server refused the log request with HTTP ${response.status}`);
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/event-stream")) {
+      if ((response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "text/event-stream") {
         throw new ChannelError("the server did not answer with text/event-stream");
       }
-      this.setStatus({ connection: "connected", message: "" });
+      const { changes } = this.roleChanges(response.headers.get("allow"));
+      this.setStatus({ ...changes, connection: "connected", message: "" });
+      if (this.pending.length) this.pump();
       const parser = new SSEParser();
       const decoder = new TextDecoder();
       let first = true;
       for await (const chunk of response.body) {
         for (const event of parser.push(decoder.decode(chunk, { stream: true }))) {
           if (event.event === "time") {
-            this.onTime(parseTimeEvent(event));
+            const time = parseTimeEvent(event);
+            if (time < this.lastTime) throw new ChannelError("a time event is earlier than a log entry");
+            try {
+              this.onTime(time);
+            } catch (error) {
+              throw error instanceof ChannelError ? error : new ChannelError(error?.message ?? String(error), { cause: error });
+            }
             continue;
           }
           const entry = parseEntry(event, { loopback: this.loopback });
+          if (this.applied !== null && entry.seq <= this.applied) continue;
           const wasFirst = first;
           first = false;
           if (this.applied === null) {
             if (entry.type !== "module") throw new ChannelError("the log does not start with a module entry");
-          } else if (entry.seq <= this.applied) {
-            continue;
           } else if (entry.seq !== this.applied + 1 && entry.type !== "module") {
             // A module entry discards all state before it, so a gap before one is harmless:
             // the server removed entries that the cursor asked for. Any other gap at the
@@ -416,13 +478,25 @@ export class ChannelClient {
             if (wasFirst) throw new ChannelError(`the server does not have the log entries after ${this.applied}`);
             return false;
           }
-          await this.apply(entry);
+          if (entry.time !== undefined && entry.time <= this.lastTime) {
+            throw new ChannelError(`entry ${entry.seq} has a time_ms that does not increase`);
+          }
+          try {
+            await this.apply(entry);
+          } catch (error) {
+            throw error instanceof ChannelError ? error : new ChannelError(error?.message ?? String(error), { cause: error });
+          }
           if (this.stopper.signal.aborted) return false;
           this.applied = entry.seq;
+          if (entry.time !== undefined) this.lastTime = entry.time;
           if (entry.type === "update" && entry.updateID === this.inflight?.id) this.confirm();
           if (entry.type === "closed") {
+            const lost = this.pending.length > 0 || (this.inflight !== null && !this.inflight.confirmed) || this.lostInput;
             this.pending = [];
-            this.setStatus({ connection: "closed", seq: entry.seq, message: entry.reason });
+            this.setStatus({
+              connection: "closed", seq: entry.seq,
+              message: lost ? `${entry.reason}; unconfirmed input was lost` : entry.reason,
+            });
             this.stop();
             return true;
           }
@@ -435,10 +509,15 @@ export class ChannelClient {
     }
   }
 
+  // The batch is in the log. Its POST is left alone: it ends with a response, a network
+  // failure or its timeout, and nothing waits for it or sends it again.
   confirm() {
     this.inflight.confirmed = true;
-    this.inflight.abort.abort();
-    if (this.status.role === "unknown") this.setStatus({ role: "editor" });
+    this.inflight.logged.abort();
+    const changes = {};
+    if (this.status.role === "unknown") changes.role = "editor";
+    if (this.status.connection === "connected" && this.status.message) changes.message = "";
+    if (Object.keys(changes).length) this.setStatus(changes);
   }
 
   // Queues inputs for the next batch. Nothing is applied here: an input changes shared
@@ -456,12 +535,12 @@ export class ChannelClient {
   }
 
   async pump() {
-    if (this.pumping) return;
+    if (this.pumping || this.status.connection === "connecting") return;
     this.pumping = true;
     try {
       while (this.pending.length && this.canSend) {
         const inputs = this.pending.splice(0, MAX_BATCH_INPUTS);
-        this.inflight = { id: randomBytes(12).toString("base64url"), confirmed: false, abort: new AbortController() };
+        this.inflight = { id: randomBytes(12).toString("base64url"), confirmed: false, logged: new AbortController() };
         await this.post(this.inflight, formatUpdateBody(this.inflight.id, inputs));
         this.inflight = null;
       }
@@ -474,38 +553,43 @@ export class ChannelClient {
   async post(batch, body) {
     const stop = this.stopper.signal;
     for (let attempt = 0; !batch.confirmed && !stop.aborted; attempt += 1) {
-      let status = 0;
-      try {
-        const response = await this.fetch(this.eventsURL, {
-          method: "POST", headers: { "content-type": "text/event-stream" }, body, redirect: "error",
-          signal: AbortSignal.any([batch.abort.signal, stop, AbortSignal.timeout(POST_TIMEOUT_MS)]),
-        });
-        status = response.status;
+      // Only stop() and the timeout end a request early. Seeing the batch in the log does
+      // not, because ending a POST early says nothing about whether the server stored it.
+      const request = this.fetch(this.eventsURL, {
+        method: "POST", headers: { "content-type": "text/event-stream" }, body, redirect: "error",
+        signal: AbortSignal.any([stop, AbortSignal.timeout(POST_TIMEOUT_MS)]),
+      }).then(async (response) => {
         await response.body?.cancel();
-      } catch {
-        // A timeout or a network failure: the batch stays pending.
-      }
+        return { status: response.status, allow: response.headers.get("allow") };
+      }).catch(() => ({ status: 0, allow: null })); // A timeout or a network failure: the batch stays pending.
+      const { status, allow } = await Promise.race([request, aborted(batch.logged.signal).then(() => ({ status: 0, allow: null }))]);
       if (batch.confirmed || stop.aborted) return;
       if (status === 202) {
-        if (this.status.role === "unknown") this.setStatus({ role: "editor" });
+        const { permits, changes } = this.roleChanges(allow);
+        if (permits === null && this.status.role === "unknown") changes.role = "editor";
+        if (this.status.connection === "connected" && this.status.message) changes.message = "";
+        if (Object.keys(changes).length) this.setStatus(changes);
         return;
       }
       if (status === 403) {
         this.pending = [];
-        return this.setStatus({ role: "viewer" });
+        return this.setStatus({ role: "viewer", message: "" });
       }
       if (status === 410) {
         // The log reader shows the closed entry. Input that is not in the log is lost.
         this.pending = [];
+        this.lostInput = true;
         return this.setStatus({ role: "viewer", message: "the channel is closed; input that was not confirmed is lost" });
       }
       if (status === 404) {
         this.pending = [];
         return this.setStatus({ role: "viewer", message: "the channel no longer accepts input" });
       }
-      if (status === 400 || status === 409) return this.setStatus({ message: `the server rejected an input batch (HTTP ${status})` });
+      if (status >= 400 && status < 500 && status !== 429) {
+        return this.setStatus({ message: `the server rejected an input batch (HTTP ${status})` });
+      }
       this.setStatus({ message: status ? `sending again (HTTP ${status})` : "sending again" });
-      await sleep(Math.min(this.retryMS * 2 ** Math.min(attempt, 5), 5000), AbortSignal.any([batch.abort.signal, stop]));
+      await sleep(Math.min(this.retryMS * 2 ** Math.min(attempt, 5), 5000), AbortSignal.any([batch.logged.signal, stop]));
     }
   }
 }

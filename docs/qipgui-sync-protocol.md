@@ -24,7 +24,9 @@ history. Do not use it for these components:
 
 - A component whose state depends on client-local data.
 - A component whose state depends on host behavior that is not deterministic.
-- A component whose history is too long to replay in an acceptable time.
+- A component whose history is too long to replay in an acceptable time. A
+  component with frequent wakes can have a high replay cost over a long
+  session even when the log has few entries.
 
 ## Channel URLs
 
@@ -44,9 +46,11 @@ There are two types of capability:
 - A write capability permits a client to read the log and to send input. A
   client with a write capability is an editor.
 
-The URL uses HTTPS. For a test on one computer, a client can accept `http`
-for a loopback address. A client must keep the URL secret. The server must not write
-capabilities to its logs and must not put them in requests to third parties.
+The URL uses HTTPS and must not contain a user name or password. For a test
+on one computer, a client can accept `http` for a loopback address. Clients do
+not follow HTTP redirects on channel or module URLs. A client must keep the
+URL secret. The server must not write capabilities to its logs and must not
+put them in requests to third parties.
 
 <h3 id="find-the-capability-type">Find the capability type</h3>
 
@@ -137,29 +141,30 @@ These rules apply to all field lines:
 
 - The sender must percent-encode each value. A `+` that is not encoded
   becomes a space.
-- A field line does not contain a line break.
+- A field line does not contain a line break and does not start with `?`
+  (because `URLSearchParams` strips a leading `?`).
 - All values are text. The receiver must convert each value to its type.
 - The receiver ignores a field name that it does not know.
 - If a name occurs more than one time, the receiver uses the first value.
 
 The fields have these types:
 
-| Field                         | Type                                          |
-|-------------------------------|-----------------------------------------------|
-| `time_ms`                     | Decimal integer, `1` to the `i64` maximum     |
-| `keysym`, `flags`, `mask`     | Decimal integer in the `i32` range            |
-| `x`, `y`                      | Decimal integer in the `i32` range            |
-| `seq`                         | Decimal integer, `0` or more                  |
-| `update_id`                   | 1 to 64 characters from `A-Z a-z 0-9 - _`     |
-| `type`                        | `key` or `pointer`                            |
-| `url`                         | Absolute HTTPS URL                            |
-| `integrity`                   | `sha256-` and then the base64 SHA-256 digest  |
-| `input`                       | Base64 bytes. The default is no bytes.        |
-| `reason`                      | Text                                          |
+| Field                         | Type                                                                                           |
+|-------------------------------|------------------------------------------------------------------------------------------------|
+| `time_ms`                     | Decimal integer, `1` to the `i64` maximum                                                      |
+| `keysym`, `flags`, `mask`     | Decimal integer in the `i32` range                                                             |
+| `x`, `y`                      | Decimal integer in the `i32` range                                                             |
+| `seq`                         | Decimal integer, `0` to `9007199254740991` (`2^53 - 1`)                                        |
+| `update_id`                   | 1 to 64 characters from `A-Z a-z 0-9 - _`                                                      |
+| `type`                        | `key` or `pointer`                                                                             |
+| `url`                         | Absolute HTTPS URL with no userinfo (or loopback `http` when the channel uses loopback `http`) |
+| `integrity`                   | `sha256-` and then the base64 SHA-256 digest                                                   |
+| `input`                       | Base64 bytes. The default is no bytes.                                                         |
+| `reason`                      | Text                                                                                           |
 
 A decimal integer has only the digits `0` to `9`. A negative integer starts
-with `-`. It has no `+`, no spaces, and no decimal point. Base64 is the
-standard alphabet with padding.
+with `-`. It has no leading zeros (except `0` itself), no `-0`, no `+`, no
+spaces, and no decimal point. Base64 is the standard alphabet with padding.
 
 A receiver must reject an entry or a request that breaks these rules. A
 receiver must also reject a required field that is missing.
@@ -279,9 +284,12 @@ it sends one at an interval, for example in place of a keepalive comment. It
 does not send one before the stored entries, so a new client does not run
 wakes before it has the history.
 
-A client uses `time` events and the `time_ms` of entries to estimate the
-channel clock. A good estimate is `time_ms - local_time` with the largest
-value seen, plus the local time. This estimate is a little behind the server.
+A client uses `time` events and the `time_ms` of live entries to estimate the
+channel clock. A simple estimate is `time_ms - local_time` with the largest
+value seen, plus the local time. This estimate stays a little behind the
+server, which reduces replays from network jitter. Its limit is that if a
+client's local clock runs faster than the server's over a long session, the
+estimate can drift ahead and trigger replays until the client reconnects.
 
 ## Read the log
 
@@ -323,13 +331,16 @@ must split that value in the same way. A client that reads `fetch()` can
 keep the `data` lines as a list and not join them.
 
 An event that has an empty field line is not valid. An event that has no
-`data` lines is also not valid.
+`data` lines is also not valid. A `module`, `prefetch`, `closed`, or `time`
+event must have one `data` line. An `update` event must have two or more
+`data` lines.
 
 The server uses the same rules to read the body of a POST.
 
 ### Reconnect
 
-To reconnect, send the header `Last-Event-ID: N` or the query `?after=N`.
+To reconnect, send the header `Last-Event-ID: N` or the query `?after=N`. If a
+request has both, `?after=N` takes precedence over `Last-Event-ID`.
 The server sends the entries with `seq` greater than `N`, then the live
 entries. If the server removed some of those entries, it sends the entries
 that it has. They start at the most recent `module` entry. A cursor that is
@@ -495,12 +506,18 @@ seq=42&time_ms=1830
 
 The server stores `update_id` with each accepted batch. Each ID is unique in
 its channel. If a POST has a stored ID and the same body, the server returns
-the initial `seq` and `time_ms`. It does not create a new entry. If a POST
-has a stored ID and a different body, the server returns `409`.
+`202` with the initial `seq` and `time_ms`. It does not create a new entry.
+This retry rule also applies after the channel closes, with `Allow: GET`. If a
+POST has a stored ID and a different body, the server returns `409`.
 
 After a timeout, the editor sends the POST again with the same ID and the
 same body. It stops when it gets a response or when it sees that ID in the
 log. A batch is confirmed only when its `update` entry arrives in the log.
+
+The editor does not cancel a POST when it sees the ID in the log. A
+cancelled POST does not show if the server stored the batch. The editor
+lets the request end with a response or a failure, and does not send that
+batch again.
 
 The ID lets an editor find its own confirmed batch in the log. It does not
 change the order of the log.
@@ -551,7 +568,8 @@ closes it. To close a channel, the server appends one `closed` entry. The
 After the `closed` entry, these rules apply:
 
 - The server ends each stream after it sends the entry.
-- The server returns `410` for each POST to the channel.
+- The server returns `410` for each new POST to the channel. A retry of a
+  stored `update_id` with the same body still returns `202`, with `Allow: GET`.
 - The server continues to serve the stored log to read requests. A replay
   ends with the `closed` entry, and then the server ends the stream.
 

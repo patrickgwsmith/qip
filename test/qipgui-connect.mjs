@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  ChannelClient, ChannelError, ChannelTimeline, formatUpdateBody, parseEntry, parseFieldLine, SSEParser,
+  allowPermitsPost, ChannelClient, ChannelError, ChannelTimeline, fetchModule, formatUpdateBody, parseEntry, parseFieldLine, SSEParser,
 } from "../npm/qipgui/qip-channel.mjs";
-import { createChannelStageLoader, parseArgs, runGUI } from "../npm/qipgui/qipgui.mjs";
+import { connect, createChannelStageLoader, parseArgs, runGUI } from "../npm/qipgui/qipgui.mjs";
 import { createChannelServer } from "../tools/qipgui-channel-server.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,7 +56,7 @@ async function readLog(url, query = "", headers = {}, times = []) {
 
 test("the SSE parser keeps data lines apart and drops an event that was cut off", () => {
   const parser = new SSEParser();
-  const text = "id: 42\nevent: update\ndata: time_ms=1830&update_id=f8d1c2\ndata: type=key&keysym=97&flags=1\n" +
+  const text = "retry: 5000\n\nid: 42\nevent: update\ndata: time_ms=1830&update_id=f8d1c2\ndata: type=key&keysym=97&flags=1\n" +
     "data: type=pointer&mask=1&x=42&y=18\n\n: comment\n\nid: 43\nevent: closed\ndata: reason=li";
   // Any split of the bytes gives the same events.
   const events = [...parser.push(text.slice(0, 31)), ...parser.push(text.slice(31, 90)), ...parser.push(text.slice(90))];
@@ -73,6 +73,13 @@ test("the SSE parser keeps data lines apart and drops an event that was cut off"
 test("entries follow the field rules of the protocol", () => {
   assert.equal(parseFieldLine("a=1&a=2&b=x+y%26").get("a"), "1");
   assert.equal(parseFieldLine("a=1&a=2&b=x+y%26").get("b"), "x y&");
+  assert.throws(() => parseFieldLine("?update_id=a"), ChannelError);
+  assert.equal(allowPermitsPost("GET"), false);
+  assert.equal(allowPermitsPost("GET, POST"), true);
+  assert.equal(allowPermitsPost("GET,\t POST "), true);
+  assert.equal(allowPermitsPost("GET, post"), false);
+  assert.equal(allowPermitsPost(""), false);
+  assert.equal(allowPermitsPost(null), null);
   const entry = (event, ...data) => parseEntry({ id: "7", event, data });
   const integrity = "sha256-EXAMPLExCALCULATORxMODULExDIGESTxNOTxREALxA%3D";
   const module = entry("module", `time_ms=1&url=https%3A%2F%2Fexample.org%2Fgui%2Fcalculator.wasm&integrity=${integrity}&input=aGVsbG8%3D&later=1`);
@@ -82,6 +89,9 @@ test("entries follow the field rules of the protocol", () => {
   for (const [type, ...data] of [
     ["update", "time_ms=5&update_id=a"],                                   // no inputs
     ["update", "time_ms=0&update_id=a", "type=key&keysym=1&flags=1"],      // time_ms below 1
+    ["update", "time_ms=05&update_id=a", "type=key&keysym=1&flags=1"],     // leading zero
+    ["update", "time_ms=5&update_id=a", "type=key&keysym=01&flags=1"],     // leading zero on i32
+    ["update", "time_ms=5&update_id=a", "type=key&keysym=-0&flags=1"],     // -0
     ["update", "time_ms=5&update_id=a b", "type=key&keysym=1&flags=1"],    // bad update_id
     ["update", "time_ms=5&update_id=a", "type=key&keysym=+1&flags=1"],     // "+" is a space
     ["update", "time_ms=5&update_id=a", "type=key&keysym=4294967296&flags=1"],
@@ -90,6 +100,9 @@ test("entries follow the field rules of the protocol", () => {
     ["module", `time_ms=1&url=http%3A%2F%2Fexample.org%2Fa.wasm&integrity=${integrity}`], // not HTTPS
     ["module", "time_ms=1&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=sha256-AAAA"],
     ["module", `time_ms=1&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=${integrity}&input=a`],
+    ["module", `time_ms=1&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=${integrity}`, ""], // extra line
+    ["prefetch", `url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=${integrity}`, "extra=1"], // extra line
+    ["closed", "reason=limit", ""],                                                           // extra empty line
     ["closed", "other=1"],
     ["snapshot", "a=1"],
     ["update"],
@@ -127,7 +140,7 @@ test("the server orders input, answers retries with the first result, and reject
   assert.equal((await post(channel.writeURL, formatUpdateBody("first", [KEY]))).status, 409);
 
   assert.equal((await post(channel.readURL, formatUpdateBody("reader", [KEY]))).status, 403);
-  assert.equal((await post(channel.writeURL.replace(/.$/, "-"), body)).status, 404);
+  assert.equal((await post(channel.writeURL.replace(/.$/, (last) => (last === "-" ? "_" : "-")), body)).status, 404);
   for (const bad of [
     body.slice(0, -1),                                             // no empty line at the end
     body + body.replace("first", "second"),                        // two events
@@ -137,6 +150,7 @@ test("the server orders input, answers retries with the first result, and reject
     body.replace("update_id=first", "time_ms=5&update_id=other"),
     "event: update\ndata: update_id=empty\n\n",                    // no inputs
     formatUpdateBody("bad id!", [KEY]),
+    "event: update\ndata: ?update_id=poison\ndata: type=key&keysym=97&flags=1\n\n",
     "event: update\ndata: update_id=bad\ndata: type=key&keysym=x&flags=1\n\n",
   ]) assert.equal((await post(channel.writeURL, bad)).status, 400, JSON.stringify(bad));
   assert.equal((await post(channel.writeURL, body, { "content-type": "text/plain" })).status, 400);
@@ -257,7 +271,22 @@ test("clients apply only the log, confirm their own batches, and reconnect witho
   await until(() => viewer.entries.length === 2 && editor.entries.length === 2, "the first update");
   assert.equal(editor.client.status.role, "editor");
 
-  // A read capability gets 403 and then stops sending. --view never sends.
+  // The client learns viewer/editor from Allow on GET without sending a POST.
+  const viewerPosts = [];
+  const viewerNoPost = collector(channel.readURL, {
+    fetch: (url, options) => {
+      if (options?.method === "POST") viewerPosts.push(url);
+      return fetch(url, options);
+    },
+  });
+  t.after(() => viewerNoPost.client.stop());
+  await until(() => viewerNoPost.entries.length === 2);
+  assert.equal(viewerNoPost.client.status.role, "viewer");
+  viewerNoPost.client.send([KEY]);
+  await wait(50);
+  assert.equal(viewerPosts.length, 0, "viewer never sends a POST when Allow omits POST");
+
+  // --view never sends.
   viewer.client.send([KEY]);
   watcher.client.send([KEY]);
   await until(() => viewer.client.status.role === "viewer");
@@ -315,6 +344,30 @@ test("a POST that gets no answer is sent again with the same ID and makes one en
   assert.ok(bodies.length >= 1 && new Set(bodies).size === 1, "every attempt has the same body");
 });
 
+test("a batch seen in the log does not abort its POST, and the next batch does not wait for it", async (t) => {
+  const { channel } = await startServer(t);
+  let held = null;
+  let release;
+  const slow = async (url, options = {}) => {
+    if (options.method !== "POST" || held) return fetch(url, options);
+    // The server stores the first batch, but the answer is held back.
+    held = options.signal;
+    const response = await fetch(url, options);
+    await new Promise((resolve) => { release = resolve; });
+    return response;
+  };
+  const editor = collector(channel.writeURL, { fetch: slow });
+  t.after(() => editor.client.stop());
+  editor.client.send([KEY]);
+  await until(() => editor.entries.length === 2, "first batch in the log");
+  editor.client.send([KEY]);
+  await until(() => editor.entries.length === 3 && !editor.client.inflight, "second batch sent while the first POST is open");
+  assert.equal(held.aborted, false, "the first POST is not aborted");
+  release();
+  await wait(50);
+  assert.equal(channel.nextSeq, 3, "the first batch is not sent again");
+});
+
 test("a stale cursor after the server removes old entries restarts at the module entry", async (t) => {
   const { host, channel } = await startServer(t, { prune: true });
   const viewer = collector(channel.readURL);
@@ -336,15 +389,114 @@ test("a stale cursor after the server removes old entries restarts at the module
   assert.deepEqual(viewer.entries.map(({ seq, type }) => [seq, type]), [[0, "module"], [1, "update"], [4, "module"], [5, "update"]]);
 });
 
-test("a log that does not start with a module, or has an unknown entry, stops the client", async () => {
-  const stream = (text) => async () => new Response(text, { headers: { "content-type": "text/event-stream" } });
-  const run = (text) => collector("https://sync.example.org/v1/channels/x", { fetch: stream(text) }).done;
+test("a log that does not start with a module, has non-increasing time, or fails apply stops the client", async () => {
+  const stream = (text, headers = {}) => async () => new Response(text, { headers: { "content-type": "text/event-stream", ...headers } });
+  const run = (text, options = {}) => collector("https://sync.example.org/v1/channels/x", { fetch: stream(text), ...options }).done;
   await assert.rejects(run("id: 3\nevent: update\ndata: time_ms=5&update_id=a\ndata: type=key&keysym=1&flags=1\n\n"), /does not start with a module/);
-  const module = "id: 0\nevent: module\ndata: time_ms=1&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=sha256-EXAMPLExCALCULATORxMODULExDIGESTxNOTxREALxA%3D\n\n";
+  const module = "id: 0\nevent: module\ndata: time_ms=5&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=sha256-EXAMPLExCALCULATORxMODULExDIGESTxNOTxREALxA%3D\n\n";
   await assert.rejects(run(`${module}id: 1\nevent: snapshot\ndata: a=1\n\n`), /unknown type snapshot/);
-  await assert.rejects(run(`${module}id: 1\nevent: update\ndata: time_ms=5&update_id=a\n\n`), /not valid/);
+  await assert.rejects(run(`${module}id: 1\nevent: update\ndata: time_ms=6&update_id=a\n\n`), /not valid/);
+  await assert.rejects(run(`${module}id: 1\nevent: update\ndata: time_ms=5&update_id=a\ndata: type=key&keysym=1&flags=1\n\n`), /time_ms that does not increase/);
+  await assert.rejects(run(`${module}event: time\ndata: time_ms=4\n\n`), /earlier than a log entry/);
+  // Media type must be text/event-stream, not merely start with it.
+  await assert.rejects(
+    collector("https://sync.example.org/v1/channels/x", { fetch: stream(module, { "content-type": "text/event-stream-other" }) }).done,
+    /text\/event-stream/,
+  );
+  // A component/apply failure stops immediately instead of reconnecting forever.
+  let attempts = 0;
+  const applyFails = new ChannelClient({
+    url: "https://sync.example.org/v1/channels/x", retryMS: 5,
+    fetch: async () => { attempts += 1; return new Response(module, { headers: { "content-type": "text/event-stream" } }); },
+    apply: async () => { throw new Error("wasm trap"); },
+  });
+  await assert.rejects(applyFails.run(), /wasm trap/);
+  assert.equal(attempts, 1, "does not reconnect on apply failure");
+  // Duplicate entries before a non-module gap still fail fast instead of looping.
+  let gapAttempts = 0;
+  const gapClient = new ChannelClient({
+    url: "https://sync.example.org/v1/channels/x", retryMS: 5,
+    fetch: async () => {
+      gapAttempts += 1;
+      const body = gapAttempts === 1
+        ? module
+        : `${module}id: 5\nevent: update\ndata: time_ms=9&update_id=b\ndata: type=key&keysym=1&flags=1\n\n`;
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    },
+    apply: async () => {},
+  });
+  await assert.rejects(gapClient.run(), /does not have the log entries after 0/);
+  assert.equal(gapAttempts, 2);
+  // Missing channel fails fast.
   const missing = collector("https://sync.example.org/v1/channels/x", { fetch: async () => new Response("", { status: 404 }) });
   await assert.rejects(missing.done, /does not exist/);
+  // fetchModule passes redirect: "error".
+  let fetchOptions = null;
+  await assert.rejects(
+    fetchModule(
+      { url: "https://example.org/a.wasm", integrity: "sha256-EXAMPLExCALCULATORxMODULExDIGESTxNOTxREALxA=" },
+      { fetch: async (_url, options) => { fetchOptions = options; throw new TypeError("redirect"); } },
+    ),
+  );
+  assert.equal(fetchOptions.redirect, "error");
+});
+
+test("connect probes Allow with HEAD, skips prompt for viewers, and falls back when Allow is absent", async (t) => {
+  const { host, channel } = await startServer(t);
+  let ran = null;
+  const fakeStdin = { isTTY: false };
+  // Read capability: HEAD sees Allow: GET, so connect skips prompt even without a TTY or --view.
+  await connect(parseArgs(["connect", channel.readURL]), {
+    stdin: fakeStdin,
+    run: async (args) => { ran = args; },
+  });
+  assert.equal(ran.channel.url, channel.readURL);
+
+  // Write capability: HEAD sees Allow: GET, POST, so connect prompts (and fails on non-TTY without --yes).
+  await assert.rejects(
+    connect(parseArgs(["connect", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
+    /pass --yes/,
+  );
+
+  // Deleted channel: HEAD gets 404 and fails fast before prompting.
+  host.deleteChannel(channel);
+  await assert.rejects(
+    connect(parseArgs(["connect", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
+    /does not exist/,
+  );
+
+  // When a server omits Allow, client stays unknown until its first POST gets 403, and
+  // unexpected 4xx (like 413) does not retry forever.
+  const module = "id: 0\nevent: module\ndata: time_ms=1&url=https%3A%2F%2Fexample.org%2Fa.wasm&integrity=sha256-EXAMPLExCALCULATORxMODULExDIGESTxNOTxREALxA%3D\n\n";
+  let posts = 0;
+  const noAllow = new ChannelClient({
+    url: "https://sync.example.org/v1/channels/x", retryMS: 5,
+    fetch: async (_url, options = {}) => {
+      if (options.method === "POST") {
+        posts += 1;
+        return new Response("", { status: posts === 1 ? 413 : 403 });
+      }
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(module));
+          options.signal?.addEventListener("abort", () => { try { controller.close(); } catch {} }, { once: true });
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    },
+    apply: async () => {},
+  });
+  const done = noAllow.run();
+  t.after(() => noAllow.stop());
+  await until(() => noAllow.applied === 0);
+  assert.equal(noAllow.status.role, "unknown");
+  noAllow.send([KEY]);
+  await until(() => posts === 1 && !noAllow.inflight);
+  assert.match(noAllow.status.message, /HTTP 413/);
+  noAllow.send([KEY]);
+  await until(() => noAllow.status.role === "viewer");
+  assert.equal(posts, 2);
+  noAllow.stop();
+  await done;
 });
 
 class FakeTTY extends EventEmitter {
@@ -555,13 +707,18 @@ test("wakes that run ahead of the log are replayed when an earlier entry arrives
   assert.equal(behind.timeline.replays, 0);
   assert.deepEqual(renderBytes(behind.stage), renderBytes(reference.stage));
 
-  // The clock estimate keeps the smallest delay that it sees.
+  // The clock estimate keeps the smallest delay that it sees, without i64 precision loss.
   const clock = new ChannelTimeline({ reset() {}, update: (time) => ({ wake: time, accepted: false }) });
   assert.equal(clock.now(0), null);
   clock.observe(1000n, 50);
   clock.observe(1100n, 200);
   assert.equal(clock.now(300), 1250n);
+  const hugeClock = new ChannelTimeline({ reset() {}, update: (time) => ({ wake: time, accepted: false }) });
+  const big = (1n << 62n) + 12345n;
+  hugeClock.observe(big, 10);
+  assert.equal(hugeClock.now(15), big + 5n);
   assert.throws(() => new ChannelTimeline({ reset() {}, update: () => ({ wake: 0n }) }).startModule(moduleEntry), /wake time/);
+  assert.throws(() => reference.timeline.applyUpdate(entryAt(3, 1300, [SNAKE_LEFT])), /must be greater/);
 });
 
 test("the server sends its channel time after the replay and with each keepalive", async (t) => {
@@ -610,8 +767,19 @@ test("a timed component animates in every terminal and matches a replay of the l
   const { ran } = viewer.state.timeline;
   await wait(300);
   assert.equal(viewer.state.timeline.ran, ran, "no wakes run after the closed entry");
-  for (const { stdin } of [editor, viewer]) stdin.emit("data", Buffer.from("\x03"));
-  await Promise.all([editor.running, viewer.running].map((running) => running.catch(() => {})));
+
+  // A late joiner on an already-closed channel runs no speculative wakes (no time event arrives).
+  const late = terminal(channel.readURL, { view: true });
+  late.running.catch((error) => errors.push(error));
+  await until(() => /channel closed/.test(late.text()));
+  await wait(200);
+  const { entries: closedEntries } = await readLog(channel.readURL);
+  const lastTimed = closedEntries.findLast((entry) => entry.time !== undefined);
+  assert.equal(late.state.timeline.ran, lastTimed.time);
+  assert.equal(late.state.timeline.replays, 0);
+
+  for (const { stdin } of [editor, viewer, late]) stdin.emit("data", Buffer.from("\x03"));
+  await Promise.all([editor.running, viewer.running, late.running].map((running) => running.catch(() => {})));
   assert.deepEqual(errors, []);
   process.exitCode = 0;
 });

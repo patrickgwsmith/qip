@@ -93,12 +93,14 @@ a component and then runs with no network access. With `connect`:
   window are sent to the server, and from there to everyone on the channel.
   Nothing you type changes the component until the server sends it back, so
   input takes one round trip to show.
-- qipgui asks before it starts, unless you pass `--yes`. `--view` never
-  sends input and does not ask.
-- The last row of the terminal shows the server's host, whether your input
-  is being sent, and the last log entry applied. A channel URL does not say
-  whether it permits editing: qipgui shows `editor` after the server accepts
-  a first batch, and `viewer` after it refuses one.
+- Before starting, qipgui sends a `HEAD` request to check the server's `Allow`
+  header. If `Allow` omits `POST`, qipgui joins as a viewer without asking and
+  never sends input. If `Allow` lists `POST` (or is omitted), qipgui asks
+  before it starts, unless you pass `--yes`. `--view` never sends input and
+  does not ask.
+- The last row of the terminal shows the server's host, your role (`editor`,
+  `viewer`, or `view only`), and the last log entry applied. If a server omits
+  `Allow`, qipgui learns the role from the first `POST`.
 
 Components after the URL are local transforms, as in the local form. `-i`
 is not accepted, and `-u` only applies to transforms. The URL must use
@@ -113,7 +115,7 @@ reaches a channel's component, because it only affects rendering and so
 cannot make clients differ.
 
 For a local test, `tools/qipgui-channel-server.mjs` implements the server
-side in memory and prints a view command (with `--view`) and an edit command:
+side in memory and prints a view command and an edit command:
 
 ```sh
 node tools/qipgui-channel-server.mjs gui/calculator.wasm
