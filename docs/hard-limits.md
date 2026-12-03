@@ -237,6 +237,37 @@ current host, such as clock readings, pass the check but resume correctly
 only if the host keeps their meaning. `qip score` reports the same rule as
 `memory_resumable`.
 
+A fresh instance always starts with the same memory, so a host can store a
+snapshot as its difference from that baseline. `bytes/xor.wasm` takes
+`multipart/related` with the snapshot as the root part and the baseline as the
+second part, both `application/octet-stream`. It returns one XOR byte per
+snapshot byte. The baseline is zero-padded or cut to the snapshot's length, so
+unchanged bytes become zero and grown pages stay as they are:
+
+```bash
+qip run -i snapshot.bin \
+  -F 'baseline=@baseline.bin;type=application/octet-stream' \
+  -o diff.gz -- bytes/xor.wasm bytes/gzip-compress.wasm
+```
+
+XOR undoes itself. Decompress the diff, then send it as the root with the same
+baseline to get the snapshot back at its original length:
+
+```bash
+qip run -i diff.gz -o diff.bin -- bytes/gzip-decompress.wasm
+qip run -i diff.bin \
+  -F 'baseline=@baseline.bin;type=application/octet-stream' \
+  -o snapshot.bin -- bytes/xor.wasm
+```
+
+These take two steps because `-F` parts go to the first component.
+`bytes/xor.wasm` accepts up to 64 MiB of input across both parts, and it XORs
+in place, so its output is the root part inside the input buffer.
+`bytes/gzip-compress.wasm` accepts up to 8 MiB, which limits this pipeline to
+memories of that size. Most of a fresh Zig memory is zero-filled, so the diff
+gzips only somewhat smaller than the snapshot itself: for `gui/aces-up.wasm`
+after one deal, 2,750 bytes against 3,259 for its 1.1 MiB memory.
+
 ## Cost Of The Strict Profile Check
 
 For a valid module, let `B` be the module size in bytes, `I` the number of

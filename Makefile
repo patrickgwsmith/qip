@@ -676,6 +676,8 @@ bytes/bytes-to-sha256.wasm: ZIG_WASM_MAX_MEMORY = 20971520
 bytes/bytes-to-sri-sha256.wasm: ZIG_WASM_MAX_MEMORY = 20971520
 bytes/bytes-to-sri-sha384.wasm: ZIG_WASM_MAX_MEMORY = 20971520
 bytes/bytes-to-sri-sha512.wasm: ZIG_WASM_MAX_MEMORY = 20971520
+# 64 MiB input buffer, XORed in place, plus data and stack.
+bytes/xor.wasm: ZIG_WASM_MAX_MEMORY = 75497472
 
 text/javascript/js-to-bmp.wasm: text/javascript/js-to-bmp.c
 	$(ZIG_ENV) zig cc $< -target wasm32-freestanding -nostdlib -Wl,--no-entry $(WASM_STACK_FLAG) -Wl,--max-memory=$(ZIG_WASM_MAX_MEMORY) -Wl,--export=render -Wl,--export=input_ptr -Wl,--export=input_utf8_cap -Wl,--export=output_bytes_cap -Oz -o $@
@@ -1456,6 +1458,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/json-schema-2020-12-must-be-valid.mjs
 	node --test test/json-schema-to-wasm.mjs
 	node --test test/gzip-bgzf.mjs
+	node --test test/bytes-xor.mjs
 	node --test test/zstd.mjs
 	node --test test/recipe-finder.mjs
 	node --test test/qip-mcp.mjs
