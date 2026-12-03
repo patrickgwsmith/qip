@@ -201,3 +201,51 @@ Related tool: [component recipe finder](/recipes).
 - [`infinite-loop.wasm`](/text/infinite-loop.wasm) is an intentional non-terminating test fixture for loop checkers such as `wasm-bounded-loops.wasm`. qip has no execution timeout, so running it hangs. Do not use it in a content pipeline.
 
 Looking for other components? See [image](/image), [audio](/audio), [TUI](/tui), and [GUI](/gui).
+
+<qip-main-layout>
+<nav class="docs-sidebar" aria-label="Text">
+<details>
+<summary>Text tools and components</summary>
+<ol>
+<li><span class="docs-section">Tools</span>
+<ol>
+<li><a href="/markdown-to-html">Markdown to HTML</a></li>
+<li><a href="/syntax-highlight">Syntax highlighter</a></li>
+<li><a href="/syntax-highlight-comparison">Syntax highlight comparison</a></li>
+<li><a href="/accessibility-tree">HTML accessibility tree</a></li>
+<li><a href="/json-schema">JSON Schema validator</a></li>
+<li><a href="/regex">Regular expression validators</a></li>
+<li><a href="/css-minifier">CSS minifier</a></li>
+<li><a href="/css-expression-calculator">CSS expression calculator</a></li>
+<li><a href="/unicode">Unicode converter</a></li>
+<li><a href="/currency">Currency formatter</a></li>
+<li><a href="/mermaid">Mermaid to Unicode box art</a></li>
+<li><a href="/recipes">Component recipe finder</a></li>
+</ol>
+</li>
+<li><span class="docs-section">Components</span>
+<ol>
+<li><a href="/text">All text components</a></li>
+<li><a href="/text#markdown-text-markdown">Markdown</a></li>
+<li><a href="/text#html-text-html">HTML</a></li>
+<li><a href="/text#json-application-json">JSON</a></li>
+<li><a href="/text#xml-application-xml">XML</a></li>
+<li><a href="/text#css-text-css">CSS</a></li>
+<li><a href="/text#general-text">General text</a></li>
+<li><a href="/text#validation">Validation</a></li>
+<li><a href="/text#unicode-17">Unicode 17</a></li>
+<li><a href="/text#text-rendering">Text rendering</a></li>
+<li><a href="/text#programming-languages">Programming languages</a></li>
+<li><a href="/text#dates">Dates</a></li>
+<li><a href="/text#currency">Currency</a></li>
+<li><a href="/text#uri-list-text-uri-list">URI list</a></li>
+<li><a href="/text#mermaid-text-vnd-mermaid">Mermaid</a></li>
+<li><a href="/text#csv-text-csv">CSV</a></li>
+<li><a href="/text#counts-and-examples">Counts and examples</a></li>
+</ol>
+</li>
+</ol>
+</details>
+</nav>
+<article class="docs-content"><slot></slot></article>
+</qip-main-layout>
