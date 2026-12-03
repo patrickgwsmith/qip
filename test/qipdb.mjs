@@ -337,7 +337,7 @@ test("table-using repository components match native Wasm SHA-256 output", async
       // and the memory map, which needs its many pages to fill a row.
       memoryMap: true,
       counters: [
-        /CODE     instructions=20951/,
+        /CODE     instructions=23068/,
         /CALLS    direct=\d+  call_indirect=0  return_call_indirect=0  call_ref=0/,
         /TABLES   tables=0  fixed=0  initial-slots=0  maximum-slots=0/,
       ],

@@ -1486,6 +1486,7 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/qipok.mjs
 	node --test test/epub-reader-tui.mjs
 	node --test test/plist-viewer-tui.mjs
+	node --test test/sqlite-explorer-tui.mjs
 	node --test test/calendar-gregorian-tui.mjs
 	node --test test/finder-content-tui.mjs
 	node --test test/country-finder-old-tui.mjs
@@ -1523,10 +1524,10 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/date-range-picker-svg.mjs
 	node --test test/svg-gradient-css.mjs
 	node --test test/qipdb.mjs
-	node --test test/sqlite-explorer-tui.mjs
 	node --test test/comply-cases.mjs
 	node --test test/qip-content-interpreter.mjs
 	node --test test/qip-router-get.mjs
+	node --test test/qip-router-warc.mjs
 	node --test test/qipok-wasm.mjs
 	node --test test/qip-interpret-memory-page-writes-csv.mjs
 	node --test test/qip-interpret-memory-thermal-ktx2.mjs
@@ -1570,7 +1571,6 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/html-adjacent.mjs
 	node --test test/html-link-extractor.mjs
 	node --test test/youtube-id-extractor.mjs
-	node --test test/qip-router-warc.mjs
 	node --test test/shortcode-to-emoji.mjs
 	node --test test/html-to-accessibility-tree.mjs
 	node --test test/luhn.mjs
@@ -1895,6 +1895,8 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba32float -Mroot="$$f" -Mktx2_rgba32float=image/lib/ktx2-rgba32float.zig || status=1; \
 		elif [ "$$f" = "gui/chronograph.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep ktx2_rgba32float_display_p3_linear -Mroot="$$f" -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig -Mktx2_rgba32float_display_p3_linear=image/lib/ktx2-rgba32float-display-p3-linear.zig || status=1; \
+		elif [ "$$f" = "tui/sqlite-explorer.zig" ]; then \
+			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep sqlite -Mroot="$$f" -Msqlite=application/vnd.sqlite3/lib/sqlite.zig || status=1; \
 		elif [ "$$f" = "gui/sqlite-explorer.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep ktx2_rgba8_srgb --dep sqlite --dep jetbrains_mono --dep inter_regular -Mroot="$$f" $(SQLITE_EXPLORER_MODULES) || status=1; \
 		elif [ "$$f" = "gui/mandelbrot.zig" ] || [ "$$f" = "gui/ps2-menu.zig" ] || [ "$$f" = "gui/xbox-dashboard.zig" ]; then \
@@ -1947,8 +1949,6 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test "$$f" $(ZIG_TEST_FLAGS) || status=1; \
 		fi; \
 	done; \
-		elif [ "$$f" = "tui/sqlite-explorer.zig" ]; then \
-			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep sqlite -Mroot="$$f" -Msqlite=application/vnd.sqlite3/lib/sqlite.zig || status=1; \
 	exit $$status
 
 test-go:
