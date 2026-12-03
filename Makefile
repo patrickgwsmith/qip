@@ -1323,7 +1323,7 @@ text/hello-odin.wasm: text/hello-odin.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -extra-linker-flags:"--max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
 application/x-ndjson/ndjson-count.wasm: ODIN_WASM_MAX_MEMORY = 9437184
-application/x-ndjson/ndjson-count.wasm: application/x-ndjson/ndjson-count.odin application/x-ndjson/lib/json_scan.odin
+application/x-ndjson/ndjson-count.wasm: application/x-ndjson/ndjson-count.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
 application/x-ndjson/ndjson-must-be-valid.wasm: ODIN_WASM_MAX_MEMORY = 9437184
