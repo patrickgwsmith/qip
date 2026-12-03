@@ -737,6 +737,11 @@ application/warc/warc-apply-main-layout.wasm: recipes/application/warc/20-apply-
 application/warc/warc-check-broken-links.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 application/warc/warc-counts.wasm: ZIG_WASM_MAX_MEMORY = 142606336
 application/warc/warc-extract-broken-links.wasm: ZIG_WASM_MAX_MEMORY = 335544320
+text/html/x-post-from-html.wasm: ZIG_WASM_MAX_MEMORY = 5242880
+application/json/x-post-to-svg.wasm: ZIG_WASM_MAX_MEMORY = 12582912
+application/json/x-post-image-urls.wasm: ZIG_WASM_MAX_MEMORY = 8388608
+multipart/related/x-post-to-svg-inter-paths.wasm: ZIG_WASM_MAX_MEMORY = 25165824
+multipart/related/x-post-to-svg-chirp-paths.wasm: ZIG_WASM_MAX_MEMORY = 25165824
 application/warc/warc-check-broken-module-imports.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 application/warc/warc-to-static-tar-no-trailing-slash.wasm: ZIG_WASM_MAX_MEMORY = 335544320
 application/x-tar/tar-to-zip.wasm: ZIG_WASM_MAX_MEMORY = 402653184
@@ -1252,6 +1257,35 @@ image/png/png-to-ktx2-r8g8b8a8-srgb.wasm: image/png/png-to-ktx2-r8g8b8a8-srgb.zi
 text/html/html-to-svg-inter-paths.wasm: text/html/html-to-svg-inter-paths.zig text/lib/inter_display_latin_paths.zig text/lib/inter_display_bold_latin_paths.zig
 	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep inter_regular --dep inter_bold -Mroot=$< -Minter_regular=text/lib/inter_display_latin_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_paths.zig -femit-bin=$@
 
+# One source, three builds: see the header of application/json/x-post-to-svg.zig.
+X_POST_TO_SVG_MODULES := --dep font_regular --dep font_bold --dep x_post_variant -Mroot=application/json/x-post-to-svg.zig -Mfont_regular=text/lib/inter_display_latin_paths.zig -Mfont_bold=text/lib/inter_display_bold_latin_paths.zig
+X_POST_TO_SVG_DEPS := application/json/x-post-to-svg.zig text/lib/inter_display_latin_paths.zig text/lib/inter_display_bold_latin_paths.zig
+application/json/x-post-to-svg.wasm: $(X_POST_TO_SVG_DEPS) application/json/lib/x-post-variant-text.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(X_POST_TO_SVG_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-text.zig -femit-bin=$@
+multipart/related/x-post-to-svg-inter-paths.wasm: $(X_POST_TO_SVG_DEPS) application/json/lib/x-post-variant-related.zig
+	@mkdir -p $(dir $@)
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(X_POST_TO_SVG_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-related.zig -femit-bin=$@
+application/json/x-post-image-urls.wasm: $(X_POST_TO_SVG_DEPS) application/json/lib/x-post-variant-image-urls.zig
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(X_POST_TO_SVG_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-image-urls.zig -femit-bin=$@
+
+# The related build with X's Chirp font. Chirp is not freely licensed, so the
+# font modules and the .wasm are gitignored, left out of components-zig-wasm,
+# and only built on request from fonts you supply. Override the paths with
+# make X_POST_CHIRP_REGULAR=... X_POST_CHIRP_BOLD=...
+X_POST_CHIRP_REGULAR ?= text/lib/chirp_regular_latin_paths.zig
+X_POST_CHIRP_BOLD ?= text/lib/chirp_bold_latin_paths.zig
+X_POST_CHIRP_MODULES := --dep font_regular --dep font_bold --dep x_post_variant -Mroot=application/json/x-post-to-svg.zig -Mfont_regular=$(X_POST_CHIRP_REGULAR) -Mfont_bold=$(X_POST_CHIRP_BOLD)
+multipart/related/x-post-to-svg-chirp-paths.wasm: application/json/x-post-to-svg.zig $(X_POST_CHIRP_REGULAR) $(X_POST_CHIRP_BOLD) application/json/lib/x-post-variant-related.zig
+	@mkdir -p $(dir $@)
+	$(ZIG_ENV) zig build-exe $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) $(X_POST_CHIRP_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-related.zig -femit-bin=$@
+$(X_POST_CHIRP_REGULAR) $(X_POST_CHIRP_BOLD):
+	@echo "$@ is missing. Chirp is not freely licensed, so it is not in this repository." >&2
+	@echo "Generate it from a Chirp TrueType file you have a licence to use, for example:" >&2
+	@echo "  node tools/generate-inter-display-zig.mjs --skip-missing Chirp-Regular.ttf $(X_POST_CHIRP_REGULAR)" >&2
+	@echo "  node tools/generate-inter-display-zig.mjs --skip-missing Chirp-Bold.ttf $(X_POST_CHIRP_BOLD)" >&2
+	@echo "A WOFF2 file needs converting to TTF first, for example with woff2_decompress." >&2
+	@exit 1
+
 text/html/autolink-https.wasm: text/html/autolink-https.c
 	$(ZIG_ENV) zig cc $< -target wasm32-freestanding -nostdlib -Wl,--no-entry $(WASM_STACK_FLAG) -Wl,--max-memory=$(ZIG_WASM_MAX_MEMORY) -Wl,--export=render -Wl,--export-memory -Wl,--export=input_ptr -Wl,--export=input_utf8_cap -Wl,--export=output_utf8_cap -mbulk-memory -Oz -o $@
 
@@ -1346,6 +1380,7 @@ components-wgsl-wasm: $(COMPONENT_WGSL_TARGETS)
 components-c-wasm: $(COMPONENT_C_TARGETS)
 components-zig-wasm: $(COMPONENT_ZIG_TARGETS)
 components-zig-wasm: text/markdown/markdown-basic.wasm
+components-zig-wasm: multipart/related/x-post-to-svg-inter-paths.wasm application/json/x-post-image-urls.wasm
 components-zig-wasm: text/html/html-page-wrap.wasm
 components-zig-wasm: application/warc/warc-apply-main-layout.wasm
 components-zig-wasm: recipes/text/markdown/10-markdown-basic.wasm
@@ -1571,6 +1606,8 @@ test-node: qip components recipes/application/warc/25-add-content-size.wasm comp
 	node --test test/html-adjacent.mjs
 	node --test test/html-link-extractor.mjs
 	node --test test/youtube-id-extractor.mjs
+	node --test test/x-post-from-html.mjs
+	node --test test/x-post-to-svg.mjs
 	node --test test/shortcode-to-emoji.mjs
 	node --test test/html-to-accessibility-tree.mjs
 	node --test test/luhn.mjs
@@ -1866,6 +1903,13 @@ test-zig: $(ZIG_TEST_FILES)
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep wasm_interpreter --dep content_interpreter_request --dep ktx2_rgba8_srgb -Mroot="$$f" --dep wasm_interpreter -Mcontent_interpreter_request=application/wasm/lib/content-interpreter-request.zig -Mwasm_interpreter=application/wasm/lib/wasm-interpreter.zig -Mktx2_rgba8_srgb=image/lib/ktx2-rgba8-srgb.zig || status=1; \
 		elif [ "$$f" = "text/html/html-to-svg-inter-paths.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep inter_regular --dep inter_bold -Mroot="$$f" -Minter_regular=text/lib/inter_display_latin_paths.zig -Minter_bold=text/lib/inter_display_bold_latin_paths.zig || status=1; \
+		elif [ "$$f" = "application/json/x-post-to-svg.zig" ]; then \
+			for v in text related image-urls; do \
+				$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) $(X_POST_TO_SVG_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-$$v.zig || status=1; \
+			done; \
+			if [ -f "$(X_POST_CHIRP_REGULAR)" ] && [ -f "$(X_POST_CHIRP_BOLD)" ]; then \
+				$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) $(X_POST_CHIRP_MODULES) -Mx_post_variant=application/json/lib/x-post-variant-related.zig || status=1; \
+			fi; \
 		elif [ "$$f" = "text/javascript/js-syntax-highlight-html.zig" ]; then \
 			$(ZIG_ENV) zig test $(ZIG_TEST_FLAGS) --dep javascript -Mroot="$$f" -Mjavascript=text/html/lib/syntax-highlight-javascript.zig || status=1; \
 		elif [ "$$f" = "image/svg+xml/svg-to-pdf-inter-font.zig" ]; then \

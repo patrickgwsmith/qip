@@ -25,6 +25,7 @@ Related tool: [Markdown to HTML](/markdown-to-html).
 - [`html-id-reference-validator.wasm`](/text/html/html-id-reference-validator.wasm) rejects same-document ID references that do not resolve to a valid target.
 - [`html-unique-id-validator.wasm`](/text/html/html-unique-id-validator.wasm) rejects duplicate `id` values.
 - [`html-wcag-contrast-aa.wasm`](/text/html/html-wcag-contrast-aa.wasm) checks supported foreground and background colors against WCAG AA contrast thresholds.
+- [`x-post-from-html.wasm`](/text/html/x-post-from-html.wasm) reads an x.com post page and writes the post's text, author, counts, media, links, quoted post, poll and link card as JSON.
 
 ### Syntax highlight
 
@@ -53,6 +54,13 @@ Related tools: [syntax highlighter](/syntax-highlight) and [HTML accessibility t
 - [`diff-score-combine.wasm`](/application/json/diff-score-combine.wasm) combines one or more JSON diff reports containing `[0, 1]` `"score"` fields using weighted mean, minimum, or geometric mean, and optionally rejects results below `min_score` or `min_each`.
 - [`json-schema-2020-12-must-be-valid.wasm`](/application/json/json-schema-2020-12-must-be-valid.wasm) validates a document against a JSON Schema draft 2020-12 schema. It takes `{"schema": …, "instance": …, "schemas": {…}}` and outputs the document unchanged when it conforms.
 - [`json-schema-to-wasm.wasm`](/application/json/json-schema-to-wasm.wasm) compiles a draft 2020-12 schema into a validator component that takes bare documents. It returns `application/wasm`.
+- [`x-post-to-svg.wasm`](/application/json/x-post-to-svg.wasm) lays out the JSON from `x-post-from-html.wasm` as an SVG post card, with Inter `<text>` that it wraps itself, and a quoted post, poll or link card below the text. Images are grey placeholders. Uniforms set `width`, `scale`, `dark` and `utc_offset_minutes`.
+- [`x-post-image-urls.wasm`](/application/json/x-post-image-urls.wasm) lists the avatar, media, card and emoji images to fetch for the same JSON, one `url<TAB>content-type` line each.
+- [`x-post-to-svg-inter-paths.wasm`](/multipart/related/x-post-to-svg-inter-paths.wasm) takes the JSON plus those images as `multipart/related` and draws the post with real images and emoji, writing text as Inter outlines so ThorVG can rasterize it. In a checkout of this repository, `tools/x-post-to-ktx2.sh` runs the fetches and the chain:
+
+  ```sh
+  tools/x-post-to-ktx2.sh https://x.com/NASA/status/2119833829389041896 post.png -u scale=2
+  ```
 
 Related tool: [JSON Schema validator](/json-schema), with examples, conformance results and a speed comparison with ata-validator and @cfworker/json-schema.
 

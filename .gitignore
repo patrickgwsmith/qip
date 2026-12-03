@@ -41,3 +41,8 @@ site-static.tar
 site-static/
 
 .zig-global-cache-local/
+
+# X's Chirp font is not freely licensed: keep its generated modules and the
+# component built from them out of the repository.
+/text/lib/chirp_*.zig
+/multipart/related/x-post-to-svg-chirp-paths.wasm

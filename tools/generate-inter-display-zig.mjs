@@ -4,10 +4,16 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
-const [fontPath, outputPath] = process.argv.slice(2);
-if (!fontPath || !outputPath) {
+// --skip-missing leaves out requested codepoints the font lacks, with a
+// warning, instead of failing. Use it for fonts other than Inter, such as
+// Chirp for multipart/related/x-post-to-svg-chirp-paths.wasm.
+const args = process.argv.slice(2);
+const skipMissing = args[0] === "--skip-missing";
+if (skipMissing) args.shift();
+const [fontPath, outputPath] = args;
+if (!fontPath || !outputPath || args.length !== 2) {
   console.error(
-    "usage: node tools/generate-inter-display-zig.mjs FONT.ttf OUTPUT.zig",
+    "usage: node tools/generate-inter-display-zig.mjs [--skip-missing] FONT.ttf OUTPUT.zig",
   );
   process.exit(2);
 }
@@ -79,11 +85,13 @@ for (const line of csv.split("\n")) {
 
 const missing = requestedCodepoints.filter((codepoint) => !rows.has(codepoint));
 if (missing.length !== 0) {
-  throw new Error(
-    `font is missing requested codepoints: ${missing.map(hexCodepoint).join(", ")}`,
-  );
+  const list = missing.map(hexCodepoint).join(", ");
+  if (!skipMissing) throw new Error(`font is missing requested codepoints: ${list}`);
+  console.warn(`skipping codepoints the font lacks: ${list}`);
 }
-const glyphs = requestedCodepoints.map((codepoint) => rows.get(codepoint));
+const glyphs = requestedCodepoints
+  .filter((codepoint) => rows.has(codepoint))
+  .map((codepoint) => rows.get(codepoint));
 const metrics = glyphs[0];
 for (const glyph of glyphs) {
   if (
@@ -145,7 +153,7 @@ for (let leftIndex = 0; leftIndex < glyphs.length; leftIndex += 1) {
 }
 
 const source = `// Generated from ${basename(fontPath)} with QIP's TrueType parser and hb-shape.
-// Coverage: U+0020..U+007E, U+00A0..U+00FF except U+00AD, plus selected punctuation.
+// Coverage: U+0020..U+007E, U+00A0..U+00FF except U+00AD, plus selected punctuation${missing.length ? `,\n// except ${missing.map(hexCodepoint).join(", ")}` : ""}.
 // Shaping: proportional advances and pair kerning; liga, clig, and calt are disabled.
 
 pub const UNITS_PER_EM: f32 = ${metrics.unitsPerEm}.0;
