@@ -51,6 +51,17 @@ function countColor(frame, x0, y0, width, height, color) {
   return count;
 }
 
+// A value in the selected cell is drawn in this ink, or in the conflict ink
+// when it repeats a digit in the same row, column or box.
+const SELECTED_INKS = [
+  [15, 15, 14, 255],
+  [120, 24, 12, 255],
+];
+
+function countSelectedInk(frame, x0, y0, width, height) {
+  return SELECTED_INKS.reduce((sum, color) => sum + countColor(frame, x0, y0, width, height, color), 0);
+}
+
 function findCell(frame, color, minimumPixels) {
   for (let index = 0; index < 81; index++) {
     const x = BOARD_X + (index % 9) * CELL_PX;
@@ -99,13 +110,13 @@ test("sudoku supports its primary pointer workflow", async () => {
   const selectedX = BOARD_X + (selected % 9) * CELL_PX;
   const selectedY = BOARD_Y + Math.floor(selected / 9) * CELL_PX;
   const numbered = render(game);
-  assert.ok(countColor(numbered, selectedX, selectedY, CELL_PX, CELL_PX, [15, 15, 14, 255]) > 0);
+  assert.ok(countSelectedInk(numbered, selectedX, selectedY, CELL_PX, CELL_PX) > 0);
 
   game.begin_update_at(3n);
   assert.equal(press(game, CLEAR_X + 28, CLEAR_Y + 28), 1);
   assert.equal(game.finish_update(), 3n);
   const cleared = render(game);
-  assert.equal(countColor(cleared, selectedX + 2, selectedY + 2, 50, 50, [15, 15, 14, 255]), 0);
+  assert.equal(countSelectedInk(cleared, selectedX + 2, selectedY + 2, 50, 50), 0);
 
   const beforeNew = cleared;
   game.begin_update_at(4n);
