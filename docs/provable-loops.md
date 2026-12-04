@@ -268,4 +268,6 @@ Pick the budget from the input shape — bytes processed, nodes allocated, pixel
 
 ## When not to bother
 
-The verifier is a strict tier, not a universal requirement. Modules with irregular control flow, such as parsers with backtracking, simulations, and interpreters, may work better in a subprocess with a deadline, or with future deterministic fuel metering. qip itself has no execution timeout. If `wasm-bounded-loops.wasm` rejects a module, prove the loop, add a budget, or run it in a less strict tier.
+The verifier is a strict tier, not a universal requirement. Parsers are not an exception: a good parser already has the control flow this tier asks for. Its cursor only moves forward, every scan checks the length, nesting lives in a fixed stack, and a malformed input is rejected rather than retried. The sections above cover each of those. If a parser fails the verifier, treat that as a signal to restructure it. Unbounded backtracking is a performance hazard on hostile input whether or not it is proven, so bound it or replace it with a single forward pass.
+
+The real exceptions are modules whose work isn't driven by the input's length, such as simulations and interpreters. They may work better in a subprocess with a deadline, with an explicit `instruction_budget` like qip's own Wasm interpreters, or with future deterministic fuel metering. qip itself has no execution timeout. If `wasm-bounded-loops.wasm` rejects a module, prove the loop, add a budget, or run it in a less strict tier.
