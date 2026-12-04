@@ -1,0 +1,539 @@
+# Render Blueprint for https://qip.dev.
+#
+# GENERATED FILE: edit deploy/render-service.yaml and run `make render-yaml`.
+# The headers and routes below come from the site WARC via
+# application/warc/warc-to-render-yaml.wasm:
+# - headers: response headers stamped by the site recipes, such as the
+#   Content-Security-Policy from
+#   recipes/application/warc/50-add-content-security-policy.zig.
+# - routes: one redirect per 3xx response, such as those made by
+#   application/warc/warc-text-uri-list-to-redirect.wasm. Render ignores the
+#   exported _redirects file and always answers these routes with 301.
+# `make site-static` fails if this file no longer matches the site.
+#
+# Render reads this file from the repo root (Blueprints > New Blueprint Instance,
+# or link the existing qip-site static site to it). Settings not listed here,
+# such as custom domains, are left as configured in the dashboard.
+services:
+  - type: web
+    name: qip-site
+    runtime: static
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: make -j site-static
+    staticPublishPath: ./site-static
+    headers:
+      - path: "/*"
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.usefathom.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.usefathom.com; media-src 'self' blob:; connect-src 'self' data: blob: https://cdn.usefathom.com https://cloudflare-dns.com https://dns.google; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'"
+    routes:
+      - type: redirect
+        source: "/docs/adopting-qip"
+        destination: "/docs/adopting-qip-in-react"
+      - type: redirect
+        source: "/docs/adopting-qip.uri"
+        destination: "/docs/adopting-qip-in-react"
+      - type: redirect
+        source: "/docs/content"
+        destination: "/docs/router-spec#file-paths"
+      - type: redirect
+        source: "/docs/content.uri"
+        destination: "/docs/router-spec#file-paths"
+      - type: redirect
+        source: "/docs/esm-integration"
+        destination: "/docs/running-in-javascript"
+      - type: redirect
+        source: "/docs/esm-integration.uri"
+        destination: "/docs/running-in-javascript"
+      - type: redirect
+        source: "/docs/events"
+        destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/docs/events.uri"
+        destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/docs/interactive"
+        destination: "/docs/gui-components"
+      - type: redirect
+        source: "/docs/interactive-component"
+        destination: "/docs/gui-components"
+      - type: redirect
+        source: "/docs/interactive-component.uri"
+        destination: "/docs/gui-components"
+      - type: redirect
+        source: "/docs/interactive.uri"
+        destination: "/docs/gui-components"
+      - type: redirect
+        source: "/docs/module-contract"
+        destination: "/docs/component-contract"
+      - type: redirect
+        source: "/docs/module-contract.uri"
+        destination: "/docs/component-contract"
+      - type: redirect
+        source: "/docs/optimizing-autolink-https-with-qipdb"
+        destination: "/component-debugger/optimizing-autolink-https"
+      - type: redirect
+        source: "/docs/optimizing-autolink-https-with-qipdb.uri"
+        destination: "/component-debugger/optimizing-autolink-https"
+      - type: redirect
+        source: "/docs/optimizing-html-escape-with-qipdb"
+        destination: "/component-debugger/optimizing-html-escape"
+      - type: redirect
+        source: "/docs/optimizing-html-escape-with-qipdb.uri"
+        destination: "/component-debugger/optimizing-html-escape"
+      - type: redirect
+        source: "/docs/optimizing-html-link-extractor-with-qipdb"
+        destination: "/component-debugger/optimizing-html-link-extractor"
+      - type: redirect
+        source: "/docs/optimizing-html-link-extractor-with-qipdb.uri"
+        destination: "/component-debugger/optimizing-html-link-extractor"
+      - type: redirect
+        source: "/docs/optimizing-rgb-to-hex-with-qipdb"
+        destination: "/component-debugger/optimizing-rgb-to-hex"
+      - type: redirect
+        source: "/docs/optimizing-rgb-to-hex-with-qipdb.uri"
+        destination: "/component-debugger/optimizing-rgb-to-hex"
+      - type: redirect
+        source: "/docs/qip-cli"
+        destination: "/docs/cli"
+      - type: redirect
+        source: "/docs/qip-cli.uri"
+        destination: "/docs/cli"
+      - type: redirect
+        source: "/docs/qip-component-to-c"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-component-to-c.uri"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-component-to-swift"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-component-to-swift.uri"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-component-to-zig"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-component-to-zig.uri"
+        destination: "/docs/qip-component-to-native"
+      - type: redirect
+        source: "/docs/qip-preview"
+        destination: "/docs/qip-elements"
+      - type: redirect
+        source: "/docs/qip-preview.uri"
+        destination: "/docs/qip-elements"
+      - type: redirect
+        source: "/docs/routing-recipes"
+        destination: "/docs/router-spec"
+      - type: redirect
+        source: "/docs/routing-recipes.uri"
+        destination: "/docs/router-spec"
+      - type: redirect
+        source: "/docs/running-in-react"
+        destination: "/docs/adopting-qip-in-react"
+      - type: redirect
+        source: "/docs/running-in-react.uri"
+        destination: "/docs/adopting-qip-in-react"
+      - type: redirect
+        source: "/docs/security-model"
+        destination: "/docs/architecture-boundaries"
+      - type: redirect
+        source: "/docs/security-model.uri"
+        destination: "/docs/architecture-boundaries"
+      - type: redirect
+        source: "/docs/terminal-interactive-components"
+        destination: "/docs/tui-components"
+      - type: redirect
+        source: "/docs/terminal-interactive-components.uri"
+        destination: "/docs/tui-components"
+      - type: redirect
+        source: "/docs/testing-interactive-components"
+        destination: "/docs/testing-gui-components"
+      - type: redirect
+        source: "/docs/testing-interactive-components.uri"
+        destination: "/docs/testing-gui-components"
+      - type: redirect
+        source: "/docs/timed-and-eventful-components"
+        destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/docs/timed-and-eventful-components.uri"
+        destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/favicon"
+        destination: "/image/favicon"
+      - type: redirect
+        source: "/favicon.uri"
+        destination: "/image/favicon"
+      - type: redirect
+        source: "/how-it-works"
+        destination: "/docs/how-it-works"
+      - type: redirect
+        source: "/how-it-works.uri"
+        destination: "/docs/how-it-works"
+      - type: redirect
+        source: "/image-color-palette"
+        destination: "/image/color-palette"
+      - type: redirect
+        source: "/image-color-palette.uri"
+        destination: "/image/color-palette"
+      - type: redirect
+        source: "/image-compress"
+        destination: "/image/compress"
+      - type: redirect
+        source: "/image-compress.uri"
+        destination: "/image/compress"
+      - type: redirect
+        source: "/image-resize"
+        destination: "/image/resize"
+      - type: redirect
+        source: "/image-resize.uri"
+        destination: "/image/resize"
+      - type: redirect
+        source: "/interactive/aces-up.wasm"
+        destination: "/gui/aces-up.wasm"
+      - type: redirect
+        source: "/interactive/aces-up.wasm.uri"
+        destination: "/gui/aces-up.wasm"
+      - type: redirect
+        source: "/interactive/browser-security.wasm"
+        destination: "/gui/browser-security.wasm"
+      - type: redirect
+        source: "/interactive/browser-security.wasm.uri"
+        destination: "/gui/browser-security.wasm"
+      - type: redirect
+        source: "/interactive/calculator.wasm"
+        destination: "/gui/calculator.wasm"
+      - type: redirect
+        source: "/interactive/calculator.wasm.uri"
+        destination: "/gui/calculator.wasm"
+      - type: redirect
+        source: "/interactive/calendar-gregorian.wasm"
+        destination: "/tui/calendar-gregorian.wasm"
+      - type: redirect
+        source: "/interactive/calendar-gregorian.wasm.uri"
+        destination: "/tui/calendar-gregorian.wasm"
+      - type: redirect
+        source: "/interactive/chronograph.wasm"
+        destination: "/gui/chronograph.wasm"
+      - type: redirect
+        source: "/interactive/chronograph.wasm.uri"
+        destination: "/gui/chronograph.wasm"
+      - type: redirect
+        source: "/interactive/colosseum.wasm"
+        destination: "/gui/colosseum.wasm"
+      - type: redirect
+        source: "/interactive/colosseum.wasm.uri"
+        destination: "/gui/colosseum.wasm"
+      - type: redirect
+        source: "/interactive/cover-flow.wasm"
+        destination: "/gui/cover-flow.wasm"
+      - type: redirect
+        source: "/interactive/cover-flow.wasm.uri"
+        destination: "/gui/cover-flow.wasm"
+      - type: redirect
+        source: "/interactive/dock-magnification.wasm"
+        destination: "/gui/dock-magnification.wasm"
+      - type: redirect
+        source: "/interactive/dock-magnification.wasm.uri"
+        destination: "/gui/dock-magnification.wasm"
+      - type: redirect
+        source: "/interactive/formula-1-map.wasm"
+        destination: "/gui/formula-1-map.wasm"
+      - type: redirect
+        source: "/interactive/formula-1-map.wasm.uri"
+        destination: "/gui/formula-1-map.wasm"
+      - type: redirect
+        source: "/interactive/gameboy-camera.wasm"
+        destination: "/gui/gameboy-camera.wasm"
+      - type: redirect
+        source: "/interactive/gameboy-camera.wasm.uri"
+        destination: "/gui/gameboy-camera.wasm"
+      - type: redirect
+        source: "/interactive/gif-player.wasm"
+        destination: "/gui/gif-player.wasm"
+      - type: redirect
+        source: "/interactive/gif-player.wasm.uri"
+        destination: "/gui/gif-player.wasm"
+      - type: redirect
+        source: "/interactive/god-rays-optimized.wasm"
+        destination: "/gui/god-rays-optimized.wasm"
+      - type: redirect
+        source: "/interactive/god-rays-optimized.wasm.uri"
+        destination: "/gui/god-rays-optimized.wasm"
+      - type: redirect
+        source: "/interactive/god-rays.wasm"
+        destination: "/gui/god-rays.wasm"
+      - type: redirect
+        source: "/interactive/god-rays.wasm.uri"
+        destination: "/gui/god-rays.wasm"
+      - type: redirect
+        source: "/interactive/graph-calculator.wasm"
+        destination: "/gui/graph-calculator.wasm"
+      - type: redirect
+        source: "/interactive/graph-calculator.wasm.uri"
+        destination: "/gui/graph-calculator.wasm"
+      - type: redirect
+        source: "/interactive/highway-chase.wasm"
+        destination: "/gui/highway-chase.wasm"
+      - type: redirect
+        source: "/interactive/highway-chase.wasm.uri"
+        destination: "/gui/highway-chase.wasm"
+      - type: redirect
+        source: "/interactive/hovercraftsman.wasm"
+        destination: "/gui/hovercraftsman.wasm"
+      - type: redirect
+        source: "/interactive/hovercraftsman.wasm.uri"
+        destination: "/gui/hovercraftsman.wasm"
+      - type: redirect
+        source: "/interactive/ieee-754-floats.wasm"
+        destination: "/gui/ieee-754-floats.wasm"
+      - type: redirect
+        source: "/interactive/ieee-754-floats.wasm.uri"
+        destination: "/gui/ieee-754-floats.wasm"
+      - type: redirect
+        source: "/interactive/layout-systems.wasm"
+        destination: "/gui/layout-systems.wasm"
+      - type: redirect
+        source: "/interactive/layout-systems.wasm.uri"
+        destination: "/gui/layout-systems.wasm"
+      - type: redirect
+        source: "/interactive/liars-dice.wasm"
+        destination: "/gui/liars-dice.wasm"
+      - type: redirect
+        source: "/interactive/liars-dice.wasm.uri"
+        destination: "/gui/liars-dice.wasm"
+      - type: redirect
+        source: "/interactive/macintosh-1bit.wasm"
+        destination: "/gui/macintosh-1bit.wasm"
+      - type: redirect
+        source: "/interactive/macintosh-1bit.wasm.uri"
+        destination: "/gui/macintosh-1bit.wasm"
+      - type: redirect
+        source: "/interactive/macos9-desktop.wasm"
+        destination: "/gui/macos9-desktop.wasm"
+      - type: redirect
+        source: "/interactive/macos9-desktop.wasm.uri"
+        destination: "/gui/macos9-desktop.wasm"
+      - type: redirect
+        source: "/interactive/macosx-leopard-desktop.wasm"
+        destination: "/gui/macosx-leopard-desktop.wasm"
+      - type: redirect
+        source: "/interactive/macosx-leopard-desktop.wasm.uri"
+        destination: "/gui/macosx-leopard-desktop.wasm"
+      - type: redirect
+        source: "/interactive/mandelbrot.wasm"
+        destination: "/gui/mandelbrot.wasm"
+      - type: redirect
+        source: "/interactive/mandelbrot.wasm.uri"
+        destination: "/gui/mandelbrot.wasm"
+      - type: redirect
+        source: "/interactive/moon-phases.wasm"
+        destination: "/gui/moon-phases.wasm"
+      - type: redirect
+        source: "/interactive/moon-phases.wasm.uri"
+        destination: "/gui/moon-phases.wasm"
+      - type: redirect
+        source: "/interactive/openai-anthropic-arr.wasm"
+        destination: "/gui/openai-anthropic-arr.wasm"
+      - type: redirect
+        source: "/interactive/openai-anthropic-arr.wasm.uri"
+        destination: "/gui/openai-anthropic-arr.wasm"
+      - type: redirect
+        source: "/interactive/org_planner.wasm"
+        destination: "/gui/org_planner.wasm"
+      - type: redirect
+        source: "/interactive/org_planner.wasm.uri"
+        destination: "/gui/org_planner.wasm"
+      - type: redirect
+        source: "/interactive/page-load-waterfall.wasm"
+        destination: "/gui/page-load-waterfall.wasm"
+      - type: redirect
+        source: "/interactive/page-load-waterfall.wasm.uri"
+        destination: "/gui/page-load-waterfall.wasm"
+      - type: redirect
+        source: "/interactive/paint.wasm"
+        destination: "/gui/paint.wasm"
+      - type: redirect
+        source: "/interactive/paint.wasm.uri"
+        destination: "/gui/paint.wasm"
+      - type: redirect
+        source: "/interactive/peon-gold.wasm"
+        destination: "/gui/peon-gold.wasm"
+      - type: redirect
+        source: "/interactive/peon-gold.wasm.uri"
+        destination: "/gui/peon-gold.wasm"
+      - type: redirect
+        source: "/interactive/perlin-noise.wasm"
+        destination: "/gui/perlin-noise.wasm"
+      - type: redirect
+        source: "/interactive/perlin-noise.wasm.uri"
+        destination: "/gui/perlin-noise.wasm"
+      - type: redirect
+        source: "/interactive/photo-light-table.wasm"
+        destination: "/gui/photo-light-table.wasm"
+      - type: redirect
+        source: "/interactive/photo-light-table.wasm.uri"
+        destination: "/gui/photo-light-table.wasm"
+      - type: redirect
+        source: "/interactive/ps2-menu.wasm"
+        destination: "/gui/ps2-menu.wasm"
+      - type: redirect
+        source: "/interactive/ps2-menu.wasm.uri"
+        destination: "/gui/ps2-menu.wasm"
+      - type: redirect
+        source: "/interactive/qipdb.wasm"
+        destination: "/tui/qipdb.wasm"
+      - type: redirect
+        source: "/interactive/qipdb.wasm.uri"
+        destination: "/tui/qipdb.wasm"
+      - type: redirect
+        source: "/interactive/render-counts.wasm"
+        destination: "/gui/render-counts.wasm"
+      - type: redirect
+        source: "/interactive/render-counts.wasm.uri"
+        destination: "/gui/render-counts.wasm"
+      - type: redirect
+        source: "/interactive/rotunda.wasm"
+        destination: "/gui/rotunda.wasm"
+      - type: redirect
+        source: "/interactive/rotunda.wasm.uri"
+        destination: "/gui/rotunda.wasm"
+      - type: redirect
+        source: "/interactive/shadow-rendering.wasm"
+        destination: "/gui/shadow-rendering.wasm"
+      - type: redirect
+        source: "/interactive/shadow-rendering.wasm.uri"
+        destination: "/gui/shadow-rendering.wasm"
+      - type: redirect
+        source: "/interactive/shutterstock-earnings.wasm"
+        destination: "/gui/shutterstock-earnings.wasm"
+      - type: redirect
+        source: "/interactive/shutterstock-earnings.wasm.uri"
+        destination: "/gui/shutterstock-earnings.wasm"
+      - type: redirect
+        source: "/interactive/side-scroller-platformer.wasm"
+        destination: "/gui/side-scroller-platformer.wasm"
+      - type: redirect
+        source: "/interactive/side-scroller-platformer.wasm.uri"
+        destination: "/gui/side-scroller-platformer.wasm"
+      - type: redirect
+        source: "/interactive/snake.wasm"
+        destination: "/gui/snake.wasm"
+      - type: redirect
+        source: "/interactive/snake.wasm.uri"
+        destination: "/gui/snake.wasm"
+      - type: redirect
+        source: "/interactive/spreadsheet.wasm"
+        destination: "/gui/spreadsheet.wasm"
+      - type: redirect
+        source: "/interactive/spreadsheet.wasm.uri"
+        destination: "/gui/spreadsheet.wasm"
+      - type: redirect
+        source: "/interactive/sudoku.wasm"
+        destination: "/gui/sudoku.wasm"
+      - type: redirect
+        source: "/interactive/sudoku.wasm.uri"
+        destination: "/gui/sudoku.wasm"
+      - type: redirect
+        source: "/interactive/svg-path-editor.wasm"
+        destination: "/gui/svg-path-editor.wasm"
+      - type: redirect
+        source: "/interactive/svg-path-editor.wasm.uri"
+        destination: "/gui/svg-path-editor.wasm"
+      - type: redirect
+        source: "/interactive/tetris.wasm"
+        destination: "/gui/tetris.wasm"
+      - type: redirect
+        source: "/interactive/tetris.wasm.uri"
+        destination: "/gui/tetris.wasm"
+      - type: redirect
+        source: "/interactive/textedit.wasm"
+        destination: "/gui/textedit.wasm"
+      - type: redirect
+        source: "/interactive/textedit.wasm.uri"
+        destination: "/gui/textedit.wasm"
+      - type: redirect
+        source: "/interactive/tic-tac-toe-sun-moon.wasm"
+        destination: "/gui/tic-tac-toe-sun-moon.wasm"
+      - type: redirect
+        source: "/interactive/tic-tac-toe-sun-moon.wasm.uri"
+        destination: "/gui/tic-tac-toe-sun-moon.wasm"
+      - type: redirect
+        source: "/interactive/tile-world-12x12.wasm"
+        destination: "/gui/tile-world-12x12.wasm"
+      - type: redirect
+        source: "/interactive/tile-world-12x12.wasm.uri"
+        destination: "/gui/tile-world-12x12.wasm"
+      - type: redirect
+        source: "/interactive/vertical-shooter.wasm"
+        destination: "/gui/vertical-shooter.wasm"
+      - type: redirect
+        source: "/interactive/vertical-shooter.wasm.uri"
+        destination: "/gui/vertical-shooter.wasm"
+      - type: redirect
+        source: "/interactive/web-mechanics.wasm"
+        destination: "/gui/web-mechanics.wasm"
+      - type: redirect
+        source: "/interactive/web-mechanics.wasm.uri"
+        destination: "/gui/web-mechanics.wasm"
+      - type: redirect
+        source: "/interactive/webos-card-view.wasm"
+        destination: "/gui/webos-card-view.wasm"
+      - type: redirect
+        source: "/interactive/webos-card-view.wasm.uri"
+        destination: "/gui/webos-card-view.wasm"
+      - type: redirect
+        source: "/interactive/windows95-desktop.wasm"
+        destination: "/gui/windows95-desktop.wasm"
+      - type: redirect
+        source: "/interactive/windows95-desktop.wasm.uri"
+        destination: "/gui/windows95-desktop.wasm"
+      - type: redirect
+        source: "/interactive/xbox-dashboard.wasm"
+        destination: "/gui/xbox-dashboard.wasm"
+      - type: redirect
+        source: "/interactive/xbox-dashboard.wasm.uri"
+        destination: "/gui/xbox-dashboard.wasm"
+      - type: redirect
+        source: "/jpeg-location-stripper"
+        destination: "/image/jpeg-location-stripper"
+      - type: redirect
+        source: "/jpeg-location-stripper.uri"
+        destination: "/image/jpeg-location-stripper"
+      - type: redirect
+        source: "/og-image"
+        destination: "/image/og-image"
+      - type: redirect
+        source: "/og-image.uri"
+        destination: "/image/og-image"
+      - type: redirect
+        source: "/qr"
+        destination: "/image/qr"
+      - type: redirect
+        source: "/qr.uri"
+        destination: "/image/qr"
+      - type: redirect
+        source: "/svg-data-uri"
+        destination: "/image/svg-data-uri"
+      - type: redirect
+        source: "/svg-data-uri.uri"
+        destination: "/image/svg-data-uri"
+      - type: redirect
+        source: "/wasm-debugger"
+        destination: "/component-debugger"
+      - type: redirect
+        source: "/wasm-debugger.uri"
+        destination: "/component-debugger"
+      - type: redirect
+        source: "/webp"
+        destination: "/image/convert-to-webp"
+      - type: redirect
+        source: "/webp-to-png"
+        destination: "/image/webp-to-png"
+      - type: redirect
+        source: "/webp-to-png.uri"
+        destination: "/image/webp-to-png"
+      - type: redirect
+        source: "/webp.uri"
+        destination: "/image/convert-to-webp"

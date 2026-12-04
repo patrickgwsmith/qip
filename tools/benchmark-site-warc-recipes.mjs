@@ -18,6 +18,7 @@ const recipeNames = new Map([
   ["30-add-sitemap-xml", "Add sitemap"],
   ["35-add-search-index", "Add search index"],
   ["45-add-components-atom", "Add components feed"],
+  ["50-add-content-security-policy", "Add Content-Security-Policy"],
   ["99-add-custom-element-scripts", "Add custom-element scripts"],
 ]);
 

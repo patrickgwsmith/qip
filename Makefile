@@ -1,4 +1,4 @@
-.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
+.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static render-yaml site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
 
 default: qip compliance components recipes
 
@@ -752,6 +752,7 @@ multipart/related/x-post-to-svg-inter-paths.wasm: ZIG_WASM_MAX_MEMORY = 25165824
 multipart/related/x-post-to-svg-chirp-paths.wasm: ZIG_WASM_MAX_MEMORY = 25165824
 application/warc/warc-check-broken-module-imports.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 application/warc/warc-to-static-tar-no-trailing-slash.wasm: ZIG_WASM_MAX_MEMORY = 335544320
+application/warc/warc-to-render-yaml.wasm: ZIG_WASM_MAX_MEMORY = 150994944
 application/x-tar/tar-to-zip.wasm: ZIG_WASM_MAX_MEMORY = 402653184
 application/x-tar/tar-to-zip.wasm: application/x-tar/tar-to-zip.zig bytes/lib/deflate.zig bytes/lib/inflate.zig
 	$(ZIG_ENV) zig build-exe -target wasm32-freestanding -O ReleaseFast -fstrip -fno-entry -rdynamic --max-memory=$(ZIG_WASM_MAX_MEMORY) --dep deflate -Mroot=$< -Mdeflate=bytes/lib/deflate.zig -femit-bin=$@
@@ -808,10 +809,11 @@ recipes/application/warc/30-add-sitemap-xml.wasm: ZIG_WASM_MAX_MEMORY = 67108864
 recipes/application/warc/35-add-search-index.wasm: ZIG_WASM_MAX_MEMORY = 671088640
 recipes/application/warc/40-add-wasm-anchor-type.wasm: ZIG_WASM_MAX_MEMORY = 671088640
 recipes/application/warc/45-add-components-atom.wasm: ZIG_WASM_MAX_MEMORY = 671088640
-recipes/application/warc/15-add-html-data-path.wasm recipes/application/warc/20-apply-main-layout.wasm recipes/application/warc/25-add-content-size.wasm recipes/application/warc/30-add-sitemap-xml.wasm recipes/application/warc/35-add-search-index.wasm recipes/application/warc/45-add-components-atom.wasm: recipes/application/warc/lib/warc.zig
+recipes/application/warc/50-add-content-security-policy.wasm: ZIG_WASM_MAX_MEMORY = 671088640
+recipes/application/warc/15-add-html-data-path.wasm recipes/application/warc/20-apply-main-layout.wasm recipes/application/warc/25-add-content-size.wasm recipes/application/warc/30-add-sitemap-xml.wasm recipes/application/warc/35-add-search-index.wasm recipes/application/warc/45-add-components-atom.wasm recipes/application/warc/50-add-content-security-policy.wasm: recipes/application/warc/lib/warc.zig
 # Site WARC recipes scan whole archives. SIMD lets indexOfScalarPos test 16 bytes
 # per loop iteration, so this makes `qip router warc` several times faster.
-application/warc/warc-add-open-graph-image-meta.wasm application/warc/warc-add-open-graph-image-inter-png.wasm application/warc/warc-add-custom-element-scripts.wasm application/warc/warc-text-uri-list-to-redirect.wasm recipes/application/warc/15-add-html-data-path.wasm recipes/application/warc/20-apply-main-layout.wasm recipes/application/warc/25-add-content-size.wasm recipes/application/warc/30-add-sitemap-xml.wasm recipes/application/warc/35-add-search-index.wasm recipes/application/warc/40-add-wasm-anchor-type.wasm recipes/application/warc/45-add-components-atom.wasm: ZIG_WASM_FLAGS += -mcpu=generic+simd128
+application/warc/warc-add-open-graph-image-meta.wasm application/warc/warc-add-open-graph-image-inter-png.wasm application/warc/warc-add-custom-element-scripts.wasm application/warc/warc-text-uri-list-to-redirect.wasm recipes/application/warc/15-add-html-data-path.wasm recipes/application/warc/20-apply-main-layout.wasm recipes/application/warc/25-add-content-size.wasm recipes/application/warc/30-add-sitemap-xml.wasm recipes/application/warc/35-add-search-index.wasm recipes/application/warc/40-add-wasm-anchor-type.wasm recipes/application/warc/45-add-components-atom.wasm recipes/application/warc/50-add-content-security-policy.wasm: ZIG_WASM_FLAGS += -mcpu=generic+simd128
 image/gif/gifsicle-optimize.wasm: ZIG_WASM_MAX_MEMORY = 167772160
 image/bmp/bmp-rgb-metrics.wasm: ZIG_WASM_MAX_MEMORY = 142606336
 multipart/form-data/form-data-to-tar.wasm: ZIG_WASM_MAX_MEMORY = 142606336
@@ -1667,6 +1669,7 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/warc-text-uri-list-to-redirect.mjs
 	node --test test/warc-check-broken-links.mjs
 	node --test test/warc-check-csp.mjs
+	node --test test/warc-to-render-yaml.mjs
 	node --test test/qip-wasm-checks.mjs
 	node --test test/trace-with.mjs
 	node --test test/qip-wasm-policy.mjs
@@ -2075,8 +2078,15 @@ wasm-safety-report: qip components
 
 # SITE_HTML_VALIDATORS := text/html/html-unique-id-validator.wasm text/html/html-id-reference-validator.wasm text/html/html-accessible-name-unique-validator.wasm
 
+# render.yaml's headers and routes are derived from the site WARC, so Render
+# serves the same CSP and redirects that the site recipes produce.
+# It writes site-static.render.yaml; `-o` keeps qip from adding a final newline.
+RENDER_YAML_FROM_WARC = $(QIP_BIN) run -i site-static.warc application/warc/warc-to-render-yaml.wasm -o site-static.render-routes.yaml && cat deploy/render-service.yaml site-static.render-routes.yaml > site-static.render.yaml
+
 site-static: qip # $(SITE_HTML_VALIDATORS)
-	$(QIP_BIN) router warc -C ./site --host https://qip.dev --view-source | $(QIP_BIN) run application/warc/warc-check-broken-links.wasm application/warc/warc-check-broken-module-imports.wasm application/warc/warc-to-static-tar-no-trailing-slash.wasm > site-static.tar && mkdir -p site-static && tar -xvf site-static.tar -C site-static
+	$(QIP_BIN) router warc -C ./site --host https://qip.dev --view-source > site-static.warc
+	$(QIP_BIN) run -i site-static.warc application/warc/warc-check-broken-links.wasm application/warc/warc-check-broken-module-imports.wasm application/warc/warc-check-csp.wasm application/warc/warc-to-static-tar-no-trailing-slash.wasm > site-static.tar && mkdir -p site-static && tar -xvf site-static.tar -C site-static
+	@$(RENDER_YAML_FROM_WARC) && cmp -s site-static.render.yaml render.yaml || { echo "render.yaml does not match the site's headers and redirects; run make render-yaml" >&2; exit 1; }
 	@failed=0; \
 	html_entries="$$(tar -tf site-static.tar | LC_ALL=C sort | awk '/\.html$$/')"; \
 	for validator in $(SITE_HTML_VALIDATORS); do \
@@ -2092,6 +2102,10 @@ site-static: qip # $(SITE_HTML_VALIDATORS)
 		failed=$$((failed + validator_failed)); \
 	done; \
 	test "$$failed" -eq 0
+
+render-yaml: qip
+	$(QIP_BIN) router warc -C ./site --host https://qip.dev --view-source > site-static.warc
+	$(RENDER_YAML_FROM_WARC) && mv site-static.render.yaml render.yaml
 
 site-checks: site-static
 	$(QIP_BIN) router get -C site / | $(QIP_BIN) run text/html/html-wcag-contrast-aa.wasm

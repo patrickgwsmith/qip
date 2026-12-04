@@ -1,0 +1,24 @@
+# Render Blueprint for https://qip.dev.
+#
+# GENERATED FILE: edit deploy/render-service.yaml and run `make render-yaml`.
+# The headers and routes below come from the site WARC via
+# application/warc/warc-to-render-yaml.wasm:
+# - headers: response headers stamped by the site recipes, such as the
+#   Content-Security-Policy from
+#   recipes/application/warc/50-add-content-security-policy.zig.
+# - routes: one redirect per 3xx response, such as those made by
+#   application/warc/warc-text-uri-list-to-redirect.wasm. Render ignores the
+#   exported _redirects file and always answers these routes with 301.
+# `make site-static` fails if this file no longer matches the site.
+#
+# Render reads this file from the repo root (Blueprints > New Blueprint Instance,
+# or link the existing qip-site static site to it). Settings not listed here,
+# such as custom domains, are left as configured in the dashboard.
+services:
+  - type: web
+    name: qip-site
+    runtime: static
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: make -j site-static
+    staticPublishPath: ./site-static
