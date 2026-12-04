@@ -12,8 +12,8 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use wasmparser::{Validator, WasmFeatures};
 
-const INPUT_CAP: usize = 8 * 1024 * 1024;
-const HEAP_CAP: usize = 64 * 1024 * 1024;
+const INPUT_CAP: usize = 80 * 1024 * 1024;
+const HEAP_CAP: usize = 128 * 1024 * 1024;
 const INPUT_CONTENT_TYPE: &[u8] = b"application/wasm";
 const OUTPUT_CONTENT_TYPE: &[u8] = b"application/wasm";
 
@@ -26,14 +26,26 @@ unsafe impl Sync for HeapStorage {}
 
 static HEAP: HeapStorage = HeapStorage(UnsafeCell::new([0; HEAP_CAP]));
 
-struct BumpAllocator(UnsafeCell<usize>);
+/// Bump allocator over the static arena. Only the most recent allocation can
+/// be resized or freed in place, which covers `Vec` growth and short-lived
+/// scratch buffers. Everything else is released by `reset` after each render.
+struct BumpAllocator(UnsafeCell<BumpState>);
+
+struct BumpState {
+    next: usize,
+    last: usize,
+}
 
 unsafe impl Sync for BumpAllocator {}
 
+fn heap_base() -> usize {
+    HEAP.0.get().cast::<u8>() as usize
+}
+
 unsafe impl GlobalAlloc for BumpAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let next = unsafe { &mut *self.0.get() };
-        let start = match next.checked_add(layout.align() - 1) {
+        let state = unsafe { &mut *self.0.get() };
+        let start = match state.next.checked_add(layout.align() - 1) {
             Some(value) => value & !(layout.align() - 1),
             None => return core::ptr::null_mut(),
         };
@@ -41,21 +53,47 @@ unsafe impl GlobalAlloc for BumpAllocator {
             Some(value) if value <= HEAP_CAP => value,
             _ => return core::ptr::null_mut(),
         };
-        *next = end;
-        unsafe { (*HEAP.0.get()).as_mut_ptr().add(start) }
+        state.last = start;
+        state.next = end;
+        (heap_base() + start) as *mut u8
     }
 
-    unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
+    unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
+        let state = unsafe { &mut *self.0.get() };
+        if ptr as usize - heap_base() == state.last {
+            state.next = state.last;
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let state = unsafe { &mut *self.0.get() };
+        let offset = ptr as usize - heap_base();
+        if offset == state.last {
+            return match offset.checked_add(new_size) {
+                Some(end) if end <= HEAP_CAP => {
+                    state.next = end;
+                    ptr
+                }
+                _ => core::ptr::null_mut(),
+            };
+        }
+        let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+        let new_ptr = unsafe { self.alloc(new_layout) };
+        if !new_ptr.is_null() {
+            unsafe { core::ptr::copy_nonoverlapping(ptr, new_ptr, layout.size().min(new_size)) };
+        }
+        new_ptr
+    }
 }
 
 impl BumpAllocator {
     unsafe fn reset(&self) {
-        unsafe { *self.0.get() = 0 };
+        unsafe { *self.0.get() = BumpState { next: 0, last: 0 } };
     }
 }
 
 #[global_allocator]
-static ALLOCATOR: BumpAllocator = BumpAllocator(UnsafeCell::new(0));
+static ALLOCATOR: BumpAllocator = BumpAllocator(UnsafeCell::new(BumpState { next: 0, last: 0 }));
 
 static mut INPUT: [u8; INPUT_CAP] = [0; INPUT_CAP];
 

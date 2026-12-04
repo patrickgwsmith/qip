@@ -33,7 +33,6 @@ const [bakerBytes, coreValidatorBytes, calculatorWasm, snakeWasm, gifPlayerWasm,
 const [epubReaderWasm, smallEpub] = await Promise.all(["tui/epub-reader.wasm", "test/fixtures/tui/epub-reader.epub"].map((path) => readFile(path)));
 
 const coreValidator = new ContentComponentHost(coreValidatorBytes, { label: "wasm-validate-core-2.0.wasm" });
-const coreValidatorCap = instantiate(coreValidatorBytes).input_bytes_cap();
 
 function instantiate(bytes) {
   return new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
@@ -58,6 +57,13 @@ function multipart(parts, selectedBoundary = boundary) {
 
 const baker = instantiate(bakerBytes);
 
+// The validator must accept every bake the baker can emit, up to its full
+// output capacity (a large book baked into epub-reader is about 20 MiB).
+assert.ok(
+  instantiate(coreValidatorBytes).input_bytes_cap() >= baker.output_bytes_cap(),
+  "wasm-validate-core-2.0.wasm input capacity must cover the baker's output capacity",
+);
+
 // Returns the baked module bytes, or null when the baker rejects the request.
 function bake(parts, { budget, exports = baker } = {}) {
   const body = multipart(parts);
@@ -75,13 +81,7 @@ function bake(parts, { budget, exports = baker } = {}) {
 function bakeValid(parts, options) {
   const baked = bake(parts, options);
   assert.notEqual(baked, null, "baker rejected a valid request");
-  // wasm-validate-core-2.0.wasm takes at most 8 MiB; larger bakes (a book baked
-  // into epub-reader) are checked by the engine's validator instead.
-  if (baked.length <= coreValidatorCap) {
-    assert.equal(coreValidator.run(baked).status, "accepted", "baked module must pass wasm-validate-core-2.0.wasm");
-  } else {
-    assert.ok(WebAssembly.validate(baked), "baked module must validate");
-  }
+  assert.equal(coreValidator.run(baked).status, "accepted", "baked module must pass wasm-validate-core-2.0.wasm");
   return baked;
 }
 

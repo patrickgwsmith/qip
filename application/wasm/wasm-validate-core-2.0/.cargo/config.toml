@@ -1,5 +1,4 @@
 [target.wasm32-unknown-unknown]
 rustflags = [
-  "-C", "link-arg=--max-memory=83886080",
+  "-C", "link-arg=--max-memory=226492416",
 ]
-

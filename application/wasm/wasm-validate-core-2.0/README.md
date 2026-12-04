@@ -17,9 +17,20 @@ rustup target add wasm32-unknown-unknown
 make application/wasm/wasm-validate-core-2.0.wasm
 ```
 
-The component has an 8 MiB input buffer and a 64 MiB fixed allocator arena.
-It does not import host functions and does not use `memory.grow`. If the arena
-is exhausted, the render call traps and the host must discard that instance.
+The component has an 80 MiB input buffer and a 128 MiB fixed allocator arena,
+for 209 MiB of linear memory. The input buffer holds any module baked by
+`qip-events-to-wasm.wasm`, whose output is capped at 69 MiB. It does not import
+host functions and does not use `memory.grow`.
+
+The arena is a bump allocator that is cleared after every render. Only the most
+recent allocation can grow, shrink or be freed in place, which covers `Vec`
+growth during validation. Typical modules use well under 1 MiB of arena; for
+example, a 7 MiB Rust AVIF decoder uses 0.26 MiB. The arena use depends on the
+module's shape rather than its size. Deeply nested blocks use about as much
+arena as their byte size, and the maximum of 1,000,000 functions uses about
+52 MiB. A type section of hundreds of thousands of distinct many-parameter
+function types can exceed the arena. If the arena is exhausted, the render call
+traps and the host must discard that instance.
 
 The acceptance test uses the official `wg-2.0` specification tests at commit
 `fffc6e12fa454e475455a7b58d3b5dc343980c10`.
