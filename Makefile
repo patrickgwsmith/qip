@@ -1,4 +1,4 @@
-.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static render-yaml site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
+.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-static-node render-yaml site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
 
 default: qip compliance components recipes
 
@@ -2088,11 +2088,20 @@ wasm-safety-report: qip components
 # render.yaml's headers and routes are derived from the site WARC, so Render
 # serves the same CSP and redirects that the site recipes produce.
 # It writes site-static.render.yaml; `-o` keeps qip from adding a final newline.
-RENDER_YAML_FROM_WARC = $(QIP_BIN) run -i site-static.warc application/warc/warc-to-render-yaml.wasm -o site-static.render-routes.yaml && cat deploy/render-service.yaml site-static.render-routes.yaml > site-static.render.yaml
+# The site build runs on the Go qip CLI by default. `make site-static-node`
+# runs the same steps on the Node qip-router and qipdo instead, with no Go
+# toolchain needed, and produces byte-for-byte the same WARC and tar.
+SITE_STATIC_DEPS ?= qip
+QIP_ROUTER ?= $(QIP_BIN) router
+QIP_DO ?= $(QIP_BIN) run
+QIP_ROUTER_NODE = node npm/qip-router/qip-router.mjs
+QIP_DO_NODE = node npm/qipdo/qipdo.mjs
 
-site-static: qip # $(SITE_HTML_VALIDATORS)
-	$(QIP_BIN) router warc -C ./site --host https://qip.dev --view-source > site-static.warc
-	$(QIP_BIN) run -i site-static.warc application/warc/warc-check-broken-links.wasm application/warc/warc-check-broken-module-imports.wasm application/warc/warc-check-csp.wasm application/warc/warc-to-static-tar-no-trailing-slash.wasm > site-static.tar && mkdir -p site-static && tar -xvf site-static.tar -C site-static
+RENDER_YAML_FROM_WARC = $(QIP_DO) -i site-static.warc application/warc/warc-to-render-yaml.wasm -o site-static.render-routes.yaml && cat deploy/render-service.yaml site-static.render-routes.yaml > site-static.render.yaml
+
+site-static: $(SITE_STATIC_DEPS) # $(SITE_HTML_VALIDATORS)
+	$(QIP_ROUTER) warc -C ./site --view-source > site-static.warc
+	$(QIP_DO) -i site-static.warc application/warc/warc-check-broken-links.wasm application/warc/warc-check-broken-module-imports.wasm application/warc/warc-check-csp.wasm application/warc/warc-to-static-tar-no-trailing-slash.wasm > site-static.tar && mkdir -p site-static && tar -xvf site-static.tar -C site-static
 	@$(RENDER_YAML_FROM_WARC) && cmp -s site-static.render.yaml render.yaml || { echo "render.yaml does not match the site's headers and redirects; run make render-yaml" >&2; exit 1; }
 	@failed=0; \
 	html_entries="$$(tar -tf site-static.tar | LC_ALL=C sort | awk '/\.html$$/')"; \
@@ -2100,7 +2109,7 @@ site-static: qip # $(SITE_HTML_VALIDATORS)
 		validator_failed=0; \
 		for entry in $$html_entries; do \
 			page="site-static/$$entry"; \
-			if ! $(QIP_BIN) run -i "$$page" -- "$$validator" >/dev/null 2>&1; then \
+			if ! $(QIP_DO) -i "$$page" -- "$$validator" >/dev/null 2>&1; then \
 				printf "FAIL %s %s\n" "$${validator##*/}" "$$page"; \
 				validator_failed=$$((validator_failed + 1)); \
 			fi; \
@@ -2110,9 +2119,12 @@ site-static: qip # $(SITE_HTML_VALIDATORS)
 	done; \
 	test "$$failed" -eq 0
 
-render-yaml: qip
-	$(QIP_BIN) router warc -C ./site --host https://qip.dev --view-source > site-static.warc
+render-yaml: $(SITE_STATIC_DEPS)
+	$(QIP_ROUTER) warc -C ./site --view-source > site-static.warc
 	$(RENDER_YAML_FROM_WARC) && mv site-static.render.yaml render.yaml
+
+site-static-node:
+	$(MAKE) site-static SITE_STATIC_DEPS= QIP_ROUTER="$(QIP_ROUTER_NODE)" QIP_DO="$(QIP_DO_NODE)"
 
 site-checks: site-static
 	$(QIP_BIN) router get -C site / | $(QIP_BIN) run text/html/html-wcag-contrast-aa.wasm
