@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import zlib from "node:zlib";
 
 import { ContentComponentHost } from "./lib/content-component-host.mjs";
 
@@ -9,7 +10,7 @@ const boundary = "uuid-00000000-0000-0000-0000-000000000000";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-const [bakerBytes, coreValidatorBytes, calculatorWasm, snakeWasm, gifPlayerWasm, klondikeWasm, gradientEditorWasm, renderCountsWasm, tetrisWasm, browserSecurityWasm, calendarWasm, trimWasm] =
+const [bakerBytes, coreValidatorBytes, calculatorWasm, snakeWasm, gifPlayerWasm, klondikeWasm, gradientEditorWasm, renderCountsWasm, tetrisWasm, browserSecurityWasm, calendarWasm, trimWasm, moonPhasesWasm, svgPathEditorWasm, sqliteExplorerTuiWasm, logoSvg, countriesSqlite] =
   await Promise.all([
     bakerPath,
     "application/wasm/wasm-validate-core-2.0.wasm",
@@ -23,9 +24,16 @@ const [bakerBytes, coreValidatorBytes, calculatorWasm, snakeWasm, gifPlayerWasm,
     "gui/browser-security.wasm",
     "tui/calendar-gregorian.wasm",
     "text/trim.wasm",
+    "gui/moon-phases.wasm",
+    "gui/svg-path-editor.wasm",
+    "tui/sqlite-explorer.wasm",
+    "qip-logo.svg",
+    "fixtures/sqlite3/countries.sqlite",
   ].map((path) => readFile(path)));
+const [epubReaderWasm, smallEpub] = await Promise.all(["tui/epub-reader.wasm", "test/fixtures/tui/epub-reader.epub"].map((path) => readFile(path)));
 
 const coreValidator = new ContentComponentHost(coreValidatorBytes, { label: "wasm-validate-core-2.0.wasm" });
+const coreValidatorCap = instantiate(coreValidatorBytes).input_bytes_cap();
 
 function instantiate(bytes) {
   return new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
@@ -67,7 +75,13 @@ function bake(parts, { budget, exports = baker } = {}) {
 function bakeValid(parts, options) {
   const baked = bake(parts, options);
   assert.notEqual(baked, null, "baker rejected a valid request");
-  assert.equal(coreValidator.run(baked).status, "accepted", "baked module must pass wasm-validate-core-2.0.wasm");
+  // wasm-validate-core-2.0.wasm takes at most 8 MiB; larger bakes (a book baked
+  // into epub-reader) are checked by the engine's validator instead.
+  if (baked.length <= coreValidatorCap) {
+    assert.equal(coreValidator.run(baked).status, "accepted", "baked module must pass wasm-validate-core-2.0.wasm");
+  } else {
+    assert.ok(WebAssembly.validate(baked), "baked module must validate");
+  }
   return baked;
 }
 
@@ -335,7 +349,7 @@ test("initialization alone can be baked, with no clock shift", () => {
   assert.deepEqual(exportNames(baked), exportNames(snakeWasm));
 });
 
-test("gif-player: the input part is baked in and the input exports are removed", () => {
+test("gif-player: the input part is baked in and the baked module takes no input", () => {
   const gif = Uint8Array.from([
     0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x80, 0, 0,
     0, 0, 0, 255, 0, 0,
@@ -347,13 +361,104 @@ test("gif-player: the input part is baked in and the input exports are removed",
     0x3b,
   ]);
   const { bakedBytes } = assertBakeMatchesReplay(gifPlayerWasm, [{ t: 10n }, { t: 35n }], { input: gif });
-  const inputExports = ["input_ptr", "input_bytes_cap", "input_content_type_ptr", "input_content_type_size"];
-  assert.deepEqual(exportNames(bakedBytes), exportNames(gifPlayerWasm).filter((entry) => !inputExports.includes(entry)));
+  // The input is closed the way a component without input declares it:
+  // input_ptr stays, the capacity is 0, and there is no input content type.
+  const removed = ["input_content_type_ptr", "input_content_type_size"];
+  assert.deepEqual(exportNames(bakedBytes), exportNames(gifPlayerWasm).filter((entry) => !removed.includes(entry)));
+  const baked = instantiate(bakedBytes);
+  const original = instantiate(gifPlayerWasm);
+  assert.equal(baked.input_bytes_cap(), 0);
+  assert.equal(baked.input_ptr(), original.input_ptr());
+  assert.equal(original.input_bytes_cap(), 4 * 1024 * 1024);
 
   // A malformed GIF is rejected by the component, so the bake is rejected.
   assert.equal(bake([["component", gifPlayerWasm], ["input", "not a gif"]]), null);
   // Input for a component that takes none is rejected.
   assert.equal(bake([["component", snakeWasm], ["input", "x"]]), null);
+});
+
+test("input: UTF-8 and binary inputs are baked in and checked against the component's contract", () => {
+  const cases = [
+    // [component, input, capacity export, updates]
+    [moonPhasesWasm, encoder.encode("2026-12-04"), "input_utf8_cap", [{ t: 30n }, { t: 400n, events: [["pointer", 1, 60, 60]] }]],
+    [svgPathEditorWasm, logoSvg, "input_utf8_cap", [{ t: 30n, events: [["pointer", 1, 60, 60]] }, { t: 45n, events: [["pointer", 0, 60, 60]] }]],
+    [sqliteExplorerTuiWasm, countriesSqlite, "input_bytes_cap", [{ t: 30n, events: [["key", 0xff54, 1]] }, { t: 31n, events: [["key", 0xff54, 0]] }]],
+  ];
+  for (const [component, input, capName, updates] of cases) {
+    const { bakedBytes, baked } = assertBakeMatchesReplay(component, updates, { input });
+    assert.ok(instantiate(component)[capName]() > 0);
+    assert.equal(baked[capName](), 0);
+    assert.ok(!exportNames(bakedBytes).includes("input_content_type_ptr"));
+    // Baking the input alone, with no events, works too.
+    assertBakeMatchesReplay(component, [], { input });
+  }
+
+  const moonCap = instantiate(moonPhasesWasm).input_utf8_cap();
+  const rejected = {
+    "input above the component's capacity": [["component", moonPhasesWasm], ["input", "2".repeat(moonCap + 1)]],
+    "input that is not UTF-8 for input_utf8_cap": [["component", moonPhasesWasm], ["input", Buffer.from([0x32, 0xff])]],
+    "two input parts": [["component", moonPhasesWasm], ["input", "2026-12-04"], ["input", "2026-12-05"]],
+    "input the component rejects": [["component", svgPathEditorWasm], ["input", "not svg"]],
+  };
+  for (const [label, parts] of Object.entries(rejected)) assert.equal(bake(parts), null, label);
+  assert.notEqual(bake([["component", moonPhasesWasm], ["input", "2".repeat(moonCap)]]), null, "input at capacity");
+});
+
+// Appends a stored entry of `size` noise bytes after the existing entries of a
+// zip, keeping their offsets (and `mimetype` first) unchanged.
+function padZip(zip, size) {
+  const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const cdSize = zip.readUInt32LE(eocd + 12);
+  const cdOffset = zip.readUInt32LE(eocd + 16);
+  const name = Buffer.from("OEBPS/padding.bin");
+  const data = Buffer.alloc(size);
+  let x = 0x9e3779b9;
+  for (let i = 0; i < size; i++) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    data[i] = x & 0xff;
+  }
+  const crc = zlib.crc32(data);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(size, 18);
+  local.writeUInt32LE(size, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(size, 20);
+  central.writeUInt32LE(size, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt32LE(cdOffset, 42);
+  const end = Buffer.from(zip.subarray(eocd));
+  end.writeUInt16LE(end.readUInt16LE(8) + 1, 8);
+  end.writeUInt16LE(end.readUInt16LE(10) + 1, 10);
+  end.writeUInt32LE(cdSize + central.length + name.length, 12);
+  end.writeUInt32LE(cdOffset + local.length + name.length + size, 16);
+  return Buffer.concat([zip.subarray(0, cdOffset), local, name, data, zip.subarray(cdOffset, cdOffset + cdSize), central, name, end]);
+}
+
+test("epub-reader: a 20 MiB book, above the old 8 MiB input limit, bakes in", () => {
+  const book = padZip(smallEpub, 20 * 1024 * 1024);
+  const original = instantiate(epubReaderWasm);
+  assert.equal(original.input_bytes_cap(), 24 * 1024 * 1024);
+  assert.ok(book.length > 8 * 1024 * 1024 && book.length <= original.input_bytes_cap());
+
+  const { baked } = assertBakeMatchesReplay(epubReaderWasm, [{ t: 30n, events: [["key", 0xff53, 1]] }, { t: 31n, events: [["key", 0xff53, 0]] }], {
+    input: book,
+    uniforms: { columns: 80, lines: 8 },
+    next: [["key", 0xff51, 1]],
+  });
+  assert.equal(baked.input_bytes_cap(), 0);
+  assert.match(decoder.decode(renderBytes(baked)), /Chapter One/);
+
+  // An input at the component's full 24 MiB capacity fits the baker's input buffer.
+  const full = multipart([["component", epubReaderWasm], ["input", Buffer.alloc(original.input_bytes_cap())]]);
+  assert.ok(full.length <= baker.input_bytes_cap());
 });
 
 test("uniforms: uniforms[key] parts apply before initialization, uniform rows inside an update", () => {

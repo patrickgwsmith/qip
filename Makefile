@@ -480,7 +480,7 @@ application/wasm/qip-recipe-to-wasm.wasm: ODIN_WASM_MAX_MEMORY = 33554432
 application/wasm/qip-recipe-to-wasm.wasm: application/wasm/qip-recipe-to-wasm.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -strict-target-features -target-features:simd128,bulk-memory -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
-application/wasm/qip-events-to-wasm.wasm: ODIN_WASM_MAX_MEMORY = 125829120
+application/wasm/qip-events-to-wasm.wasm: ODIN_WASM_MAX_MEMORY = 177274880
 application/wasm/qip-events-to-wasm.wasm: application/wasm/qip-events-to-wasm.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -strict-target-features -target-features:simd128,bulk-memory -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 

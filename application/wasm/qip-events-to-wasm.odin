@@ -4,7 +4,7 @@
 // Input is `multipart/form-data` with these parts:
 // - `component` (required): the QIP component to bake (`<= 4 MiB`, memory
 //   `<= 64 MiB`, no imports, no `memory.grow`).
-// - `input` (optional): Content input for the first render (`<= 8 MiB`).
+// - `input` (optional): Content input for the first render (`<= 24 MiB`).
 // - `uniforms[<key>]` (optional, repeatable): uniforms set in sorted key order
 //   before the first `render(input_size)`.
 // - `events` (optional): the event log as RFC 4180 `text/csv` (`<= 4 MiB`).
@@ -30,15 +30,19 @@
 //   that is strictly before the next logged update.
 //
 // The whole log is validated before any Wasm runs. Replay runs in an embedded
-// Core 2.0 interpreter under `instruction_budget`.
+// Core 2.0 interpreter under `instruction_budget`: the total for
+// initialization and replay, up to 4,294,967,295. One call into the component
+// can use at most 2,147,483,647 of it.
 //
 // Output is `application/wasm`: the same module with
 // - memory as it is after replay, written as active data segments;
 // - globals as they are after replay, written as new initial values;
 // - `begin_update_at` / `finish_update` wrapped so that the host clock starts
 //   again at 1 (the component keeps its own clock);
-// - the input exports removed when the component takes input (a capacity
-//   above 0), because initialization has consumed it. All other exports are
+// - the input closed when the component takes input (a capacity above 0),
+//   because initialization has consumed it: `input_ptr` stays, the capacity
+//   export returns 0 as it does for a component without input, and the
+//   `input_content_type_*` exports are removed. All other exports are
 //   unchanged.
 //
 // Frame buffers that `render(0)` rebuilds are left out of the baked memory,
@@ -53,17 +57,23 @@ import "core:math"
 // Limits & ABI constants
 
 MAX_MODULE_BYTES        :: 4 * 1024 * 1024
-MAX_TARGET_INPUT_BYTES  :: 8 * 1024 * 1024
+// Matches the largest input capacity among the repo's eventful components
+// (tui/epub-reader.wasm).
+MAX_TARGET_INPUT_BYTES  :: 24 * 1024 * 1024
 MAX_EVENTS_BYTES        :: 4 * 1024 * 1024
 MULTIPART_OVERHEAD_CAP  :: 32 * 1024
 INPUT_CAP               :: MAX_MODULE_BYTES + MAX_TARGET_INPUT_BYTES + MAX_EVENTS_BYTES + MULTIPART_OVERHEAD_CAP
-OUTPUT_CAP              :: 32 * 1024 * 1024
 MAX_TARGET_MEMORY_BYTES :: 64 * 1024 * 1024
+// Room for the original module plus every byte of target memory as data
+// segments (segment headers never cost more than the zero gaps they skip), so
+// a bake is never rejected for output size alone.
+OUTPUT_CAP              :: MAX_TARGET_MEMORY_BYTES + MAX_MODULE_BYTES + 1024 * 1024
 WASM_PAGE_BYTES         :: 65536
 MAX_TARGET_MEMORY_PAGES :: MAX_TARGET_MEMORY_BYTES / WASM_PAGE_BYTES
 
 DEFAULT_INSTRUCTION_BUDGET :: 100_000_000
-MAX_INSTRUCTION_BUDGET     :: 1_000_000_000
+MAX_INSTRUCTION_BUDGET     :: max(u32) // total for one bake
+MAX_CALL_BUDGET            :: max(i32) // one call into the component
 MAX_TARGET_UNIFORMS        :: 64
 DATA_SEG_ZERO_GAP          :: 16
 
@@ -519,7 +529,6 @@ failure_modes_per_input_offset :: proc "contextless" () -> u32 {
 uniform_set_instruction_budget :: proc "contextless" (value: u32) -> u32 {
 	v := value
 	if v < 1 { v = 1 }
-	if v > MAX_INSTRUCTION_BUDGET { v = MAX_INSTRUCTION_BUDGET }
 	instruction_budget = v
 	return v
 }
@@ -3709,16 +3718,11 @@ CsvCol :: enum u8 {
 
 CsvHeader :: struct {
 	col_count: u32,
-	cols:      [MAX_CSV_COLS]CsvCol,
 	col_pos:   [MAX_CSV_COLS]i8, // -1 if absent, else column index 0..col_count-1
 }
 
-CsvField :: struct {
-	data: []u8,
-}
-
 CsvRow :: struct {
-	fields:  [MAX_CSV_COLS]CsvField,
+	fields:  [MAX_CSV_COLS][]u8,
 	scratch: [MAX_CSV_COLS][MAX_CSV_FIELD_SCRATCH]u8,
 }
 
@@ -3774,7 +3778,7 @@ read_csv_row :: proc "contextless" (data: []u8, pos_io: ^int, expected_cols: u32
 				}
 			}
 			if !closed { return 0, false, false }
-			row.fields[idx].data = row.scratch[idx][:out_len]
+			row.fields[idx] = row.scratch[idx][:out_len]
 		} else {
 			// Unquoted field
 			start := pos
@@ -3784,7 +3788,7 @@ read_csv_row :: proc "contextless" (data: []u8, pos_io: ^int, expected_cols: u32
 				if c == '"' { return 0, false, false }
 				pos += 1
 			}
-			row.fields[idx].data = data[start:pos]
+			row.fields[idx] = data[start:pos]
 		}
 		idx += 1
 
@@ -3821,7 +3825,7 @@ parse_csv_header :: proc "contextless" (data: []u8, pos_io: ^int, hdr: ^CsvHeade
 	if !ok || !has_row || cnt < 2 { return false }
 
 	for i: u32 = 0; i < cnt; i += 1 {
-		name := row.fields[i].data
+		name := row.fields[i]
 		col: CsvCol
 		if bytes_eql_str(name, "time_ms") { col = .TimeMs }
 		else if bytes_eql_str(name, "type") { col = .Type }
@@ -3836,7 +3840,6 @@ parse_csv_header :: proc "contextless" (data: []u8, pos_io: ^int, hdr: ^CsvHeade
 
 		if hdr.col_pos[u8(col)] >= 0 { return false }
 		hdr.col_pos[u8(col)] = i8(i)
-		hdr.cols[i] = col
 	}
 
 	if hdr.col_pos[u8(CsvCol.TimeMs)] < 0 || hdr.col_pos[u8(CsvCol.Type)] < 0 { return false }
@@ -3847,13 +3850,13 @@ parse_csv_header :: proc "contextless" (data: []u8, pos_io: ^int, hdr: ^CsvHeade
 csv_field :: #force_inline proc "contextless" (hdr: ^CsvHeader, row: ^CsvRow, col: CsvCol) -> ([]u8, bool) {
 	p := hdr.col_pos[u8(col)]
 	if p < 0 { return nil, false }
-	return row.fields[p].data, true
+	return row.fields[p], true
 }
 
 csv_field_empty :: #force_inline proc "contextless" (hdr: ^CsvHeader, row: ^CsvRow, col: CsvCol) -> bool {
 	p := hdr.col_pos[u8(col)]
 	if p < 0 { return true }
-	return len(row.fields[p].data) == 0
+	return len(row.fields[p]) == 0
 }
 
 parse_uniform_value_for_setter :: proc "contextless" (setter_fn: u32, raw_val: []u8) -> (u64, bool) {
@@ -4058,16 +4061,40 @@ find_uniform_setter :: proc "contextless" (key: []u8) -> (u32, bool) {
 	return found, true
 }
 
-apply_initial_uniforms :: proc "contextless" (rem_budget: ^i32) -> bool {
+// Runs one export of the target under the shared budget and charges what it
+// used. The interpreter counts in an i32, so one call gets at most
+// MAX_CALL_BUDGET even when more of the total is left.
+call_target :: proc "contextless" (fn: u32, arg0, arg1, arg2: u64, rem_budget: ^i64) -> bool {
+	if rem_budget^ <= 0 { return false }
+	call_budget := i32(min(rem_budget^, i64(MAX_CALL_BUDGET)))
+	if !run_function(fn, arg0, arg1, arg2, call_budget) { return false }
+	rem_budget^ -= i64(call_budget) - i64(exec_rem_budget)
+	return true
+}
+
+apply_initial_uniforms :: proc "contextless" (rem_budget: ^i64) -> bool {
 	for u: u32 = 0; u < parsed_req.uniform_count; u += 1 {
 		uf := parsed_req.uniforms[u]
 		setter_fn := find_uniform_setter(uf.key) or_return
 		val := parse_uniform_value_for_setter(setter_fn, uf.value) or_return
-		if rem_budget^ <= 0 { return false }
-		if !run_function(setter_fn, val, 0, 0, rem_budget^) { return false }
-		rem_budget^ = exec_rem_budget
+		call_target(setter_fn, val, 0, 0, rem_budget) or_return
 	}
 	return true
+}
+
+// Finishes the update that is open at `now_ms`. Returns the wake the component
+// scheduled, or 0 when it scheduled none.
+finish_target_update :: proc "contextless" (now_ms: i64, rem_budget: ^i64) -> (next_wake_ms: i64, ok: bool) {
+	call_target(exp_finish_update, 0, 0, 0, rem_budget) or_return
+	wake := i64(exec_result)
+	if wake < now_ms { return 0, false } // the component broke its contract
+	return wake > now_ms ? wake : 0, true
+}
+
+// An update with no events, as a host makes for the bootstrap and for wakes.
+run_empty_update :: proc "contextless" (now_ms: i64, rem_budget: ^i64) -> (next_wake_ms: i64, ok: bool) {
+	call_target(exp_begin_update, u64(now_ms), 0, 0, rem_budget) or_return
+	return finish_target_update(now_ms, rem_budget)
 }
 
 replay_events_csv :: #force_no_inline proc "contextless" (
@@ -4075,23 +4102,15 @@ replay_events_csv :: #force_no_inline proc "contextless" (
 	hdr: ^CsvHeader,
 	data_start: int,
 	first_time_ms: i64,
-	rem_budget: ^i32,
+	rem_budget: ^i64,
 ) -> (last_committed_ms: i64, ok: bool) {
 	next_wake_ms: i64 = 0
 
-	// Bootstrap update at t=1 when the first logged event is after t=1,
-	// matching the Time and Events contract so animations schedule wakes.
+	// Bootstrap update at 1 when the log starts later, so that an animation can
+	// schedule its first wake.
 	if first_time_ms > 1 {
-		if rem_budget^ <= 0 { return 0, false }
-		if !run_function(exp_begin_update, 1, 0, 0, rem_budget^) { return 0, false }
-		rem_budget^ = exec_rem_budget
-		if rem_budget^ <= 0 { return 0, false }
-		if !run_function(exp_finish_update, 0, 0, 0, rem_budget^) { return 0, false }
-		rem_budget^ = exec_rem_budget
-		wake := i64(exec_result)
-		if wake < 1 { return 0, false }
+		next_wake_ms = run_empty_update(1, rem_budget) or_return
 		last_committed_ms = 1
-		next_wake_ms = wake > 1 ? wake : 0
 	}
 
 	pos := data_start
@@ -4108,34 +4127,16 @@ replay_events_csv :: #force_no_inline proc "contextless" (
 
 		if !update_open || ev.time_ms != open_time_ms {
 			if update_open {
-				if rem_budget^ <= 0 { return 0, false }
-				if !run_function(exp_finish_update, 0, 0, 0, rem_budget^) { return 0, false }
-				rem_budget^ = exec_rem_budget
-				wake := i64(exec_result)
-				if wake < open_time_ms { return 0, false }
+				next_wake_ms = finish_target_update(open_time_ms, rem_budget) or_return
 				last_committed_ms = open_time_ms
-				next_wake_ms = wake > open_time_ms ? wake : 0
-				update_open = false
 			}
-
-			// Run scheduled wakes strictly before this update's timestamp.
+			// Scheduled wakes that are strictly before this update.
 			for next_wake_ms > 0 && next_wake_ms < ev.time_ms {
-				w := next_wake_ms
-				if rem_budget^ <= 0 { return 0, false }
-				if !run_function(exp_begin_update, u64(w), 0, 0, rem_budget^) { return 0, false }
-				rem_budget^ = exec_rem_budget
-				if rem_budget^ <= 0 { return 0, false }
-				if !run_function(exp_finish_update, 0, 0, 0, rem_budget^) { return 0, false }
-				rem_budget^ = exec_rem_budget
-				wake := i64(exec_result)
-				if wake < w { return 0, false }
-				last_committed_ms = w
-				next_wake_ms = wake > w ? wake : 0
+				wake_ms := next_wake_ms
+				next_wake_ms = run_empty_update(wake_ms, rem_budget) or_return
+				last_committed_ms = wake_ms
 			}
-
-			if rem_budget^ <= 0 { return 0, false }
-			if !run_function(exp_begin_update, u64(ev.time_ms), 0, 0, rem_budget^) { return 0, false }
-			rem_budget^ = exec_rem_budget
+			call_target(exp_begin_update, u64(ev.time_ms), 0, 0, rem_budget) or_return
 			open_time_ms = ev.time_ms
 			update_open = true
 		}
@@ -4143,29 +4144,18 @@ replay_events_csv :: #force_no_inline proc "contextless" (
 		switch ev.kind {
 		case .Update:
 		case .Uniform:
-			if rem_budget^ <= 0 { return 0, false }
-			if !run_function(ev.setter_fn, ev.arg0, 0, 0, rem_budget^) { return 0, false }
-			rem_budget^ = exec_rem_budget
+			call_target(ev.setter_fn, ev.arg0, 0, 0, rem_budget) or_return
 		case .Key:
-			if rem_budget^ <= 0 { return 0, false }
-			if !run_function(exp_key_event, ev.arg0, ev.arg1, 0, rem_budget^) { return 0, false }
-			rem_budget^ = exec_rem_budget
+			call_target(exp_key_event, ev.arg0, ev.arg1, 0, rem_budget) or_return
 		case .Pointer:
-			if rem_budget^ <= 0 { return 0, false }
-			if !run_function(exp_pointer_event, ev.arg0, ev.arg1, ev.arg2, rem_budget^) { return 0, false }
-			rem_budget^ = exec_rem_budget
+			call_target(exp_pointer_event, ev.arg0, ev.arg1, ev.arg2, rem_budget) or_return
 		}
 	}
 
 	if update_open {
-		if rem_budget^ <= 0 { return 0, false }
-		if !run_function(exp_finish_update, 0, 0, 0, rem_budget^) { return 0, false }
-		rem_budget^ = exec_rem_budget
-		wake := i64(exec_result)
-		if wake < open_time_ms { return 0, false }
+		_ = finish_target_update(open_time_ms, rem_budget) or_return
 		last_committed_ms = open_time_ms
 	}
-
 	return last_committed_ms, true
 }
 
@@ -4287,15 +4277,71 @@ emit_raw_section :: proc "contextless" (w: ^Writer, id: u8, span: RawSpan) {
 	w_bytes(w, &mod_data[span.offset], span.length)
 }
 
-is_input_contract_export :: proc "contextless" (name: []u8) -> bool {
-	if bytes_eql_str(name, "input_ptr") ||
-		bytes_eql_str(name, "input_bytes_cap") ||
-		bytes_eql_str(name, "input_utf8_cap") ||
-		bytes_eql_str(name, "input_content_type_ptr") ||
-		bytes_eql_str(name, "input_content_type_size") {
-		return true
+// Functions the baker appends after the component's own, so no existing
+// function index moves.
+MAX_SHIMS      :: 3
+SHIM_BODY_CAP  :: 64
+
+Shim :: struct {
+	type_index: u32,
+	body:       [SHIM_BODY_CAP]u8,
+	body_len:   u32,
+}
+
+BakePlan :: struct {
+	shims:       [MAX_SHIMS]Shim,
+	shim_count:  u32,
+	begin_shim:  u32, // function index, or NO_INDEX
+	finish_shim: u32,
+	cap_shim:    u32,
+}
+
+add_shim :: proc "contextless" (plan: ^BakePlan, type_index: u32) -> (shim: ^Shim, func_index: u32) {
+	shim = &plan.shims[plan.shim_count]
+	shim.type_index = type_index
+	func_index = func_count + plan.shim_count
+	plan.shim_count += 1
+	return
+}
+
+// Decides how the baked module differs from the component, apart from its
+// memory and globals.
+make_bake_plan :: proc "contextless" (close_input: bool, time_offset_ms: i64) -> (plan: BakePlan) {
+	plan.begin_shim = NO_INDEX
+	plan.finish_shim = NO_INDEX
+	plan.cap_shim = NO_INDEX
+	if time_offset_ms > 0 && exp_begin_update != NO_INDEX {
+		shim: ^Shim
+		shim, plan.begin_shim = add_shim(&plan, funcs[exp_begin_update].type_index)
+		shim.body_len = build_begin_shim_body(&shim.body, exp_begin_update, time_offset_ms)
+		shim, plan.finish_shim = add_shim(&plan, funcs[exp_finish_update].type_index)
+		shim.body_len = build_finish_shim_body(&shim.body, exp_finish_update, time_offset_ms)
 	}
-	return false
+	if close_input {
+		cap_fn := exp_input_utf8_cap != NO_INDEX ? exp_input_utf8_cap : exp_input_bytes_cap
+		shim: ^Shim
+		shim, plan.cap_shim = add_shim(&plan, funcs[cap_fn].type_index)
+		// () -> i32: no locals; i32.const 0; end
+		shim.body = {0 = 0x00, 1 = 0x41, 2 = 0x00, 3 = 0x0b}
+		shim.body_len = 4
+	}
+	return
+}
+
+// The function, global, table or memory index that the baked module exports
+// under `name`, or keep == false when the export is removed.
+baked_export_index :: proc "contextless" (plan: ^BakePlan, e: ExportInfo, name: []u8) -> (idx: u32, keep: bool) {
+	idx = e.index
+	if e.kind != 0 { return idx, true }
+	if plan.begin_shim != NO_INDEX {
+		if bytes_eql_str(name, "begin_update_at") { return plan.begin_shim, true }
+		if bytes_eql_str(name, "finish_update") { return plan.finish_shim, true }
+	}
+	if plan.cap_shim != NO_INDEX {
+		if bytes_eql_str(name, "input_utf8_cap") || bytes_eql_str(name, "input_bytes_cap") { return plan.cap_shim, true }
+		if bytes_eql_str(name, "input_content_type_ptr") || bytes_eql_str(name, "input_content_type_size") { return 0, false }
+	}
+	return idx, true
 }
 
 // Finds the next non-zero byte, skipping blocks that were never written.
@@ -4363,8 +4409,8 @@ scan_nonzero_run_end :: proc "contextless" (run_start, limit: u32) -> u32 {
 	return last_nz + 1
 }
 
-build_begin_shim_body :: proc "contextless" (buf: ^[64]u8, orig_begin_idx: u32, offset_ms: i64) -> u32 {
-	w := Writer{data = &buf[0], pos = 0, cap = 64}
+build_begin_shim_body :: proc "contextless" (buf: ^[SHIM_BODY_CAP]u8, orig_begin_idx: u32, offset_ms: i64) -> u32 {
+	w := Writer{data = &buf[0], pos = 0, cap = SHIM_BODY_CAP}
 	w_byte(&w, 0x00) // 0 local decls
 	// if (now_ms <= 0) trap
 	w_byte(&w, 0x20); w_byte(&w, 0x00) // local.get 0
@@ -4389,8 +4435,8 @@ build_begin_shim_body :: proc "contextless" (buf: ^[64]u8, orig_begin_idx: u32, 
 	return w.pos
 }
 
-build_finish_shim_body :: proc "contextless" (buf: ^[64]u8, orig_finish_idx: u32, offset_ms: i64) -> u32 {
-	w := Writer{data = &buf[0], pos = 0, cap = 64}
+build_finish_shim_body :: proc "contextless" (buf: ^[SHIM_BODY_CAP]u8, orig_finish_idx: u32, offset_ms: i64) -> u32 {
+	w := Writer{data = &buf[0], pos = 0, cap = SHIM_BODY_CAP}
 	w_byte(&w, 0x01); w_byte(&w, 0x01); w_byte(&w, 0x7e) // 1 local of i64
 	// local.tee 0 (call orig_finish_update)
 	w_byte(&w, 0x10); w_uleb32(&w, orig_finish_idx)
@@ -4407,32 +4453,32 @@ build_finish_shim_body :: proc "contextless" (buf: ^[64]u8, orig_finish_idx: u32
 	return w.pos
 }
 
-emit_baked_wasm :: #force_no_inline proc "contextless" (strip_input_exports: bool, time_offset_ms: i64) -> (out_len: u32, ok: bool) {
+emit_baked_wasm :: #force_no_inline proc "contextless" (plan: ^BakePlan) -> (out_len: u32, ok: bool) {
 	w := Writer{data = &output_buf[0], pos = 0, cap = OUTPUT_CAP}
 
 	// Wasm magic & version
 	w_fixed_u64(&w, 0x000000016d736100)
 
-	add_time_shims := time_offset_ms > 0 && exp_begin_update != NO_INDEX && exp_finish_update != NO_INDEX
-
 	// Section 1: Type (verbatim)
 	emit_raw_section(&w, 1, sec_type)
 
 	// Section 3: Function
-	if !add_time_shims {
+	if plan.shim_count == 0 {
 		emit_raw_section(&w, 3, sec_func)
 	} else {
-		new_count := func_count + 2
+		new_count := func_count + plan.shim_count
 		tail_len := (sec_func.offset + sec_func.length) - sec_func_body_offset
-		t_begin := funcs[exp_begin_update].type_index
-		t_finish := funcs[exp_finish_update].type_index
-		payload_len := uleb32_len(new_count) + tail_len + uleb32_len(t_begin) + uleb32_len(t_finish)
+		payload_len := uleb32_len(new_count) + tail_len
+		for i: u32 = 0; i < plan.shim_count; i += 1 {
+			payload_len += uleb32_len(plan.shims[i].type_index)
+		}
 		w_byte(&w, 3)
 		w_uleb32(&w, payload_len)
 		w_uleb32(&w, new_count)
 		w_bytes(&w, &mod_data[sec_func_body_offset], tail_len)
-		w_uleb32(&w, t_begin)
-		w_uleb32(&w, t_finish)
+		for i: u32 = 0; i < plan.shim_count; i += 1 {
+			w_uleb32(&w, plan.shims[i].type_index)
+		}
 	}
 
 	// Section 4: Table (verbatim)
@@ -4491,16 +4537,8 @@ emit_baked_wasm :: #force_no_inline proc "contextless" (strip_input_exports: boo
 		entries_len: u32 = 0
 		for i: u32 = 0; i < export_count; i += 1 {
 			e := exports[i]
-			name := mod_data[e.name_offset:e.name_offset + e.name_length]
-			if strip_input_exports && is_input_contract_export(name) { continue }
-			idx := e.index
-			if add_time_shims && e.kind == 0 {
-				if idx == exp_begin_update && bytes_eql_str(name, "begin_update_at") {
-					idx = func_count
-				} else if idx == exp_finish_update && bytes_eql_str(name, "finish_update") {
-					idx = func_count + 1
-				}
-			}
+			idx, keep := baked_export_index(plan, e, mod_data[e.name_offset:e.name_offset + e.name_length])
+			if !keep { continue }
 			kept_count += 1
 			entries_len += uleb32_len(e.name_length) + e.name_length + 1 + uleb32_len(idx)
 		}
@@ -4510,16 +4548,8 @@ emit_baked_wasm :: #force_no_inline proc "contextless" (strip_input_exports: boo
 			w_uleb32(&w, kept_count)
 			for i: u32 = 0; i < export_count; i += 1 {
 				e := exports[i]
-				name := mod_data[e.name_offset:e.name_offset + e.name_length]
-				if strip_input_exports && is_input_contract_export(name) { continue }
-				idx := e.index
-				if add_time_shims && e.kind == 0 {
-					if idx == exp_begin_update && bytes_eql_str(name, "begin_update_at") {
-						idx = func_count
-					} else if idx == exp_finish_update && bytes_eql_str(name, "finish_update") {
-						idx = func_count + 1
-					}
-				}
+				idx, keep := baked_export_index(plan, e, mod_data[e.name_offset:e.name_offset + e.name_length])
+				if !keep { continue }
 				w_uleb32(&w, e.name_length)
 				w_bytes(&w, &mod_data[e.name_offset], e.name_length)
 				w_byte(&w, e.kind)
@@ -4559,26 +4589,23 @@ emit_baked_wasm :: #force_no_inline proc "contextless" (strip_input_exports: boo
 	}
 
 	// Section 10: Code
-	if !add_time_shims {
+	if plan.shim_count == 0 {
 		emit_raw_section(&w, 10, sec_code)
 	} else {
-		begin_body: [64]u8
-		finish_body: [64]u8
-		begin_len := build_begin_shim_body(&begin_body, exp_begin_update, time_offset_ms)
-		finish_len := build_finish_shim_body(&finish_body, exp_finish_update, time_offset_ms)
-		new_count := func_count + 2
+		new_count := func_count + plan.shim_count
 		tail_len := (sec_code.offset + sec_code.length) - sec_code_body_offset
-		payload_len := uleb32_len(new_count) + tail_len +
-			uleb32_len(begin_len) + begin_len +
-			uleb32_len(finish_len) + finish_len
+		payload_len := uleb32_len(new_count) + tail_len
+		for i: u32 = 0; i < plan.shim_count; i += 1 {
+			payload_len += uleb32_len(plan.shims[i].body_len) + plan.shims[i].body_len
+		}
 		w_byte(&w, 10)
 		w_uleb32(&w, payload_len)
 		w_uleb32(&w, new_count)
 		w_bytes(&w, &mod_data[sec_code_body_offset], tail_len)
-		w_uleb32(&w, begin_len)
-		w_bytes(&w, &begin_body[0], begin_len)
-		w_uleb32(&w, finish_len)
-		w_bytes(&w, &finish_body[0], finish_len)
+		for i: u32 = 0; i < plan.shim_count; i += 1 {
+			w_uleb32(&w, plan.shims[i].body_len)
+			w_bytes(&w, &plan.shims[i].body[0], plan.shims[i].body_len)
+		}
 	}
 
 	// Section 11: Data (coalesced non-zero runs over dirty pages). Modules with a
@@ -4689,7 +4716,7 @@ zero_trim_ranges :: proc "contextless" () {
 // Returns false when the proof fails (a component that counts renders or
 // draws incrementally). State is then unusable, so the caller replays again
 // with a weaker mode: only the output bytes, then nothing.
-trim_render_scratch :: #force_no_inline proc "contextless" (c: ^TargetContract, budget: i32, mode: TrimMode) -> bool {
+trim_render_scratch :: #force_no_inline proc "contextless" (c: ^TargetContract, budget: u32, mode: TrimMode) -> bool {
 	blocks := mem_pages << (16 - DIRTY_SHIFT)
 	trim_range_count = 0
 
@@ -4702,7 +4729,9 @@ trim_render_scratch :: #force_no_inline proc "contextless" (c: ^TargetContract, 
 	res_a: u64
 	s1_a, s1_b: u64
 	for pass := 0; pass < 2; pass += 1 {
-		if !run_function(exp_render, 0, 0, 0, budget) { return false }
+		// The proof is an optimisation, so each of its renders gets a full budget.
+		rem_budget := i64(budget)
+		if !call_target(exp_render, 0, 0, 0, &rem_budget) { return false }
 		res := exec_result
 		if (res >> 63) != 0 { return false }
 		size := u32(res)
@@ -4783,13 +4812,11 @@ run_request :: #force_no_inline proc "contextless" (budget: u32, trim: TrimMode)
 		mark_dirty_range(c.in_ptr, u32(len(parsed_req.target_input)))
 	}
 
-	rem_budget := i32(budget)
+	rem_budget := i64(budget)
 	if !apply_initial_uniforms(&rem_budget) { return }
 
 	// Step 1: Initialize target via its initial Content render(input_size).
-	if rem_budget <= 0 { return }
-	if !run_function(exp_render, u64(len(parsed_req.target_input)), 0, 0, rem_budget) { return }
-	rem_budget = exec_rem_budget
+	if !call_target(exp_render, u64(len(parsed_req.target_input)), 0, 0, &rem_budget) { return }
 	res := exec_result
 
 	if (res >> 63) != 0 { return }
@@ -4810,16 +4837,16 @@ run_request :: #force_no_inline proc "contextless" (budget: u32, trim: TrimMode)
 	// Step 3: Leave render's frame buffers out of the baked memory when that is
 	// provably invisible to hosts (see trim_render_scratch).
 	if trim != .None {
-		// The proof is an optimisation, so each of its renders gets a full budget.
-		if !trim_render_scratch(&c, i32(budget), trim) {
+		if !trim_render_scratch(&c, budget, trim) {
 			trim_proof_failed = true
 			return
 		}
 	}
 
 	// Step 4: Emit the baked standalone Wasm component.
-	strip_input_exports := c.has_input && c.in_cap > 0
-	baked_len, emit_ok := emit_baked_wasm(strip_input_exports, last_committed_ms)
+	// Initialization consumed the input, so the baked module takes none.
+	plan := make_bake_plan(c.has_input && c.in_cap > 0, last_committed_ms)
+	baked_len, emit_ok := emit_baked_wasm(&plan)
 	if !emit_ok { return }
 
 	return u32(uintptr(&output_buf[0])), baked_len, true
