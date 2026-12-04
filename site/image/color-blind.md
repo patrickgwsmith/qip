@@ -84,7 +84,7 @@ color alone. Images stay in your browser.
       <label><input type="radio" name="cvd-type" value="tritan"> Tritan (blue)</label>
     </fieldset>
     <label>Severity: <output id="cvd-severity-output">100%</output>
-      <input id="cvd-severity" type="range" min="0" max="100" step="10" value="100">
+      <input id="cvd-severity" type="range" min="0" max="100" step="1" value="100">
     </label>
     <button id="cvd-download" type="button" disabled>Download PNG</button>
   </div>
