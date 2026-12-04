@@ -200,7 +200,7 @@ qip-edit source { display: none }
 }
 </style>
 
-<h1>Components that are<br> <em>Quick</em> to make/maintain/run, <em>Isolated</em> from net/disk/deps, <em>Portable</em> to web/server/native.</h1>
+<h1><em>Quick Isolated Portable</em></h1>
 
 QIP components are fast to create with coding agents and fast for users to run.
 
