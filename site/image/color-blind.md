@@ -114,7 +114,6 @@ const simulatedCanvas = document.getElementById("cvd-simulated");
 const simulatedCaption = document.getElementById("cvd-simulated-caption");
 const typeInputs = document.querySelectorAll('input[name="cvd-type"]');
 
-const MAX_EDGE = 1600;
 const converterURL = "/image/bmp/bmp-b8g8r8a8-srgb-to-ktx2-rgba32float.wasm";
 const filters = {
   protan: { url: "/image/ktx2/ktx2-rgba32float-color-blind-protan.wasm", name: "Protan" },
@@ -224,13 +223,12 @@ function ktx2ToImageData(bytes) {
 }
 
 function drawSource(source, width, height) {
-  const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
-  originalCanvas.width = Math.max(1, Math.round(width * scale));
-  originalCanvas.height = Math.max(1, Math.round(height * scale));
+  originalCanvas.width = width;
+  originalCanvas.height = height;
   const context = originalCanvas.getContext("2d", { colorSpace: "srgb" });
-  context.clearRect(0, 0, originalCanvas.width, originalCanvas.height);
-  context.drawImage(source, 0, 0, originalCanvas.width, originalCanvas.height);
-  return { image: context.getImageData(0, 0, originalCanvas.width, originalCanvas.height), scaled: scale < 1 };
+  context.clearRect(0, 0, width, height);
+  context.drawImage(source, 0, 0);
+  return context.getImageData(0, 0, width, height);
 }
 
 function drawSample() {
@@ -256,7 +254,7 @@ function drawSample() {
   return drawSource(canvas, width, height);
 }
 
-async function setSource(image, name, scaled) {
+async function setSource(image, name) {
   const run = ++generation;
   sourceKTX2 = null;
   sourceName = name;
@@ -265,7 +263,7 @@ async function setSource(image, name, scaled) {
     const converter = await instanceFor(converterURL);
     if (run !== generation) return;
     sourceKTX2 = render(converterURL, converter, imageDataToBMP(image));
-    await simulate(scaled ? `Preview reduced to ${image.width}×${image.height}.` : "");
+    await simulate();
   } catch (error) {
     if (run !== generation) return;
     status.textContent = error instanceof Error ? error.message : String(error);
@@ -276,7 +274,7 @@ function selectedType() {
   return [...typeInputs].find((input) => input.checked)?.value ?? "protan";
 }
 
-async function simulate(note = "") {
+async function simulate() {
   if (sourceKTX2 === null) return;
   const run = ++generation;
   const type = selectedType();
@@ -294,7 +292,7 @@ async function simulate(note = "") {
     simulatedCanvas.getContext("2d").putImageData(image, 0, 0);
     simulatedCaption.textContent = `${filter.name}, severity ${Math.round(severity * 100)}%`;
     downloadButton.disabled = false;
-    status.textContent = `${note} Simulated in ${elapsed.toFixed(1)} ms.`.trim();
+    status.textContent = `Simulated in ${elapsed.toFixed(1)} ms.`;
   } catch (error) {
     if (run !== generation) return;
     status.textContent = error instanceof Error ? error.message : String(error);
@@ -306,9 +304,9 @@ fileInput.addEventListener("change", async () => {
   if (!file) return;
   try {
     const bitmap = await createImageBitmap(file);
-    const { image, scaled } = drawSource(bitmap, bitmap.width, bitmap.height);
+    const image = drawSource(bitmap, bitmap.width, bitmap.height);
     bitmap.close();
-    await setSource(image, file.name.replace(/\.[^.]+$/, ""), scaled);
+    await setSource(image, file.name.replace(/\.[^.]+$/, ""));
   } catch (error) {
     status.textContent = `Could not read ${file.name}. Try a JPEG, PNG, or WebP image.`;
   }
@@ -330,8 +328,7 @@ downloadButton.addEventListener("click", () => {
   }, "image/png");
 });
 
-const sample = drawSample();
-setSource(sample.image, "sample", false);
+setSource(drawSample(), "sample");
 </script>
 
 ## Types
@@ -356,8 +353,6 @@ compares these and other methods.
 
 If something is hard to tell apart here, add labels, patterns, or contrast
 rather than relying on hue.
-
-Large images are reduced to 1600 pixels on the longest edge for the preview.
 
 ## CLI
 
