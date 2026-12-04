@@ -2091,18 +2091,26 @@ wasm-safety-report: qip components
 # The site build runs on the Go qip CLI by default. `make site-static-node`
 # runs the same steps on the Node qip-router and qipdo instead, with no Go
 # toolchain needed, and produces byte-for-byte the same WARC and tar.
+# vercel.json is generated from render.yaml by `make render-yaml`, so Vercel
+# serves the same CSP and redirects; its build command is site-static-node.
+# site-static-node skips the render.yaml and vercel.json checks, which only
+# keep the committed files in sync and aren't needed to deploy; run
+# `make site-static` or `make render-yaml` to keep both files in sync.
 SITE_STATIC_DEPS ?= qip
+SITE_STATIC_CHECK_RENDER_YAML ?= 1
 QIP_ROUTER ?= $(QIP_BIN) router
 QIP_DO ?= $(QIP_BIN) run
 QIP_ROUTER_NODE = node npm/qip-router/qip-router.mjs
 QIP_DO_NODE = node npm/qipdo/qipdo.mjs
 
+VERCEL_JSON_FROM_RENDER_YAML = node tools/render-yaml-to-vercel-json.mjs
 RENDER_YAML_FROM_WARC = $(QIP_DO) -i site-static.warc application/warc/warc-to-render-yaml.wasm -o site-static.render-routes.yaml && cat deploy/render-service.yaml site-static.render-routes.yaml > site-static.render.yaml
 
 site-static: $(SITE_STATIC_DEPS) # $(SITE_HTML_VALIDATORS)
 	$(QIP_ROUTER) warc -C ./site --view-source > site-static.warc
 	$(QIP_DO) -i site-static.warc application/warc/warc-check-broken-links.wasm application/warc/warc-check-broken-module-imports.wasm application/warc/warc-check-csp.wasm application/warc/warc-to-static-tar-no-trailing-slash.wasm > site-static.tar && mkdir -p site-static && tar -xvf site-static.tar -C site-static
-	@$(RENDER_YAML_FROM_WARC) && cmp -s site-static.render.yaml render.yaml || { echo "render.yaml does not match the site's headers and redirects; run make render-yaml" >&2; exit 1; }
+	$(if $(SITE_STATIC_CHECK_RENDER_YAML),@$(RENDER_YAML_FROM_WARC) && cmp -s site-static.render.yaml render.yaml || { echo "render.yaml does not match the site's headers and redirects; run make render-yaml" >&2; exit 1; })
+	$(if $(SITE_STATIC_CHECK_RENDER_YAML),@$(VERCEL_JSON_FROM_RENDER_YAML) render.yaml > site-static.vercel.json && cmp -s site-static.vercel.json vercel.json || { echo "vercel.json does not match render.yaml; run make render-yaml" >&2; exit 1; })
 	@failed=0; \
 	html_entries="$$(tar -tf site-static.tar | LC_ALL=C sort | awk '/\.html$$/')"; \
 	for validator in $(SITE_HTML_VALIDATORS); do \
@@ -2122,9 +2130,10 @@ site-static: $(SITE_STATIC_DEPS) # $(SITE_HTML_VALIDATORS)
 render-yaml: $(SITE_STATIC_DEPS)
 	$(QIP_ROUTER) warc -C ./site --view-source > site-static.warc
 	$(RENDER_YAML_FROM_WARC) && mv site-static.render.yaml render.yaml
+	$(VERCEL_JSON_FROM_RENDER_YAML) render.yaml > site-static.vercel.json && mv site-static.vercel.json vercel.json
 
 site-static-node:
-	$(MAKE) site-static SITE_STATIC_DEPS= QIP_ROUTER="$(QIP_ROUTER_NODE)" QIP_DO="$(QIP_DO_NODE)"
+	$(MAKE) site-static SITE_STATIC_DEPS= SITE_STATIC_CHECK_RENDER_YAML= QIP_ROUTER="$(QIP_ROUTER_NODE)" QIP_DO="$(QIP_DO_NODE)"
 
 site-checks: site-static
 	$(QIP_BIN) router get -C site / | $(QIP_BIN) run text/html/html-wcag-contrast-aa.wasm

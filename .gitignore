@@ -41,6 +41,7 @@ site-static.tar
 site-static.warc
 site-static.render.yaml
 site-static.render-routes.yaml
+site-static.vercel.json
 site-static/
 
 .zig-global-cache-local/

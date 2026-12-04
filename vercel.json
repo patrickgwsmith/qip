@@ -1,0 +1,872 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "make site-static-node",
+  "outputDirectory": "site-static",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.usefathom.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.usefathom.com; media-src 'self' blob:; connect-src 'self' data: blob: https://cdn.usefathom.com https://cloudflare-dns.com https://dns.google; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/docs/adopting-qip",
+      "destination": "/docs/adopting-qip-in-react",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/adopting-qip.uri",
+      "destination": "/docs/adopting-qip-in-react",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/content",
+      "destination": "/docs/router-spec#file-paths",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/content.uri",
+      "destination": "/docs/router-spec#file-paths",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/esm-integration",
+      "destination": "/docs/running-in-javascript",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/esm-integration.uri",
+      "destination": "/docs/running-in-javascript",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/events",
+      "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/events.uri",
+      "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/interactive",
+      "destination": "/docs/gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/interactive-component",
+      "destination": "/docs/gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/interactive-component.uri",
+      "destination": "/docs/gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/interactive.uri",
+      "destination": "/docs/gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/module-contract",
+      "destination": "/docs/component-contract",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/module-contract.uri",
+      "destination": "/docs/component-contract",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-autolink-https-with-qipdb",
+      "destination": "/component-debugger/optimizing-autolink-https",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-autolink-https-with-qipdb.uri",
+      "destination": "/component-debugger/optimizing-autolink-https",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-html-escape-with-qipdb",
+      "destination": "/component-debugger/optimizing-html-escape",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-html-escape-with-qipdb.uri",
+      "destination": "/component-debugger/optimizing-html-escape",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-html-link-extractor-with-qipdb",
+      "destination": "/component-debugger/optimizing-html-link-extractor",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-html-link-extractor-with-qipdb.uri",
+      "destination": "/component-debugger/optimizing-html-link-extractor",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-rgb-to-hex-with-qipdb",
+      "destination": "/component-debugger/optimizing-rgb-to-hex",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-rgb-to-hex-with-qipdb.uri",
+      "destination": "/component-debugger/optimizing-rgb-to-hex",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-cli",
+      "destination": "/docs/cli",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-cli.uri",
+      "destination": "/docs/cli",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-c",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-c.uri",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-swift",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-swift.uri",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-zig",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-component-to-zig.uri",
+      "destination": "/docs/qip-component-to-native",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-preview",
+      "destination": "/docs/qip-elements",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-preview.uri",
+      "destination": "/docs/qip-elements",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/routing-recipes",
+      "destination": "/docs/router-spec",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/routing-recipes.uri",
+      "destination": "/docs/router-spec",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/running-in-react",
+      "destination": "/docs/adopting-qip-in-react",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/running-in-react.uri",
+      "destination": "/docs/adopting-qip-in-react",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/security-model",
+      "destination": "/docs/architecture-boundaries",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/security-model.uri",
+      "destination": "/docs/architecture-boundaries",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/terminal-interactive-components",
+      "destination": "/docs/tui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/terminal-interactive-components.uri",
+      "destination": "/docs/tui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/testing-interactive-components",
+      "destination": "/docs/testing-gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/testing-interactive-components.uri",
+      "destination": "/docs/testing-gui-components",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/timed-and-eventful-components",
+      "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/timed-and-eventful-components.uri",
+      "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/favicon",
+      "destination": "/image/favicon",
+      "statusCode": 301
+    },
+    {
+      "source": "/favicon.uri",
+      "destination": "/image/favicon",
+      "statusCode": 301
+    },
+    {
+      "source": "/how-it-works",
+      "destination": "/docs/how-it-works",
+      "statusCode": 301
+    },
+    {
+      "source": "/how-it-works.uri",
+      "destination": "/docs/how-it-works",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-color-palette",
+      "destination": "/image/color-palette",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-color-palette.uri",
+      "destination": "/image/color-palette",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-compress",
+      "destination": "/image/compress",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-compress.uri",
+      "destination": "/image/compress",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-resize",
+      "destination": "/image/resize",
+      "statusCode": 301
+    },
+    {
+      "source": "/image-resize.uri",
+      "destination": "/image/resize",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/aces-up.wasm",
+      "destination": "/gui/aces-up.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/aces-up.wasm.uri",
+      "destination": "/gui/aces-up.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/browser-security.wasm",
+      "destination": "/gui/browser-security.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/browser-security.wasm.uri",
+      "destination": "/gui/browser-security.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/calculator.wasm",
+      "destination": "/gui/calculator.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/calculator.wasm.uri",
+      "destination": "/gui/calculator.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/calendar-gregorian.wasm",
+      "destination": "/tui/calendar-gregorian.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/calendar-gregorian.wasm.uri",
+      "destination": "/tui/calendar-gregorian.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/chronograph.wasm",
+      "destination": "/gui/chronograph.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/chronograph.wasm.uri",
+      "destination": "/gui/chronograph.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/colosseum.wasm",
+      "destination": "/gui/colosseum.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/colosseum.wasm.uri",
+      "destination": "/gui/colosseum.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/cover-flow.wasm",
+      "destination": "/gui/cover-flow.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/cover-flow.wasm.uri",
+      "destination": "/gui/cover-flow.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/dock-magnification.wasm",
+      "destination": "/gui/dock-magnification.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/dock-magnification.wasm.uri",
+      "destination": "/gui/dock-magnification.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/formula-1-map.wasm",
+      "destination": "/gui/formula-1-map.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/formula-1-map.wasm.uri",
+      "destination": "/gui/formula-1-map.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/gameboy-camera.wasm",
+      "destination": "/gui/gameboy-camera.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/gameboy-camera.wasm.uri",
+      "destination": "/gui/gameboy-camera.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/gif-player.wasm",
+      "destination": "/gui/gif-player.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/gif-player.wasm.uri",
+      "destination": "/gui/gif-player.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/god-rays-optimized.wasm",
+      "destination": "/gui/god-rays-optimized.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/god-rays-optimized.wasm.uri",
+      "destination": "/gui/god-rays-optimized.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/god-rays.wasm",
+      "destination": "/gui/god-rays.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/god-rays.wasm.uri",
+      "destination": "/gui/god-rays.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/graph-calculator.wasm",
+      "destination": "/gui/graph-calculator.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/graph-calculator.wasm.uri",
+      "destination": "/gui/graph-calculator.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/highway-chase.wasm",
+      "destination": "/gui/highway-chase.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/highway-chase.wasm.uri",
+      "destination": "/gui/highway-chase.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/hovercraftsman.wasm",
+      "destination": "/gui/hovercraftsman.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/hovercraftsman.wasm.uri",
+      "destination": "/gui/hovercraftsman.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/ieee-754-floats.wasm",
+      "destination": "/gui/ieee-754-floats.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/ieee-754-floats.wasm.uri",
+      "destination": "/gui/ieee-754-floats.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/layout-systems.wasm",
+      "destination": "/gui/layout-systems.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/layout-systems.wasm.uri",
+      "destination": "/gui/layout-systems.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/liars-dice.wasm",
+      "destination": "/gui/liars-dice.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/liars-dice.wasm.uri",
+      "destination": "/gui/liars-dice.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macintosh-1bit.wasm",
+      "destination": "/gui/macintosh-1bit.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macintosh-1bit.wasm.uri",
+      "destination": "/gui/macintosh-1bit.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macos9-desktop.wasm",
+      "destination": "/gui/macos9-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macos9-desktop.wasm.uri",
+      "destination": "/gui/macos9-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macosx-leopard-desktop.wasm",
+      "destination": "/gui/macosx-leopard-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/macosx-leopard-desktop.wasm.uri",
+      "destination": "/gui/macosx-leopard-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/mandelbrot.wasm",
+      "destination": "/gui/mandelbrot.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/mandelbrot.wasm.uri",
+      "destination": "/gui/mandelbrot.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/moon-phases.wasm",
+      "destination": "/gui/moon-phases.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/moon-phases.wasm.uri",
+      "destination": "/gui/moon-phases.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/openai-anthropic-arr.wasm",
+      "destination": "/gui/openai-anthropic-arr.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/openai-anthropic-arr.wasm.uri",
+      "destination": "/gui/openai-anthropic-arr.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/org_planner.wasm",
+      "destination": "/gui/org_planner.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/org_planner.wasm.uri",
+      "destination": "/gui/org_planner.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/page-load-waterfall.wasm",
+      "destination": "/gui/page-load-waterfall.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/page-load-waterfall.wasm.uri",
+      "destination": "/gui/page-load-waterfall.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/paint.wasm",
+      "destination": "/gui/paint.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/paint.wasm.uri",
+      "destination": "/gui/paint.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/peon-gold.wasm",
+      "destination": "/gui/peon-gold.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/peon-gold.wasm.uri",
+      "destination": "/gui/peon-gold.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/perlin-noise.wasm",
+      "destination": "/gui/perlin-noise.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/perlin-noise.wasm.uri",
+      "destination": "/gui/perlin-noise.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/photo-light-table.wasm",
+      "destination": "/gui/photo-light-table.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/photo-light-table.wasm.uri",
+      "destination": "/gui/photo-light-table.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/ps2-menu.wasm",
+      "destination": "/gui/ps2-menu.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/ps2-menu.wasm.uri",
+      "destination": "/gui/ps2-menu.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/qipdb.wasm",
+      "destination": "/tui/qipdb.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/qipdb.wasm.uri",
+      "destination": "/tui/qipdb.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/render-counts.wasm",
+      "destination": "/gui/render-counts.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/render-counts.wasm.uri",
+      "destination": "/gui/render-counts.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/rotunda.wasm",
+      "destination": "/gui/rotunda.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/rotunda.wasm.uri",
+      "destination": "/gui/rotunda.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/shadow-rendering.wasm",
+      "destination": "/gui/shadow-rendering.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/shadow-rendering.wasm.uri",
+      "destination": "/gui/shadow-rendering.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/shutterstock-earnings.wasm",
+      "destination": "/gui/shutterstock-earnings.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/shutterstock-earnings.wasm.uri",
+      "destination": "/gui/shutterstock-earnings.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/side-scroller-platformer.wasm",
+      "destination": "/gui/side-scroller-platformer.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/side-scroller-platformer.wasm.uri",
+      "destination": "/gui/side-scroller-platformer.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/snake.wasm",
+      "destination": "/gui/snake.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/snake.wasm.uri",
+      "destination": "/gui/snake.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/spreadsheet.wasm",
+      "destination": "/gui/spreadsheet.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/spreadsheet.wasm.uri",
+      "destination": "/gui/spreadsheet.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/sudoku.wasm",
+      "destination": "/gui/sudoku.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/sudoku.wasm.uri",
+      "destination": "/gui/sudoku.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/svg-path-editor.wasm",
+      "destination": "/gui/svg-path-editor.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/svg-path-editor.wasm.uri",
+      "destination": "/gui/svg-path-editor.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tetris.wasm",
+      "destination": "/gui/tetris.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tetris.wasm.uri",
+      "destination": "/gui/tetris.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/textedit.wasm",
+      "destination": "/gui/textedit.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/textedit.wasm.uri",
+      "destination": "/gui/textedit.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tic-tac-toe-sun-moon.wasm",
+      "destination": "/gui/tic-tac-toe-sun-moon.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tic-tac-toe-sun-moon.wasm.uri",
+      "destination": "/gui/tic-tac-toe-sun-moon.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tile-world-12x12.wasm",
+      "destination": "/gui/tile-world-12x12.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/tile-world-12x12.wasm.uri",
+      "destination": "/gui/tile-world-12x12.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/vertical-shooter.wasm",
+      "destination": "/gui/vertical-shooter.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/vertical-shooter.wasm.uri",
+      "destination": "/gui/vertical-shooter.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/web-mechanics.wasm",
+      "destination": "/gui/web-mechanics.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/web-mechanics.wasm.uri",
+      "destination": "/gui/web-mechanics.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/webos-card-view.wasm",
+      "destination": "/gui/webos-card-view.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/webos-card-view.wasm.uri",
+      "destination": "/gui/webos-card-view.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/windows95-desktop.wasm",
+      "destination": "/gui/windows95-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/windows95-desktop.wasm.uri",
+      "destination": "/gui/windows95-desktop.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/xbox-dashboard.wasm",
+      "destination": "/gui/xbox-dashboard.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/interactive/xbox-dashboard.wasm.uri",
+      "destination": "/gui/xbox-dashboard.wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/jpeg-location-stripper",
+      "destination": "/image/jpeg-location-stripper",
+      "statusCode": 301
+    },
+    {
+      "source": "/jpeg-location-stripper.uri",
+      "destination": "/image/jpeg-location-stripper",
+      "statusCode": 301
+    },
+    {
+      "source": "/og-image",
+      "destination": "/image/og-image",
+      "statusCode": 301
+    },
+    {
+      "source": "/og-image.uri",
+      "destination": "/image/og-image",
+      "statusCode": 301
+    },
+    {
+      "source": "/qr",
+      "destination": "/image/qr",
+      "statusCode": 301
+    },
+    {
+      "source": "/qr.uri",
+      "destination": "/image/qr",
+      "statusCode": 301
+    },
+    {
+      "source": "/svg-data-uri",
+      "destination": "/image/svg-data-uri",
+      "statusCode": 301
+    },
+    {
+      "source": "/svg-data-uri.uri",
+      "destination": "/image/svg-data-uri",
+      "statusCode": 301
+    },
+    {
+      "source": "/wasm-debugger",
+      "destination": "/component-debugger",
+      "statusCode": 301
+    },
+    {
+      "source": "/wasm-debugger.uri",
+      "destination": "/component-debugger",
+      "statusCode": 301
+    },
+    {
+      "source": "/webp",
+      "destination": "/image/convert-to-webp",
+      "statusCode": 301
+    },
+    {
+      "source": "/webp-to-png",
+      "destination": "/image/webp-to-png",
+      "statusCode": 301
+    },
+    {
+      "source": "/webp-to-png.uri",
+      "destination": "/image/webp-to-png",
+      "statusCode": 301
+    },
+    {
+      "source": "/webp.uri",
+      "destination": "/image/convert-to-webp",
+      "statusCode": 301
+    }
+  ]
+}
