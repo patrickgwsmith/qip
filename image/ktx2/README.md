@@ -177,6 +177,30 @@ output buffer, preserve alpha and container bytes, leave linear float values
 unclamped so HDR headroom is retained until sRGB conversion, and trap on
 non-finite RGB values or a profile mismatch.
 
+WGSL ports of the three filters are in
+`components/rgba32float-linear/color-blind-{protan,deutan,tritan}.wgsl`. Each
+is a compute shader over `array<vec4f>`, so it runs on a GPU as-is, and
+`text/wgsl/wgsl-to-wasm.wasm` compiles it to a Content component. The ports
+take raw linear BT.709 RGBA32F pixels with no KTX2 header, have the same
+`severity` uniform (also reset to `1` after each render), and give the same
+f32 bits as the Zig filters (`test/wgsl-color-blind.mjs`). Unlike the Zig
+filters, they do not trap on non-finite values and declare no content type.
+
+The ports expect linear light. For raw RGBA32F pixels that are sRGB-encoded,
+such as 8-bit sRGB values divided by 255, wrap them with the WGSL transfer
+pair: `components/rgba32float-srgb/to-linear.wgsl` decodes and
+`components/rgba32float-linear/to-srgb.wgsl` encodes. Both use the piecewise
+sRGB curve, keep alpha, and do not clamp: values above `1` follow the same
+curve and negative values are mirrored through zero, so HDR values survive a
+round trip (`test/wgsl-srgb-linear.mjs`).
+
+```bash
+qip run -i photo.rgba32f -o deutan.rgba32f -- \
+  components/rgba32float-srgb/to-linear.wasm \
+  components/rgba32float-linear/color-blind-deutan.wasm \
+  components/rgba32float-linear/to-srgb.wasm
+```
+
 `ktx2-rgba32float-display-p3-linear-to-ktx2-rgba32float-display-p3.wasm`
 applies the Display P3 transfer function to RGB in place. It preserves alpha
 and extended float values. Use it at a presentation boundary which accepts

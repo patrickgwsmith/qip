@@ -1706,6 +1706,8 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/validate-hostname.mjs
 	node --test test/wgsl-pixel-kernels.mjs
 	node --test test/rgba-wgsl-ports.mjs
+	node --test test/wgsl-color-blind.mjs
+	node --test test/wgsl-srgb-linear.mjs
 	node --test test/bmp-png.mjs
 	node --test test/bmp-b8g8r8a8-srgb-webp-lossy.mjs
 	node --test test/bmp-b8g8r8a8-srgb-avif-lossy.mjs
