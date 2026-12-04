@@ -1,6 +1,6 @@
 {
   "name": "qipgui",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Prototype: run QIP GUI components in terminals with the Kitty graphics protocol",
   "repository": {
     "type": "git",
