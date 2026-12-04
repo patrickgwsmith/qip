@@ -350,18 +350,33 @@ const Reader = struct {
     }
 };
 
-/// The interpreter machine with the default memory size.
-pub const Machine = MachineWithMemory(MAX_TARGET_MEMORY_BYTES);
+pub const MachineOptions = struct {
+    max_bytes: usize = MAX_TARGET_MEMORY_BYTES,
+    /// When false, skips debugger/profiler telemetry (per-byte write bitmaps,
+    /// page access counters, loop/call counters, and last-access tracking) so
+    /// batch execution components pay only for dirty-page tracking and budget.
+    track_telemetry: bool = true,
+};
+
+/// The interpreter machine with the default memory size and full telemetry.
+pub const Machine = MachineWithOptions(.{});
 
 /// An interpreter machine that holds up to `max_bytes` of target memory.
 /// A smaller machine uses less of the host's memory. A module that declares
 /// more memory than `max_bytes` fails to load with `MemoryTooLarge`.
 pub fn MachineWithMemory(comptime max_bytes: usize) type {
+    return MachineWithOptions(.{ .max_bytes = max_bytes });
+}
+
+pub fn MachineWithOptions(comptime machine_options: MachineOptions) type {
+    const max_bytes = machine_options.max_bytes;
+    const track_telemetry = machine_options.track_telemetry;
     if (max_bytes == 0 or max_bytes % WASM_PAGE_BYTES != 0) @compileError("max_bytes must be a positive multiple of the Wasm page size");
     return struct {
         const Self = @This();
         pub const max_memory_bytes: usize = max_bytes;
         pub const max_memory_pages: usize = max_bytes / WASM_PAGE_BYTES;
+        pub const has_telemetry: bool = track_telemetry;
         const memory_page_words: usize = std.math.divCeil(usize, max_memory_pages, MEMORY_PAGE_WORD_BITS) catch unreachable;
 
         module: []const u8 = &.{},
@@ -387,26 +402,26 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         instruction_count: usize = 0,
         branch_table_targets: [MAX_BRANCH_TABLE_TARGETS]u32 = undefined,
         branch_table_target_count: usize = 0,
-        loop_counts: [MAX_INSTRUCTIONS]u64 = undefined,
-        function_invocations: [MAX_FUNCTIONS]u64 = undefined,
+        loop_counts: if (track_telemetry) [MAX_INSTRUCTIONS]u64 else void = if (track_telemetry) undefined else {},
+        function_invocations: if (track_telemetry) [MAX_FUNCTIONS]u64 else void = if (track_telemetry) undefined else {},
         memory: [max_memory_bytes]u8 = undefined,
-        memory_written: [max_memory_bytes / 8]u8 = undefined,
-        memory_pages_read: [memory_page_words]u64 = undefined,
-        memory_pages_written: [memory_page_words]u64 = undefined,
-        /// Pages whose bytes in `memory` or `memory_written` may be non-zero
-        /// (including data segments and target inputs from prior loads).
-        /// Persisted across `loadWithOptions` so subsequent loads zero only
-        /// dirty pages rather than the full target memory.
+        memory_written: if (track_telemetry) [max_memory_bytes / 8]u8 else void = if (track_telemetry) undefined else {},
+        memory_pages_read: if (track_telemetry) [memory_page_words]u64 else void = if (track_telemetry) undefined else {},
+        memory_pages_written: if (track_telemetry) [memory_page_words]u64 else void = if (track_telemetry) undefined else {},
+        /// Pages whose bytes in `memory` (and `memory_written` when telemetry is
+        /// enabled) may be non-zero, including data segments and target inputs
+        /// from prior loads. Persisted across `loadWithOptions` so subsequent
+        /// loads zero only dirty pages rather than the full target memory.
         memory_dirty: [memory_page_words]u64 = [_]u64{0} ** memory_page_words,
         memory_zeroed_pages: u32 = 0,
         /// Store, memory.copy, and memory.fill operations that touched each page.
-        memory_page_writes: [max_memory_pages]u64 = undefined,
+        memory_page_writes: if (track_telemetry) [max_memory_pages]u64 else void = if (track_telemetry) undefined else {},
         /// Bytes written to each page, counting rewrites of the same byte again.
-        memory_page_bytes_written: [max_memory_pages]u64 = undefined,
+        memory_page_bytes_written: if (track_telemetry) [max_memory_pages]u64 else void = if (track_telemetry) undefined else {},
         /// Load and memory.copy source operations that touched each page.
-        memory_page_reads: [max_memory_pages]u64 = undefined,
+        memory_page_reads: if (track_telemetry) [max_memory_pages]u64 else void = if (track_telemetry) undefined else {},
         /// Bytes read from each page, counting rereads of the same byte again.
-        memory_page_bytes_read: [max_memory_pages]u64 = undefined,
+        memory_page_bytes_read: if (track_telemetry) [max_memory_pages]u64 else void = if (track_telemetry) undefined else {},
         /// Lowest value that global 0 held since restart. LLVM toolchains use
         /// global 0 as `__stack_pointer`.
         stack_pointer_minimum: Value = 0,
@@ -533,8 +548,10 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         /// Discards the current invocation without resetting memory or globals and
         /// starts the target Content component's render function.
         pub fn beginRender(self: *Self) Error!void {
-            @memset(self.loop_counts[0..self.instruction_count], 0);
-            @memset(self.function_invocations[0..self.function_count], 0);
+            if (comptime track_telemetry) {
+                @memset(self.loop_counts[0..self.instruction_count], 0);
+                @memset(self.function_invocations[0..self.function_count], 0);
+            }
             self.resetInvocation();
             try self.enterFunction(self.render_function, 0, &.{@as(Value, self.target_input.len)});
         }
@@ -545,8 +562,10 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             const index = self.functionExportIndex(name) orelse return Error.MissingFunctionExport;
             if (index < self.import_count) return Error.InvalidFunctionSignature;
             if (arguments.len != self.types[self.functions[index].type_index].params) return Error.InvalidFunctionSignature;
-            @memset(self.loop_counts[0..self.instruction_count], 0);
-            @memset(self.function_invocations[0..self.function_count], 0);
+            if (comptime track_telemetry) {
+                @memset(self.loop_counts[0..self.instruction_count], 0);
+                @memset(self.function_invocations[0..self.function_count], 0);
+            }
             self.resetInvocation();
             try self.enterFunction(index, 0, arguments);
         }
@@ -600,7 +619,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             if (end > self.memory_size) return Error.InvalidIndex;
             if (bytes.len == 0) return;
             @memcpy(self.memory[address..@intCast(end)], bytes);
-            markMemoryPages(&self.memory_pages_written, address, bytes.len);
+            if (comptime track_telemetry) markMemoryPages(&self.memory_pages_written, address, bytes.len);
             markMemoryPages(&self.memory_dirty, address, bytes.len);
         }
 
@@ -653,15 +672,19 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     self.memory_zeroed_pages = max_memory_pages;
                 } else {
                     @memset(self.memory[0..self.memory_size], 0);
-                    @memset(self.memory_written[0 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                    if (comptime track_telemetry) {
+                        @memset(self.memory_written[0 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                    }
                     self.memory_zeroed_pages = self.memory_pages;
                 }
-                @memset(self.memory_pages_read[0..page_words], 0);
-                @memset(self.memory_pages_written[0..page_words], 0);
-                @memset(self.memory_page_writes[0..self.memory_pages], 0);
-                @memset(self.memory_page_bytes_written[0..self.memory_pages], 0);
-                @memset(self.memory_page_reads[0..self.memory_pages], 0);
-                @memset(self.memory_page_bytes_read[0..self.memory_pages], 0);
+                if (comptime track_telemetry) {
+                    @memset(self.memory_pages_read[0..page_words], 0);
+                    @memset(self.memory_pages_written[0..page_words], 0);
+                    @memset(self.memory_page_writes[0..self.memory_pages], 0);
+                    @memset(self.memory_page_bytes_written[0..self.memory_pages], 0);
+                    @memset(self.memory_page_reads[0..self.memory_pages], 0);
+                    @memset(self.memory_page_bytes_read[0..self.memory_pages], 0);
+                }
                 self.memory_initialized = true;
                 return;
             }
@@ -680,21 +703,27 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     const start = page * WASM_PAGE_BYTES;
                     const end = start + WASM_PAGE_BYTES;
                     @memset(self.memory[start..end], 0);
-                    @memset(self.memory_written[start / 8 .. end / 8], 0);
+                    if (comptime track_telemetry) {
+                        @memset(self.memory_written[start / 8 .. end / 8], 0);
+                    }
                 }
             }
             if (builtin.cpu.arch != .wasm32 and self.memory_pages > self.memory_zeroed_pages) {
                 const start = @as(usize, self.memory_zeroed_pages) * WASM_PAGE_BYTES;
                 @memset(self.memory[start..self.memory_size], 0);
-                @memset(self.memory_written[start / 8 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                if (comptime track_telemetry) {
+                    @memset(self.memory_written[start / 8 .. std.math.divCeil(usize, self.memory_size, 8) catch unreachable], 0);
+                }
                 self.memory_zeroed_pages = self.memory_pages;
             }
-            @memset(self.memory_pages_read[0..page_words], 0);
-            @memset(self.memory_pages_written[0..page_words], 0);
-            @memset(self.memory_page_writes[0..self.memory_pages], 0);
-            @memset(self.memory_page_bytes_written[0..self.memory_pages], 0);
-            @memset(self.memory_page_reads[0..self.memory_pages], 0);
-            @memset(self.memory_page_bytes_read[0..self.memory_pages], 0);
+            if (comptime track_telemetry) {
+                @memset(self.memory_pages_read[0..page_words], 0);
+                @memset(self.memory_pages_written[0..page_words], 0);
+                @memset(self.memory_page_writes[0..self.memory_pages], 0);
+                @memset(self.memory_page_bytes_written[0..self.memory_pages], 0);
+                @memset(self.memory_page_reads[0..self.memory_pages], 0);
+                @memset(self.memory_page_bytes_read[0..self.memory_pages], 0);
+            }
         }
 
         /// Counts distinct bytes in one page that the target wrote since restart.
@@ -1567,7 +1596,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             };
             self.control_count += 1;
             self.current_instruction = function.first_instruction;
-            self.function_invocations[function_index] += 1;
+            if (comptime track_telemetry) self.function_invocations[function_index] += 1;
         }
 
         fn indirectTarget(self: *const Self, instruction: Instruction) ?u32 {
@@ -1596,7 +1625,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             const start = self.stack_count - ft.params;
             @memcpy(arguments[0..ft.params], self.stack[start..self.stack_count]);
             self.stack_count = start;
-            self.counters.calls += 1;
+            if (comptime track_telemetry) self.counters.calls += 1;
             if (function_index < self.import_count) {
                 self.host_call = .{
                     .function_index = function_index,
@@ -1657,7 +1686,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             self.locals_count = frame.locals_base;
             self.control_count = frame.control_base;
             self.frame_count -= 1;
-            self.counters.returns += 1;
+            if (comptime track_telemetry) self.counters.returns += 1;
             if (self.frame_count == 0) {
                 self.result = @truncate(value);
                 self.current_instruction = NO_INSTRUCTION;
@@ -1675,11 +1704,13 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             const target = self.controls[target_index];
             const arity: u1 = if (target.kind == .loop) 0 else target.result_arity;
             try self.normalizeStack(target.stack_base, arity);
-            self.counters.branches += 1;
+            if (comptime track_telemetry) self.counters.branches += 1;
             if (target.kind == .loop) {
                 self.control_count = target_index + 1;
-                self.loop_counts[target.instruction] += 1;
-                self.counters.loop_iterations += 1;
+                if (comptime track_telemetry) {
+                    self.loop_counts[target.instruction] += 1;
+                    self.counters.loop_iterations += 1;
+                }
                 self.current_instruction = target.instruction + 1;
             } else {
                 self.control_count = target_index + 1;
@@ -1701,12 +1732,14 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         fn readMemory(self: *Self, address: u32, offset: u64, width: u8) Error!u64 {
             const effective = @as(u64, address) + offset;
             if (effective + width > self.memory_size) return self.trapWith(.out_of_bounds_memory);
-            self.counters.memory_reads += 1;
-            self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
-            self.last_read_access = self.last_access;
-            self.last_access_kind = .read;
             const start: usize = @intCast(effective);
-            self.markMemoryRead(start, width);
+            if (comptime track_telemetry) {
+                self.counters.memory_reads += 1;
+                self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
+                self.last_read_access = self.last_access;
+                self.last_access_kind = .read;
+                self.markMemoryRead(start, width);
+            }
             return switch (width) {
                 1 => self.memory[start],
                 2 => std.mem.readInt(u16, self.memory[start..][0..2], .little),
@@ -1719,23 +1752,27 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         fn readMemory128(self: *Self, address: u32, offset: u32) Error!u128 {
             const effective = @as(u64, address) + offset;
             if (effective + 16 > self.memory_size) return self.trapWith(.out_of_bounds_memory);
-            self.counters.memory_reads += 1;
-            self.last_access = .{ .valid = true, .address = @intCast(effective), .width = 16 };
-            self.last_read_access = self.last_access;
-            self.last_access_kind = .read;
-            self.markMemoryRead(@intCast(effective), 16);
             const start: usize = @intCast(effective);
+            if (comptime track_telemetry) {
+                self.counters.memory_reads += 1;
+                self.last_access = .{ .valid = true, .address = @intCast(effective), .width = 16 };
+                self.last_read_access = self.last_access;
+                self.last_access_kind = .read;
+                self.markMemoryRead(start, 16);
+            }
             return std.mem.readInt(u128, self.memory[start..][0..16], .little);
         }
 
         fn writeMemory(self: *Self, address: u32, offset: u64, width: u8, value: u64) Error!void {
             const effective = @as(u64, address) + offset;
             if (effective + width > self.memory_size) return self.trapWith(.out_of_bounds_memory);
-            self.counters.memory_writes += 1;
-            self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
-            self.last_write_access = self.last_access;
-            self.last_access_kind = .write;
             const start: usize = @intCast(effective);
+            if (comptime track_telemetry) {
+                self.counters.memory_writes += 1;
+                self.last_access = .{ .valid = true, .address = @intCast(effective), .width = width };
+                self.last_write_access = self.last_access;
+                self.last_access_kind = .write;
+            }
             switch (width) {
                 1 => self.memory[start] = @truncate(value),
                 2 => std.mem.writeInt(u16, self.memory[start..][0..2], @truncate(value), .little),
@@ -1749,11 +1786,13 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         fn writeMemory128(self: *Self, address: u32, offset: u32, value: u128) Error!void {
             const effective = @as(u64, address) + offset;
             if (effective + 16 > self.memory_size) return self.trapWith(.out_of_bounds_memory);
-            self.counters.memory_writes += 1;
-            self.last_access = .{ .valid = true, .address = @intCast(effective), .width = 16 };
-            self.last_write_access = self.last_access;
-            self.last_access_kind = .write;
             const start: usize = @intCast(effective);
+            if (comptime track_telemetry) {
+                self.counters.memory_writes += 1;
+                self.last_access = .{ .valid = true, .address = @intCast(effective), .width = 16 };
+                self.last_write_access = self.last_access;
+                self.last_access_kind = .write;
+            }
             std.mem.writeInt(u128, self.memory[start..][0..16], value, .little);
             self.markMemoryWritten(start, 16);
         }
@@ -1788,6 +1827,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
         }
 
         fn markMemoryRead(self: *Self, start: usize, length: usize) void {
+            if (comptime !track_telemetry) return;
             if (length == 0) return;
             markMemoryPages(&self.memory_pages_read, start, length);
             countMemoryPageAccess(&self.memory_page_reads, &self.memory_page_bytes_read, start, length);
@@ -1795,11 +1835,12 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
 
         fn markMemoryWritten(self: *Self, start: usize, length: usize) void {
             if (length == 0) return;
+            markMemoryPages(&self.memory_dirty, start, length);
+            if (comptime !track_telemetry) return;
             // The writing instruction was already counted in stepImpl.
             if (self.counters.first_memory_write_instruction == null)
                 self.counters.first_memory_write_instruction = self.counters.instructions -| 1;
             markMemoryPages(&self.memory_pages_written, start, length);
-            markMemoryPages(&self.memory_dirty, start, length);
             countMemoryPageAccess(&self.memory_page_writes, &self.memory_page_bytes_written, start, length);
             const end = start + length;
             var address = start;
@@ -1840,13 +1881,15 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     self.memory[source_start .. source_start + byte_count],
                 );
             }
-            self.counters.memory_reads += 1;
-            self.counters.memory_writes += 1;
-            self.last_read_access = .{ .valid = true, .address = source, .width = length };
-            self.last_write_access = .{ .valid = true, .address = destination, .width = length };
-            self.last_access = self.last_write_access;
-            self.last_access_kind = .write;
-            self.markMemoryRead(source_start, byte_count);
+            if (comptime track_telemetry) {
+                self.counters.memory_reads += 1;
+                self.counters.memory_writes += 1;
+                self.last_read_access = .{ .valid = true, .address = source, .width = length };
+                self.last_write_access = .{ .valid = true, .address = destination, .width = length };
+                self.last_access = self.last_write_access;
+                self.last_access_kind = .write;
+                self.markMemoryRead(source_start, byte_count);
+            }
             self.markMemoryWritten(destination_start, byte_count);
         }
 
@@ -1861,10 +1904,12 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
             const destination_start: usize = destination;
             const byte_count: usize = length;
             @memset(self.memory[destination_start .. destination_start + byte_count], @as(u8, @truncate(value)));
-            self.counters.memory_writes += 1;
-            self.last_write_access = .{ .valid = true, .address = destination, .width = length };
-            self.last_access = self.last_write_access;
-            self.last_access_kind = .write;
+            if (comptime track_telemetry) {
+                self.counters.memory_writes += 1;
+                self.last_write_access = .{ .valid = true, .address = destination, .width = length };
+                self.last_access = self.last_write_access;
+                self.last_access_kind = .write;
+            }
             self.markMemoryWritten(destination_start, byte_count);
         }
 
@@ -1952,7 +1997,7 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     if (function_index >= self.function_count) return Error.InvalidIndex;
                     if (!self.sameFunctionType(expected_type, self.functions[function_index].type_index))
                         return self.trapWith(.indirect_call_type_mismatch);
-                    self.counters.indirect_calls += 1;
+                    if (comptime track_telemetry) self.counters.indirect_calls += 1;
                     try self.callFunction(function_index, next);
                     return;
                 },
@@ -1989,7 +2034,9 @@ pub fn MachineWithMemory(comptime max_bytes: usize) type {
                     if (instruction.immediate >= self.global_count or !self.globals[@intCast(instruction.immediate)].mutable) return Error.InvalidIndex;
                     const value = try self.pop();
                     self.globals[@intCast(instruction.immediate)].value = value;
-                    if (instruction.immediate == 0) self.stack_pointer_minimum = @min(self.stack_pointer_minimum, value);
+                    if (comptime track_telemetry) {
+                        if (instruction.immediate == 0) self.stack_pointer_minimum = @min(self.stack_pointer_minimum, value);
+                    }
                 },
                 0x28...0x35 => try self.executeLoad(instruction),
                 0x36...0x3e => try self.executeStore(instruction),

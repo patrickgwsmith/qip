@@ -18,7 +18,7 @@ const OUTPUT_CONTENT_TYPE = "application/octet-stream";
 
 var input_content_type = request.default_content_type;
 var input_buf: [INPUT_CAP]u8 = undefined;
-var machine: interpreter.Machine = undefined;
+var machine: interpreter.MachineWithOptions(.{ .track_telemetry = false }) = undefined;
 var instruction_budget: u32 = request.DEFAULT_INSTRUCTION_BUDGET;
 
 const RenderResult = packed struct(u64) {

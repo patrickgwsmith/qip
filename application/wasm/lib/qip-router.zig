@@ -89,7 +89,10 @@ pub var input_buf: [INPUT_CAP]u8 = undefined;
 /// WARC recipes commonly declare over 512 MiB of initial memory, so this
 /// machine is larger than the interpreter's default.
 const RECIPE_MEMORY_BYTES: usize = 768 * MIB;
-var machine: interpreter.MachineWithMemory(RECIPE_MEMORY_BYTES) = undefined;
+var machine: interpreter.MachineWithOptions(.{
+    .max_bytes = RECIPE_MEMORY_BYTES,
+    .track_telemetry = false,
+}) = undefined;
 var buf_a: [BUFFER_CAP]u8 = undefined;
 var buf_b: [BUFFER_CAP]u8 = undefined;
 var archive_buf: [BUFFER_CAP]u8 = undefined;

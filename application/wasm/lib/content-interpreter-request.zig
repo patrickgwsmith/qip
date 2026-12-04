@@ -48,14 +48,14 @@ pub const Request = struct {
 /// Loads the target, applies its uniforms, and runs `render` within one shared
 /// instruction budget. Returns the accepted output bytes, or null when the
 /// target fails, traps, exhausts the budget, or rejects its input.
-pub fn run(machine: *interpreter.Machine, request: Request, instruction_budget: u32) ?[]const u8 {
+pub fn run(machine: anytype, request: Request, instruction_budget: u32) ?[]const u8 {
     return runObserved(machine, request, instruction_budget, {});
 }
 
 /// Same as `run`, and also calls `observer.afterStep(machine)` after each
 /// `render` instruction. Pass `{}` for no observer. Uniform setters are not
 /// observed.
-pub fn runObserved(machine: *interpreter.Machine, request: Request, instruction_budget: u32, observer: anytype) ?[]const u8 {
+pub fn runObserved(machine: anytype, request: Request, instruction_budget: u32, observer: anytype) ?[]const u8 {
     machine.loadWithInput(request.component, request.target_input) catch return null;
     _ = machine.contentContract() catch return null;
     var remaining_budget: usize = instruction_budget;
@@ -136,7 +136,7 @@ pub fn uniformSetterName(machine: anytype, key: []const u8) ?[]const u8 {
     return result;
 }
 
-fn applyTargetUniform(machine: *interpreter.Machine, uniform: FormUniform, budget: usize) (MultipartError || interpreter.Error)!void {
+fn applyTargetUniform(machine: anytype, uniform: FormUniform, budget: usize) (MultipartError || interpreter.Error)!void {
     const name = uniformSetterName(machine, uniform.key) orelse return error.InvalidUniformKey;
     const function_index = machine.functionExportIndex(name) orelse return error.InvalidUniformKey;
     const signature = machine.functionSignature(function_index) orelse return error.InvalidUniformKey;
