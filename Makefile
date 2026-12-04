@@ -480,6 +480,10 @@ application/wasm/qip-recipe-to-wasm.wasm: ODIN_WASM_MAX_MEMORY = 33554432
 application/wasm/qip-recipe-to-wasm.wasm: application/wasm/qip-recipe-to-wasm.odin
 	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -strict-target-features -target-features:simd128,bulk-memory -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
 
+application/wasm/qip-events-to-wasm.wasm: ODIN_WASM_MAX_MEMORY = 125829120
+application/wasm/qip-events-to-wasm.wasm: application/wasm/qip-events-to-wasm.odin
+	odin build $< -file -target:freestanding_wasm32 -no-entry-point -no-bounds-check -o:speed -strict-target-features -target-features:simd128,bulk-memory -extra-linker-flags:"-z stack-size=65536 --strip-all --max-memory=$(ODIN_WASM_MAX_MEMORY)" -out:$@
+
 # A 768 MiB interpreter machine for WARC recipes' large memories, plus a
 # 128 MiB site input, three 64 MiB archive buffers and the 32 MiB target body.
 # qip-router-get, qip-router-get-body and qip-router-head are thin roots over
@@ -1594,6 +1598,7 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/comply-cases.mjs
 	node --test test/qip-content-interpreter.mjs
 	node --test test/qip-recipe-to-wasm.mjs
+	node --test test/qip-events-to-wasm.mjs
 	node --test test/qip-router-get.mjs
 	node --test test/qip-router-warc.mjs
 	node --test test/qipok-wasm.mjs
