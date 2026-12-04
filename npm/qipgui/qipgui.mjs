@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// qipgui: a prototype host that runs a QIP GUI component (with optional Time and Events
+// qipgui: a host that runs a QIP GUI component (with optional Time and Events
 // exports) in a terminal that supports the Kitty graphics protocol. Further components
 // transform each rendered frame in order, and the last one must output KTX2 RGBA8. It
 // shares its loader, Strict Wasm Profile checks, uniform handling and key decoder with

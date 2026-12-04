@@ -1,7 +1,7 @@
 {
   "name": "qipgui",
-  "version": "0.3.0",
-  "description": "Prototype: run QIP GUI components in terminals with the Kitty graphics protocol",
+  "version": "0.3.1",
+  "description": "Run QIP GUI components in terminals with the Kitty graphics protocol",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/royalicing/qip.git",

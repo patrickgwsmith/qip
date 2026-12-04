@@ -1,10 +1,10 @@
-# qipgui (prototype)
+# qipgui
 
 `qipgui` runs one QIP [GUI component](https://qip.dev/docs/gui-components) in a
 terminal that supports the
 [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/)
-and SGR pixel mouse reports (kitty, Ghostty and WezTerm). It is a prototype for
-testing whether this approach is viable. It requires Node.js 22 or newer.
+and SGR pixel mouse reports (kitty, Ghostty and WezTerm). It requires Node.js 22
+or newer.
 
 ```sh
 npx qipgui ./gui/calculator.wasm
