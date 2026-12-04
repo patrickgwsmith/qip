@@ -175,6 +175,7 @@ Looking for other components? See [text](/text), [audio](/audio), [TUI](/tui), a
 <li><a href="/image/favicon">Convert to favicon</a></li>
 <li><a href="/image/vectorize">Vectorize image</a></li>
 <li><a href="/image/color-palette">Extract color palette</a></li>
+<li><a href="/image/color-blind">Color blindness simulator</a></li>
 <li><a href="/image/jpeg-location-stripper">Strip JPEG location</a></li>
 <li><a href="/image/webp-to-png">Convert WebP to PNG</a></li>
 <li><a href="/image/svg-rasterize">Compare SVG rasterizers</a></li>
