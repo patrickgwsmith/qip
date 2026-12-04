@@ -71,36 +71,38 @@ Only presentation and pointer input are new:
   (`CSI 14 t`), and the cell size (`CSI 16 t`). It fails if the graphics query
   gets no answer within one second. Each resize sends the size queries again.
 
-## Shared channels (`connect`)
+## Shared channels (`view` and `edit`)
 
-`qipgui connect <channel-url>` joins a shared channel, as specified in the
+`qipgui view <channel-url>` and `qipgui edit <channel-url>` join a shared channel, as specified in the
 [shared channel protocol](https://github.com/royalicing/qip/blob/main/docs/qipgui-sync-protocol.md).
 Everyone on the channel runs the same component and sees the same state.
 
 ```sh
-node npm/qipgui/qipgui.mjs connect https://sync.example.org/v1/channels/Rk3v...
-node npm/qipgui/qipgui.mjs connect --view https://sync.example.org/v1/channels/Rk3v...
+node npm/qipgui/qipgui.mjs view https://sync.example.org/v1/channels/Rk3v...
+node npm/qipgui/qipgui.mjs edit https://sync.example.org/v1/channels/Rk3v...
 ```
 
 This is the one form of qipgui that is not local. Every other form downloads
-a component and then runs with no network access. With `connect`:
+a component and then runs with no network access. With `view` and `edit`:
 
 - The channel's server chooses the component, its input and every update
   time, and can replace the component while you watch. The component still
   runs in the same sandbox and is checked against the SHA-256 digest that
   the channel gives.
-- If the URL permits editing, your keys and pointer events in the qipgui
+- `view` never sends input and does not ask before starting. It works with
+  either kind of URL.
+- With `edit`, your keys and pointer events in the qipgui
   window are sent to the server, and from there to everyone on the channel.
   qipgui also runs your input at once as a prediction, so it shows without
   waiting for the server. When the log brings someone else's input that the
   server put first, qipgui replays the log in the server's order and then
   your input that is still on its way. Input the server refuses disappears
   from your window.
-- Before starting, qipgui sends a `HEAD` request to check the server's `Allow`
-  header. If `Allow` omits `POST`, qipgui joins as a viewer without asking and
-  never sends input. If `Allow` lists `POST` (or is omitted), qipgui asks
-  before it starts, unless you pass `--yes`. `--view` never sends input and
-  does not ask.
+- Before starting, `edit` sends a `HEAD` request to check the server's `Allow`
+  header. If `Allow` omits `POST`, the URL only permits viewing, so `edit`
+  stops and tells you to use `view`. If `Allow` lists `POST` (or is omitted,
+  as with an older server), `edit` asks before it starts, unless you pass
+  `--yes`.
 - The last row of the terminal shows the server's host, your role (`editor`,
   `viewer`, or `view only`), and the last log entry applied. If a server omits
   `Allow`, qipgui learns the role from the first `POST`.

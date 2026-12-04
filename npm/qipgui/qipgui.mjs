@@ -412,7 +412,7 @@ export function createChannelStageLoader({ transforms = [], fetch = globalThis.f
 const printable = (text) => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 
 export function channelStatusText({ host, connection, role, seq, message }) {
-  const parts = [`connect ${host}`];
+  const parts = [host];
   if (connection === "closed") parts.push(`channel closed (${message})`, "Ctrl-C exits");
   else {
     parts.push({ editor: "editor: your input is sent", viewer: "viewer", "view-only": "view only" }[role] ?? "input is sent if this URL permits it");
@@ -907,7 +907,8 @@ export async function runGUI({
 
 function usage() {
   return `Usage: qipgui [host ...] [options] <gui.wasm> [transform.wasm ...]\n` +
-    `       qipgui connect [options] <channel-url> [transform.wasm ...]\n\n` +
+    `       qipgui view [options] <channel-url> [transform.wasm ...]\n` +
+    `       qipgui edit [options] <channel-url> [transform.wasm ...]\n\n` +
     `The first component renders and receives keys and pointer events. Each later\n` +
     `component transforms the frame before it, and the last must output KTX2 RGBA8.\n` +
     `Components may be local files or host/path.wasm downloads over HTTPS. Leading\n` +
@@ -919,12 +920,11 @@ function usage() {
     `      --transport <mode>     direct (base64 RGBA), zlib, or file (local terminals only)\n` +
     `      --stats                Print frame rate, bytes and input latency on exit\n` +
     `  -h, --help                 Show this help\n\n` +
-    `connect joins a shared channel. Unlike the local form, it uses the network while it\n` +
-    `runs: the channel's server chooses the component, and your keys and pointer events\n` +
-    `are sent to that server when the URL permits editing. It asks before starting when\n` +
-    `the URL permits editing.\n\n` +
-    `      --view                 Only watch: never send input\n` +
-    `  -y, --yes                  Do not ask before input is sent to the server\n\n` +
+    `view and edit join a shared channel. Unlike the local form, they use the network\n` +
+    `while they run: the channel's server chooses the component. view only watches and\n` +
+    `never sends input. edit sends your keys and pointer events to the server, and asks\n` +
+    `before starting.\n\n` +
+    `  -y, --yes                  edit: do not ask before input is sent to the server\n\n` +
     `Requires a terminal with the Kitty graphics protocol and SGR pixel mouse reports.\n` +
     `Ctrl-C exits.\n\n` +
     `Examples:\n` +
@@ -932,27 +932,29 @@ function usage() {
     `  qipgui qip.dev gui/calculator.wasm\n` +
     `  qipgui --stats --transport zlib gui/snake.wasm\n` +
     `  qipgui gui/klondike.wasm image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm\n` +
-    `  qipgui connect https://sync.example.org/v1/channels/Rk3v...\n`;
+    `  qipgui view https://sync.example.org/v1/channels/Rk3v...\n` +
+    `  qipgui edit https://sync.example.org/v1/channels/Rk3v...\n`;
 }
 
 // Uniforms before the first component apply to it, so `-u name=n gui.wasm` keeps working.
 export function parseArgs(args) {
   const options = { components: [], hosts: [], input: undefined, size: "auto", transport: "direct", stats: false };
   const leading = [];
-  // connect takes a channel URL in place of the first component. The components after it
-  // are local transforms.
-  const connect = args[0] === "connect";
-  if (connect) Object.assign(options, { connect: null, view: false, yes: false });
-  for (let index = connect ? 1 : 0; index < args.length; index += 1) {
+  // view and edit take a channel URL in place of the first component. The components
+  // after it are local transforms.
+  if (args[0] === "connect") throw new Error("qipgui connect is now qipgui view (only watch) or qipgui edit (send input)");
+  const command = args[0] === "view" || args[0] === "edit" ? args[0] : null;
+  const channel = command !== null;
+  if (channel) Object.assign(options, { channel: null, view: command === "view", yes: false });
+  for (let index = channel ? 1 : 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "-h" || arg === "--help") return { help: true };
     if (arg === "--stats") options.stats = true;
-    else if (connect && arg === "--view") options.view = true;
-    else if (connect && (arg === "-y" || arg === "--yes")) options.yes = true;
-    else if (connect && (arg === "-i" || arg === "--input")) throw new Error("connect takes its input from the channel, not from -i");
-    else if (connect && !arg.startsWith("-") && options.connect === null) options.connect = arg;
-    else if (connect && (arg === "-u" || arg === "--uniform") && !options.components.length) {
-      throw new Error("with connect, -u must follow a transform; the channel's component takes no local uniforms");
+    else if (command === "edit" && (arg === "-y" || arg === "--yes")) options.yes = true;
+    else if (channel && (arg === "-i" || arg === "--input")) throw new Error(`${command} takes its input from the channel, not from -i`);
+    else if (channel && !arg.startsWith("-") && options.channel === null) options.channel = arg;
+    else if (channel && (arg === "-u" || arg === "--uniform") && !options.components.length) {
+      throw new Error(`with ${command}, -u must follow a transform; the channel's component takes no local uniforms`);
     }
     else if (["-i", "--input", "-u", "--uniform", "--size", "--transport"].includes(arg)) {
       const value = args[++index];
@@ -971,9 +973,9 @@ export function parseArgs(args) {
       options.hosts.push(arg.toLowerCase());
     } else options.components.push({ path: arg, uniforms: options.components.length ? [] : leading });
   }
-  if (connect) {
-    if (options.connect === null) throw new Error("qipgui connect requires a channel URL; run --help for usage");
-    if (options.hosts.length) throw new Error("qipgui connect takes a channel URL and then transforms, not a leading host");
+  if (channel) {
+    if (options.channel === null) throw new Error(`qipgui ${command} requires a channel URL; run --help for usage`);
+    if (options.hosts.length) throw new Error(`qipgui ${command} takes a channel URL and then transforms, not a leading host`);
     delete options.input;
     return options;
   }
@@ -982,17 +984,17 @@ export function parseArgs(args) {
 }
 
 // Says what leaves this machine, and asks before any input can be sent.
-export async function confirmConnect(host, { stdin = process.stdin, stderr = process.stderr, knownEditor = false } = {}) {
-  if (!stdin.isTTY) throw new Error("qipgui connect sends your input to a server; pass --yes to permit that, or --view to only watch");
+export async function confirmEdit(host, { stdin = process.stdin, stderr = process.stderr, knownEditor = false } = {}) {
+  if (!stdin.isTTY) throw new Error("qipgui edit sends your input to a server; pass --yes to permit that, or use qipgui view to only watch");
   const prompt = createInterface({ input: stdin, output: stderr });
   try {
     const inputLine = knownEditor
       ? `Your keys and pointer events in this window are sent to ${host}.\n`
       : `If this URL permits editing, your keys and pointer events in this window are sent to ${host}.\n`;
     const answer = await prompt.question(
-      `qipgui connect is not local. ${host} chooses the component that runs here.\n` +
+      `qipgui edit is not local. ${host} chooses the component that runs here.\n` +
       inputLine +
-      `Use --view to only watch. Continue? [y/N] `,
+      `Use qipgui view to only watch. Continue? [y/N] `,
     );
     return /^y(es)?$/i.test(answer.trim());
   } finally {
@@ -1000,24 +1002,25 @@ export async function confirmConnect(host, { stdin = process.stdin, stderr = pro
   }
 }
 
-export async function connect(options, { fetch = globalThis.fetch, stdin = process.stdin, stderr = process.stderr, run = runGUI } = {}) {
+export async function joinChannel(options, { fetch = globalThis.fetch, stdin = process.stdin, stderr = process.stderr, run = runGUI } = {}) {
   // Checks the URL before the prompt, so the host that the prompt names is the real one.
-  const probe = new ChannelClient({ url: options.connect, view: options.view, fetch, apply: () => {} });
+  const probe = new ChannelClient({ url: options.channel, view: options.view, fetch, apply: () => {} });
   const transforms = [];
   for (const { path, uniforms } of options.components) {
     const data = await loadWasm(path, (bytes) => validateTransformBinary(bytes, path));
     transforms.push(createStage(data, path, uniforms));
   }
   let canWrite = null;
-  if (!options.view && !options.yes) canWrite = await probe.probe();
-  if (!options.view && canWrite !== false && !options.yes &&
-      !(await confirmConnect(printable(probe.host), { stdin, stderr, knownEditor: canWrite === true }))) {
+  if (!options.view) canWrite = await probe.probe();
+  if (canWrite === false) throw new Error("this channel URL only permits viewing; use qipgui view");
+  if (!options.view && !options.yes &&
+      !(await confirmEdit(printable(probe.host), { stdin, stderr, knownEditor: canWrite === true }))) {
     process.exitCode = 1;
     return;
   }
   await run({
     transforms, size: options.size, transport: options.transport, stats: options.stats ? new Stats() : null,
-    channel: { url: options.connect, view: options.view, fetch },
+    channel: { url: options.channel, view: options.view, fetch },
   });
 }
 
@@ -1027,7 +1030,7 @@ export async function main(args = process.argv.slice(2)) {
     process.stdout.write(usage());
     return;
   }
-  if (options.connect !== undefined) return connect(options);
+  if (options.channel !== undefined) return joinChannel(options);
   const stages = [];
   for (const { path, uniforms } of options.components) {
     const validate = stages.length ? validateTransformBinary : validateGUIBinary;

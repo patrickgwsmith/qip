@@ -351,8 +351,8 @@ async function main(args) {
   await host.listen(port);
   const channel = host.createChannel(host.addModule(await readFile(modulePath)), inputPath ? await readFile(inputPath) : undefined);
   process.stdout.write(
-    `View:  node npm/qipgui/qipgui.mjs connect ${channel.readURL}\n` +
-    `Edit:  node npm/qipgui/qipgui.mjs connect ${channel.writeURL}\n` +
+    `View:  node npm/qipgui/qipgui.mjs view ${channel.readURL}\n` +
+    `Edit:  node npm/qipgui/qipgui.mjs edit ${channel.writeURL}\n` +
     `Commands: module <file.wasm> [input-file], prefetch <file.wasm>, drop, close [reason], quit\n`,
   );
   for await (const line of createInterface({ input: process.stdin })) {

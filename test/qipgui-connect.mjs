@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   allowPermitsPost, ChannelClient, ChannelError, ChannelTimeline, fetchModule, formatUpdateBody, parseEntry, parseFieldLine, SSEParser,
 } from "../npm/qipgui/qip-channel.mjs";
-import { connect, createChannelStageLoader, parseArgs, runGUI } from "../npm/qipgui/qipgui.mjs";
+import { joinChannel, createChannelStageLoader, parseArgs, runGUI } from "../npm/qipgui/qipgui.mjs";
 import { createChannelServer } from "../tools/qipgui-channel-server.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -115,14 +115,21 @@ test("entries follow the field rules of the protocol", () => {
   assert.throws(() => new ChannelClient({ url: "http://example.org/v1/channels/x", apply() {} }), /HTTPS/);
 });
 
-test("connect arguments", () => {
-  assert.deepEqual(parseArgs(["connect", "--view", "https://sync.example.org/v1/channels/abc", "raster.wasm", "-u", "a=1"]), {
+test("view and edit arguments", () => {
+  assert.deepEqual(parseArgs(["view", "https://sync.example.org/v1/channels/abc", "raster.wasm", "-u", "a=1"]), {
     components: [{ path: "raster.wasm", uniforms: ["a=1"] }], hosts: [], size: "auto", transport: "direct", stats: false,
-    connect: "https://sync.example.org/v1/channels/abc", view: true, yes: false,
+    channel: "https://sync.example.org/v1/channels/abc", view: true, yes: false,
   });
-  assert.throws(() => parseArgs(["connect"]), /channel URL/);
-  assert.throws(() => parseArgs(["connect", "https://x.example/c", "-i", "file"]), /-i/);
-  assert.throws(() => parseArgs(["connect", "https://x.example/c", "-u", "a=1"]), /transform/);
+  assert.deepEqual(parseArgs(["edit", "--yes", "https://sync.example.org/v1/channels/abc"]), {
+    components: [], hosts: [], size: "auto", transport: "direct", stats: false,
+    channel: "https://sync.example.org/v1/channels/abc", view: false, yes: true,
+  });
+  assert.throws(() => parseArgs(["view"]), /channel URL/);
+  assert.throws(() => parseArgs(["edit"]), /channel URL/);
+  assert.throws(() => parseArgs(["view", "--yes", "https://x.example/c"]), /unknown option/);
+  assert.throws(() => parseArgs(["edit", "https://x.example/c", "-i", "file"]), /-i/);
+  assert.throws(() => parseArgs(["view", "https://x.example/c", "-u", "a=1"]), /transform/);
+  assert.throws(() => parseArgs(["connect", "https://x.example/c"]), /qipgui view .*qipgui edit/);
   assert.throws(() => parseArgs(["gui.wasm", "--view"]), /unknown option/);
 });
 
@@ -286,7 +293,7 @@ test("clients apply only the log, confirm their own batches, and reconnect witho
   await wait(50);
   assert.equal(viewerPosts.length, 0, "viewer never sends a POST when Allow omits POST");
 
-  // --view never sends.
+  // qipgui view never sends.
   viewer.client.send([KEY]);
   watcher.client.send([KEY]);
   await until(() => viewer.client.status.role === "viewer");
@@ -441,27 +448,37 @@ test("a log that does not start with a module, has non-increasing time, or fails
   assert.equal(fetchOptions.redirect, "error");
 });
 
-test("connect probes Allow with HEAD, skips prompt for viewers, and falls back when Allow is absent", async (t) => {
+test("view never asks, edit probes Allow with HEAD, and falls back when Allow is absent", async (t) => {
   const { host, channel } = await startServer(t);
   let ran = null;
   const fakeStdin = { isTTY: false };
-  // Read capability: HEAD sees Allow: GET, so connect skips prompt even without a TTY or --view.
-  await connect(parseArgs(["connect", channel.readURL]), {
-    stdin: fakeStdin,
-    run: async (args) => { ran = args; },
-  });
-  assert.equal(ran.channel.url, channel.readURL);
+  // view watches either kind of URL without asking, even without a TTY.
+  for (const url of [channel.readURL, channel.writeURL]) {
+    ran = null;
+    await joinChannel(parseArgs(["view", url]), { stdin: fakeStdin, run: async (args) => { ran = args; } });
+    assert.equal(ran.channel.url, url);
+    assert.equal(ran.channel.view, true);
+  }
 
-  // Write capability: HEAD sees Allow: GET, POST, so connect prompts (and fails on non-TTY without --yes).
+  // edit with a read capability: HEAD sees Allow: GET, so it fails and points to view.
   await assert.rejects(
-    connect(parseArgs(["connect", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
+    joinChannel(parseArgs(["edit", channel.readURL]), { stdin: fakeStdin, run: async () => {} }),
+    /use qipgui view/,
+  );
+
+  // edit with a write capability: HEAD sees Allow: GET, POST, so it asks (and fails on non-TTY without --yes).
+  await assert.rejects(
+    joinChannel(parseArgs(["edit", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
     /pass --yes/,
   );
+  ran = null;
+  await joinChannel(parseArgs(["edit", "--yes", channel.writeURL]), { stdin: fakeStdin, run: async (args) => { ran = args; } });
+  assert.equal(ran.channel.view, false);
 
   // Deleted channel: HEAD gets 404 and fails fast before prompting.
   host.deleteChannel(channel);
   await assert.rejects(
-    connect(parseArgs(["connect", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
+    joinChannel(parseArgs(["edit", channel.writeURL]), { stdin: fakeStdin, run: async () => {} }),
     /does not exist/,
   );
 
@@ -521,7 +538,7 @@ class FakeTTY extends EventEmitter {
   }
 }
 
-// Runs qipgui connect against a fake terminal and keeps the stages it loads.
+// Runs qipgui view or edit against a fake terminal and keeps the stages it loads.
 function terminal(url, { view = false, fetch } = {}) {
   const stdin = new FakeTTY();
   const stdout = new FakeTTY();
@@ -598,8 +615,8 @@ test("two qipgui terminals on one channel show the same state as a replay of the
   assert.notDeepEqual(editor.frame(), blank, "the calculator shows the input");
   assert.deepEqual(viewer.frame(), editor.frame());
   assert.ok(viewer.frames() >= 2, "the viewer draws the update");
-  assert.match(editor.text(), /connect 127\.0\.0\.1:\d+ · editor: your input is sent · seq \d+/);
-  assert.match(viewer.text(), /connect 127\.0\.0\.1:\d+ · viewer · seq \d+/);
+  assert.match(editor.text(), /127\.0\.0\.1:\d+ · editor: your input is sent · seq \d+/);
+  assert.match(viewer.text(), /127\.0\.0\.1:\d+ · viewer · seq \d+/);
 
   // A client that joins late replays the log to the same state.
   const late = terminal(channel.readURL, { view: true });
