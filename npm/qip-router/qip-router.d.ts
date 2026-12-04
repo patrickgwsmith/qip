@@ -19,6 +19,13 @@ export interface QIPRouterOptions {
    */
   includeMultipartSource?: boolean;
   /**
+   * Add `/view-source`, an index of the site's Markdown, recipes and
+   * components, plus the recipe and component source files under
+   * `/view-source/recipes/` and `/view-source/components/`, like
+   * `--view-source`. Requires a recipes directory.
+   */
+  viewSource?: boolean;
+  /**
    * Route only content files under these paths, relative to the content root.
    * With no include paths, every content file is a candidate.
    */

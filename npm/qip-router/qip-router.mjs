@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { createServer, STATUS_CODES } from "node:http";
-import { realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { extname, join, posix, relative, resolve } from "node:path";
@@ -380,6 +380,205 @@ function buildSourceMultipart(files) {
 // Escapes a part name as the WHATWG multipart/form-data encoding does.
 function escapeMultipartName(name) {
   return name.replace(/[\n\r"]/g, (char) => (char === "\n" ? "%0A" : char === "\r" ? "%0D" : "%22"));
+}
+
+const viewSourceIndexPath = "/view-source";
+const viewSourceRecipesPrefix = "/view-source/recipes/";
+const viewSourceComponentsPrefix = "/view-source/components/";
+
+// Builds the --view-source routes: the /view-source index, then every recipe
+// source file, then every component source file except .wasm, which the index
+// links at its own path. Values are { body, contentType }, in the order Go
+// appends them to a WARC. Keep in sync with buildRecipeSourceWARCRecords in
+// cmd/router.go and internal/viewsource.go.
+async function loadViewSource(recipesRoot, componentsRoot, sitePaths) {
+  if (!(await isDirectoryAsync(recipesRoot))) {
+    throw new Error(`--view-source requires a recipes directory (--recipes <dir>): ${recipesRoot} does not exist`);
+  }
+  const toAssets = (files, prefix) => files.map(({ name, body }) => ({
+    requestPath: `${prefix}${name}`,
+    body,
+    contentType: viewSourceContentType(name, body),
+  }));
+  const recipeAssets = toAssets(await collectSourceFiles(recipesRoot, () => true), viewSourceRecipesPrefix);
+  const componentAssets = (await isDirectoryAsync(componentsRoot))
+    ? toAssets(await collectSourceFiles(componentsRoot, (relPath) => goExt(relPath).toLowerCase() !== ".wasm"), viewSourceComponentsPrefix)
+    : [];
+  const routes = new Map();
+  routes.set(viewSourceIndexPath, {
+    body: buildViewSourceIndexHTML(recipeAssets, sitePaths, componentAssets),
+    contentType: "text/html; charset=utf-8",
+  });
+  for (const asset of [...recipeAssets, ...componentAssets]) {
+    routes.set(asset.requestPath, { body: asset.body, contentType: asset.contentType });
+  }
+  return routes;
+}
+
+// Go's filepath.Ext: the suffix from the last dot in the final element.
+function goExt(path) {
+  for (let index = path.length - 1; index >= 0 && path[index] !== "/"; index -= 1) {
+    if (path[index] === ".") return path.slice(index);
+  }
+  return "";
+}
+
+function compareBytes(a, b) {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+// Lists the Content, Recipes and Components sections of /view-source.
+// sitePaths are the archived request paths: their Markdown files are the
+// Content section, and their .wasm files join the Components section. Keep in
+// sync with BuildViewSourceIndexHTML in internal/viewsource.go.
+function buildViewSourceIndexHTML(recipeAssets, sitePaths, componentAssets) {
+  const markdownPaths = [...new Set(sitePaths.filter((path) => {
+    const extension = goExt(path).toLowerCase();
+    return extension === ".md" || extension === ".markdown";
+  }).map((path) => (path.startsWith("/") ? path : `/${path}`)))].sort(compareBytes);
+  const components = new Map();
+  for (const asset of componentAssets) {
+    components.set(asset.requestPath.slice(viewSourceComponentsPrefix.length), viewSourceHref(asset.requestPath));
+  }
+  // A module served at its own path is linked there rather than as source.
+  for (const path of sitePaths) {
+    if (!path.startsWith("/") || !path.endsWith(".wasm")) continue;
+    const clean = posix.normalize(path);
+    components.set(clean.slice(1), viewSourceHref(clean));
+  }
+  const item = (href, label) => `<li><a href="${escapeGoHTML(href)}">${escapeGoHTML(label)}</a></li>`;
+  let html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>/view-source</title><style>" +
+    ":root{font-family:system-ui,sans-serif}body{margin:0;padding:1.5rem 1rem;display:flex;justify-content:center}main{width:100%;max-width:44rem;line-height:1.5}h1{margin:0 0 1rem}h2{margin:1.5rem 0 .5rem}ul{padding-left:1.25rem}" +
+    "</style></head><body><main><h1>View Source</h1>";
+  html += "<h2>Content</h2><ul>";
+  for (const path of markdownPaths) html += item(viewSourceHref(path), path);
+  html += "</ul><h2>Recipes</h2><ul>";
+  for (const asset of recipeAssets) html += item(viewSourceHref(asset.requestPath), asset.requestPath.slice(viewSourceRecipesPrefix.length));
+  html += "</ul><h2>Components</h2><ul>";
+  for (const label of [...components.keys()].sort(compareBytes)) html += item(components.get(label), label);
+  html += "</ul></main></body></html>\n";
+  return encoder.encode(html);
+}
+
+// Go's html.EscapeString.
+function escapeGoHTML(text) {
+  return text.replace(/[&'<>"]/g, (char) => ({ "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;", '"': "&#34;" })[char]);
+}
+
+// Escapes each segment as Go's url.PathEscape does. Keep in sync with
+// requestPathForHref in internal/viewsource.go.
+function viewSourceHref(requestPath) {
+  const path = requestPath.startsWith("/") ? requestPath.slice(1) : requestPath;
+  return `/${path.split("/").map((segment) => {
+    let out = "";
+    for (const byte of Buffer.from(segment, "utf8")) {
+      const char = String.fromCharCode(byte);
+      out += /[A-Za-z0-9\-_.~$&+:=@]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+    }
+    return out;
+  }).join("/")}`;
+}
+
+// Matches detectViewSourceContentType in internal/viewsource.go, including
+// its fallback to Go's mime.TypeByExtension and then UTF-8 sniffing.
+function viewSourceContentType(relPath, body) {
+  const extension = goExt(relPath).toLowerCase();
+  switch (extension) {
+    case ".wasm": return "application/wasm";
+    case ".zig": return "text/plain; charset=utf-8";
+    case ".c": case ".h": return "text/x-c; charset=utf-8";
+    case ".css": return "text/css; charset=utf-8";
+    case ".js": case ".mjs": return "text/javascript; charset=utf-8";
+    case ".json": return "application/json";
+    case ".md": case ".markdown": return "text/markdown; charset=utf-8";
+    case ".html": case ".htm": return "text/html; charset=utf-8";
+  }
+  const byExtension = goTypeByExtension(extension);
+  if (byExtension) return byExtension;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(body);
+    return "text/plain; charset=utf-8";
+  } catch {
+    return "application/octet-stream";
+  }
+}
+
+// Go's builtin MIME table (go1.26 mime/type.go builtinTypesLower).
+const goBuiltinMimeTypes = {
+  ".ai": "application/postscript", ".apk": "application/vnd.android.package-archive", ".apng": "image/apng",
+  ".avif": "image/avif", ".bin": "application/octet-stream", ".bmp": "image/bmp", ".com": "application/octet-stream",
+  ".css": "text/css; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".ehtml": "text/html; charset=utf-8",
+  ".eml": "message/rfc822", ".eps": "application/postscript", ".exe": "application/octet-stream", ".flac": "audio/flac",
+  ".gif": "image/gif", ".gz": "application/gzip", ".htm": "text/html; charset=utf-8", ".html": "text/html; charset=utf-8",
+  ".ico": "image/vnd.microsoft.icon", ".ics": "text/calendar; charset=utf-8", ".jfif": "image/jpeg", ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg", ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".m4a": "audio/mp4",
+  ".mjs": "text/javascript; charset=utf-8", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".oga": "audio/ogg",
+  ".ogg": "audio/ogg", ".ogv": "video/ogg", ".opus": "audio/ogg", ".pdf": "application/pdf", ".pjp": "image/jpeg",
+  ".pjpeg": "image/jpeg", ".png": "image/png", ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".ps": "application/postscript",
+  ".rdf": "application/rdf+xml", ".rtf": "application/rtf", ".shtml": "text/html; charset=utf-8", ".svg": "image/svg+xml",
+  ".text": "text/plain; charset=utf-8", ".tif": "image/tiff", ".tiff": "image/tiff", ".txt": "text/plain; charset=utf-8",
+  ".vtt": "text/vtt; charset=utf-8", ".wasm": "application/wasm", ".wav": "audio/wav", ".webm": "audio/webm",
+  ".webp": "image/webp", ".xbl": "text/xml; charset=utf-8", ".xbm": "image/x-xbitmap", ".xht": "application/xhtml+xml",
+  ".xhtml": "application/xhtml+xml", ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xml": "text/xml; charset=utf-8",
+  ".xsl": "text/xml; charset=utf-8", ".zip": "application/zip",
+};
+
+let goMimeTables;
+
+// Go's mime.TypeByExtension on Unix: the builtin table, then the first
+// FreeDesktop globs2 database found, or else every mime.types file, which
+// override the builtin types. Like Go, it depends on the machine's files.
+function goTypeByExtension(extension) {
+  if (!goMimeTables) {
+    const exact = new Map(Object.entries(goBuiltinMimeTypes));
+    const lower = new Map(exact);
+    const setType = (ext, type) => {
+      const media = type.split(";")[0].trim();
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(media) || type.includes(";")) return;
+      const value = type.startsWith("text/") ? `${type.toLowerCase()}; charset=utf-8` : type;
+      exact.set(ext, value);
+      lower.set(ext.toLowerCase(), value);
+    };
+    const read = (file) => {
+      try {
+        return readFileSync(file, "utf8");
+      } catch {
+        return undefined;
+      }
+    };
+    let globs;
+    for (const file of ["/usr/local/share/mime/globs2", "/usr/share/mime/globs2"]) {
+      if ((globs = read(file)) !== undefined) break;
+    }
+    if (process.platform === "win32") {
+      // Go reads the registry on Windows, which this does not attempt.
+    } else if (globs !== undefined) {
+      for (const line of globs.split("\n")) {
+        const fields = line.split(":");
+        if (fields.length < 3 || fields[0].length < 1 || fields[2].length < 3) continue;
+        if (fields[0][0] === "#" || fields[2][0] !== "*" || fields[2][1] !== ".") continue;
+        const ext = fields[2].slice(1);
+        if (/[?*[]/.test(ext) || exact.has(ext)) continue;
+        setType(ext, fields[1]);
+      }
+    } else {
+      for (const file of ["/etc/mime.types", "/etc/apache2/mime.types", "/etc/apache/mime.types", "/etc/httpd/conf/mime.types"]) {
+        for (const line of (read(file) ?? "").split("\n")) {
+          const fields = line.trim().split(/\s+/).filter(Boolean);
+          if (fields.length <= 1 || fields[0][0] === "#") continue;
+          for (const ext of fields.slice(1)) {
+            if (ext[0] === "#") break;
+            setType(`.${ext}`, fields[0]);
+          }
+        }
+      }
+    }
+    goMimeTables = { exact, lower };
+  }
+  return goMimeTables.exact.get(extension) ?? goMimeTables.lower.get(extension.toLowerCase()) ?? "";
 }
 
 async function walkFiles(root, { skipReserved = false, entryKind = "content" } = {}) {
@@ -2090,7 +2289,8 @@ export async function createQIPRouter(options = {}) {
     // routes are the routes the content filter allows. contextRoutes are all
     // content routes: parent pages outside the filter still supply layouts.
     const routes = filterContentRoutes(contextRoutes, contentFilter);
-    const current = { routes, contextRoutes, components, elements, sourceMultiparts, recipes, wasmChecks, checkedComponents, derived: null };
+    const current = { routes, contextRoutes, components, elements, sourceMultiparts, viewSource: new Map(), recipes, wasmChecks, checkedComponents, derived: null };
+    if (options.viewSource) current.viewSource = await loadViewSource(recipesRoot, componentsRoot, archivePaths(current));
     current.partialBlocks = createPartialBlockHost(current);
     if (recipes.has("application/warc")) {
       const home = await baseResponseForGeneration("/", current, { parent: true });
@@ -2127,6 +2327,10 @@ export async function createQIPRouter(options = {}) {
     // --include-multipart-source bodies are stored bytes, like components.
     const sourceMultipart = current.sourceMultiparts.get(pathname);
     if (sourceMultipart) return makeResponse(200, sourceMultipart.contentType, sourceMultipart.body, {}, false);
+
+    // --view-source pages are stored bytes too, and no recipe renders them.
+    const viewSource = current.viewSource.get(pathname);
+    if (viewSource) return makeResponse(200, viewSource.contentType, viewSource.body, {}, false);
 
     const element = current.elements.get(pathname);
     if (element) {
@@ -2204,6 +2408,12 @@ export async function createQIPRouter(options = {}) {
       }
       inputPaths.add(pathname);
       records.push(buildWarcRecord(`${origin}${pathname}`, response));
+    }
+    // Like Go, --view-source records follow the sorted site records, so the
+    // WARC recipes see them but do not render them as content.
+    for (const [pathname, { body, contentType }] of current.viewSource) {
+      inputPaths.add(pathname);
+      records.push(buildWarcRecord(`${origin}${pathname}`, makeResponse(200, contentType, body, {}, false)));
     }
     return { archive: concat(records), inputPaths, contextURIs, missing };
   }
@@ -2340,7 +2550,7 @@ export async function createQIPRouter(options = {}) {
       if (missing) return missing;
       return makeResponse(404, "text/plain", "404 page not found\n");
     }
-    if (current.recipes.has("application/warc") && !current.components.has(canonical) && !current.sourceMultiparts.has(canonical) && !current.elements.has(canonical)) {
+    if (current.recipes.has("application/warc") && !current.components.has(canonical) && !current.sourceMultiparts.has(canonical) && !current.viewSource.has(canonical) && !current.elements.has(canonical)) {
       const archive = await kindredArchive(canonical, response, current);
       const rendered = await current.recipes.render("application/warc", archive);
       const targetURI = `http://qip.local${canonical}`;
@@ -2659,6 +2869,10 @@ function usage() {
     `  --include-multipart-source  Add /_components.multipart and\n` +
     `                   /_recipes.multipart holding the source files of the\n` +
     `                   components and recipes directories\n` +
+    `  --view-source    Add /view-source, an index of the site's Markdown,\n` +
+    `                   recipes and components, plus the recipe and component\n` +
+    `                   source files under /view-source/recipes/ and\n` +
+    `                   /view-source/components/\n` +
     `  --check-kindred  With warc, rerun each page's WARC recipes with only its\n` +
     `                   Kindred Routes and fail if any output differs. A page\n` +
     `                   that takes over 5s stops the check and fails it\n\n` +
@@ -2693,6 +2907,7 @@ function parseCLI(argv) {
     else if (arg === "-o" || arg === "--output") options.output = rest[++index];
     else if (arg === "--check-kindred") options.checkKindred = true;
     else if (arg === "--include-multipart-source") options.includeMultipartSource = true;
+    else if (arg === "--view-source") options.viewSource = true;
     else if (arg === "--include" || arg === "--exclude") {
       const value = rest[++index];
       if (value === undefined) throw new Error(`${arg} requires a path`);

@@ -105,6 +105,23 @@ is derived from the files, so the bytes match the Go router's. Like
 components, these routes run no recipes. Details are in the
 [router specification](https://qip.dev/docs/router-spec#source-multipart).
 
+`--view-source` (the `viewSource` option) adds `/view-source`, as the Go
+router's `--view-source` does:
+
+```sh
+qip-router warc -C ./site --view-source -o site.warc
+```
+
+`/view-source` is an index page linking the site's Markdown files, recipe
+files and components. The recipe files are served under
+`/view-source/recipes/`, and the component source files, except `.wasm`, under
+`/view-source/components/`. Files are chosen as for
+`--include-multipart-source`. Content types match the Go router's, which fall
+back to the machine's MIME database, so they can differ between machines. In a
+WARC these records come after the site's records. The WARC recipes see them,
+but they run no other recipes. The flag is an error when the recipes directory
+does not exist.
+
 The development server listens on `127.0.0.1:4000` by default. Existing
 content files are read for each request. A browser hard refresh reloads the
 route table and recipe modules, so newly added files and changed recipes take

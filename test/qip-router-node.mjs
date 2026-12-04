@@ -228,6 +228,59 @@ test("Node router --include-multipart-source adds /_components.multipart and /_r
   await assert.rejects(createQIPRouter({ contentRoot: bare, includeMultipartSource: true }), /--include-multipart-source requires/);
 });
 
+test("Node router --view-source matches the Go router's /view-source", async () => {
+  const contentRoot = await fixtureSite();
+  const files = {
+    [join(contentRoot, "_recipes", "README.md")]: "recipes\n",
+    [join(contentRoot, "_recipes", "notes with space.txt")]: "space\n",
+    [join(contentRoot, "_recipes", "query.sql")]: "select 1;\n",
+    [join(contentRoot, "_recipes", "Makefile")]: "all:\n",
+    [join(contentRoot, "_recipes", "invalid-utf8")]: Buffer.from([0xff, 0xfe, 0x00]),
+    [join(contentRoot, "_components", "demo", "main.zig")]: "pub fn main() void {}\n",
+    [join(contentRoot, "_components", "demo", "it's <a&b>.txt")]: "escape\n",
+    [join(contentRoot, "_components", "café.c")]: "int main;\n",
+    [join(contentRoot, "_components", ".hidden", "skip.txt")]: "hidden\n",
+    [join(contentRoot, "tools", "tool.wasm")]: globalAccessorComponent,
+    [join(contentRoot, "notes.markdown")]: "# Notes\n",
+  };
+  for (const [path, body] of Object.entries(files)) {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, body);
+  }
+
+  const router = await createQIPRouter({ contentRoot, viewSource: true });
+  const index = await router.get("/view-source");
+  assert.equal(index.status, 200);
+  assert.equal(index.headers.get("content-type"), "text/html; charset=utf-8");
+  const html = new TextDecoder().decode(index.body);
+  assert.match(html, /<a href="\/docs\/guide\.md">\/docs\/guide\.md<\/a>/);
+  assert.match(html, /<a href="\/view-source\/recipes\/notes%20with%20space\.txt">notes with space\.txt<\/a>/);
+  // Served modules link to their own path, from components or content.
+  assert.match(html, /<a href="\/demo\/markdown\.wasm">demo\/markdown\.wasm<\/a>/);
+  assert.match(html, /<a href="\/tools\/tool\.wasm">tools\/tool\.wasm<\/a>/);
+  assert.match(html, /<a href="\/view-source\/components\/demo\/it%27s%20%3Ca&amp;b%3E\.txt">demo\/it&#39;s &lt;a&amp;b&gt;\.txt<\/a>/);
+  assert.doesNotMatch(html, /hidden/);
+  const zig = await router.get("/view-source/components/demo/main.zig");
+  assert.equal(zig.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(new TextDecoder().decode(zig.body), "pub fn main() void {}\n");
+  assert.equal((await router.get("/view-source/recipes/invalid-utf8")).headers.get("content-type"), "application/octet-stream");
+  assert.equal((await router.get("/view-source/components/demo/markdown.wasm")).status, 404);
+
+  const archive = Buffer.from(await router.warc());
+  const goWarc = await execFileAsync(join(root, "qip"), ["router", "warc", "-C", contentRoot, "--view-source", "-o", "-"], { encoding: "buffer" });
+  assertSameArchive(archive, goWarc.stdout);
+  const cli = join(root, "npm", "qip-router", "qip-router.mjs");
+  const output = join(await mkdtemp(join(tmpdir(), "qip-node-router-view-source-out-")), "site.warc");
+  await execFileAsync(process.execPath, [cli, "warc", "-C", contentRoot, "--view-source", "-o", output]);
+  assert.deepEqual(await readFile(output), archive);
+
+  // Opt-in, and an error without a recipes directory.
+  const plain = await createQIPRouter({ contentRoot });
+  assert.equal((await plain.get("/view-source")).status, 404);
+  assert.doesNotMatch(Buffer.from(await plain.warc()).toString("latin1"), /view-source/);
+  await assert.rejects(createQIPRouter({ contentRoot, recipesRoot: join(contentRoot, "missing"), viewSource: true }), /--view-source requires a recipes directory/);
+});
+
 test("Node router renders <?start ...?> blocks before Kindred Routes and the WARC layer", async () => {
   // The full contract is in compliance/qip-router-partial-blocks.comply.wasm,
   // run against this router by test/qip-router-partial-blocks-node.mjs.
