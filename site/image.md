@@ -152,6 +152,8 @@ Related tool: [vectorize image](/image/vectorize).
 - [`ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm`](/image/ktx2/ktx2-rgba32float-to-bmp-b8g8r8a8-srgb.wasm) converts floating-point RGBA pixels to an 8-bit sRGB BMP image.
 - [`ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm`](/image/ktx2/ktx2-rgba32float-to-ktx2-r8g8b8a8-srgb.wasm) converts floating-point RGBA pixels to 8-bit sRGB KTX2.
 
+Related tool: [color blindness simulator](/image/color-blind).
+
 ## JPEG 2000 (`image/jp2`)
 
 - [`jp2-to-bmp-b8g8r8a8-srgb.wasm`](/image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm) decodes JPEG 2000 to an 8-bit sRGB BMP image.

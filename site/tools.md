@@ -39,6 +39,7 @@ Browse the complete lists of [`text/*` components](/text), [`image/*` components
 - [Compress image](/image/compress) compares lossy WebP, AVIF, JPEG, and JPEG XL encodes locally, ordered by file size.
 - [Resize image](/image/resize) uses Lanczos3 for reduction and Mitchell-Netravali bicubic reconstruction for enlargement.
 - [Convert WebP to PNG](/image/webp-to-png) decodes static lossy or lossless WebP locally.
+- [Color blindness simulator](/image/color-blind) shows how an image may look with protan, deutan, or tritan color vision at adjustable severity.
 - [WAV to MP3 encoder](/mp3) encodes 16-bit PCM WAV to constant-bitrate MP3 locally with LAME.
 - [Syntax highlighter](/syntax-highlight) turns pasted code into self-contained highlighted HTML.
 - [Syntax highlight comparison](/syntax-highlight-comparison) compares QIP with gpu-lexer, Sugar High, Prism, Starry Night, and Shiki.
