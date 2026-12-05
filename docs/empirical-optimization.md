@@ -22,7 +22,7 @@ No single measurement describes component performance.
 | Does the component satisfy its contract? | `qip comply`, unit tests, property tests, and fuzzing | Accepted inputs, exact outputs, rejection, and invariants | A test can only check behavior that its oracle or generator defines. |
 | Is the component faster? | `qip bench` and `qipx bench` | Elapsed time in wazero and a warmed JavaScript runtime | The result applies to the selected inputs, runtime, and lifecycle. |
 | What work ran for this input? | qipdb | Executed instructions, calls, branches, loop iterations, memory reads, and memory writes | qipdb is an interpreter. Its execution time is not production execution time. |
-| What does the compiled module contain? | [`wasm-counts.wasm`](/docs/wasm-counts) | Static code, control-flow, memory, data, and instruction counts | Static counts do not identify hot code or predict elapsed time. |
+| What does the compiled module contain? | [`wasm-counts.wasm`](/wasm-inspector/wasm-counts) | Static code, control-flow, memory, data, and instruction counts | Static counts do not identify hot code or predict elapsed time. |
 | How much space does it use? | `qip bench` and file compression tools | Raw and compressed Wasm size, declared linear memory, and observed allocation | Declared memory and touched memory are different quantities. |
 
 Use counts to form and test a hypothesis. Use wall-clock measurements to decide

@@ -29,7 +29,7 @@ page,region,initialized_bytes,reads,bytes_read,writes,bytes_written,distinct_byt
 
 The request uses the same `component`, `input`, and `uniforms[<key>]` fields
 and the same `instruction_budget` uniform as
-[the QIP Content interpreter](/docs/qip-content-interpreter).
+[the QIP Content interpreter](/component-debugger/qip-content-interpreter).
 
 ## Columns
 

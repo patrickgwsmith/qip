@@ -155,7 +155,7 @@ panel. The page adds timestamp markers to that recording. Developer Tools and
 console logging add some overhead, so compare several keypresses.
 
 Turn on **Memory thermal** to run
-[the memory heat map tool](/docs/qip-interpret-memory-thermal-ktx2) on the same
+[the memory heat map tool](/component-debugger/qip-interpret-memory-thermal-ktx2) on the same
 component and input. It draws one pixel per byte of each 64 KiB page that
 `render` touched, 256 bytes per row, with tiles stacked top to bottom. Red is
 the instructions spent producing a byte, green is loop iterations, blue is
@@ -675,9 +675,20 @@ How qipdb's counters guided real optimizations of QIP components:
 - [Optimizing HTML escaping](/component-debugger/optimizing-html-escape)
 - [Optimizing HTML link extraction](/component-debugger/optimizing-html-link-extractor)
 - [Optimizing `autolink-https`](/component-debugger/optimizing-autolink-https)
+- [Optimizing two zero-copy candidates](/component-debugger/optimizing-zero-copy-candidates)
 
 See [Empirical Component Optimization](/docs/empirical-optimization) for the
 method behind them.
+
+## Components built on the interpreter
+
+Other Content components run a component in the same bounded interpreter:
+
+- [Running a Content component in the QIP interpreter](/component-debugger/qip-content-interpreter)
+- [Resolving a router path in the QIP interpreter](/component-debugger/qip-router-get)
+- [Checking compliance in the QIP interpreter](/component-debugger/qipok-wasm)
+- [Counting memory page reads and writes](/component-debugger/qip-interpret-memory-page-writes-csv)
+- [Drawing a memory heat map](/component-debugger/qip-interpret-memory-thermal-ktx2)
 
 Download: <a href="/tui/qipdb.wasm" download>qipdb.wasm</a>
 (<qip-content-size src="/tui/qipdb.wasm"></qip-content-size>).

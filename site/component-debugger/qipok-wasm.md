@@ -72,7 +72,7 @@ bridge creates a new instance.
   buffer. It does not check the Strict Wasm Profile or the static shape of the
   exported functions.
 - An implementation must load in the interpreter. A Wasm feature outside the
-  [interpreter's profile](/docs/qip-content-interpreter), or a declared memory
+  [interpreter's profile](/component-debugger/qip-content-interpreter), or a declared memory
   above 176 MiB, gives a `FAIL` line for the implementation. In this repo,
   `mermaid-to-unicode-html.wasm` and the two BMP and JPEG suite
   implementations fail for these reasons.

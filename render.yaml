@@ -70,6 +70,12 @@ services:
         source: "/docs/module-contract.uri"
         destination: "/docs/component-contract"
       - type: redirect
+        source: "/docs/nontrapping-divides"
+        destination: "/wasm-inspector/nontrapping-divides"
+      - type: redirect
+        source: "/docs/nontrapping-divides.uri"
+        destination: "/wasm-inspector/nontrapping-divides"
+      - type: redirect
         source: "/docs/optimizing-autolink-https-with-qipdb"
         destination: "/component-debugger/optimizing-autolink-https"
       - type: redirect
@@ -93,6 +99,12 @@ services:
       - type: redirect
         source: "/docs/optimizing-rgb-to-hex-with-qipdb.uri"
         destination: "/component-debugger/optimizing-rgb-to-hex"
+      - type: redirect
+        source: "/docs/optimizing-zero-copy-candidates"
+        destination: "/component-debugger/optimizing-zero-copy-candidates"
+      - type: redirect
+        source: "/docs/optimizing-zero-copy-candidates.uri"
+        destination: "/component-debugger/optimizing-zero-copy-candidates"
       - type: redirect
         source: "/docs/qip-cli"
         destination: "/docs/cli"
@@ -118,11 +130,59 @@ services:
         source: "/docs/qip-component-to-zig.uri"
         destination: "/docs/qip-component-to-native"
       - type: redirect
+        source: "/docs/qip-content-interpreter"
+        destination: "/component-debugger/qip-content-interpreter"
+      - type: redirect
+        source: "/docs/qip-content-interpreter.uri"
+        destination: "/component-debugger/qip-content-interpreter"
+      - type: redirect
+        source: "/docs/qip-interpret-memory-page-writes-csv"
+        destination: "/component-debugger/qip-interpret-memory-page-writes-csv"
+      - type: redirect
+        source: "/docs/qip-interpret-memory-page-writes-csv.uri"
+        destination: "/component-debugger/qip-interpret-memory-page-writes-csv"
+      - type: redirect
+        source: "/docs/qip-interpret-memory-thermal-ktx2"
+        destination: "/component-debugger/qip-interpret-memory-thermal-ktx2"
+      - type: redirect
+        source: "/docs/qip-interpret-memory-thermal-ktx2.uri"
+        destination: "/component-debugger/qip-interpret-memory-thermal-ktx2"
+      - type: redirect
         source: "/docs/qip-preview"
         destination: "/docs/qip-elements"
       - type: redirect
         source: "/docs/qip-preview.uri"
         destination: "/docs/qip-elements"
+      - type: redirect
+        source: "/docs/qip-router-get"
+        destination: "/component-debugger/qip-router-get"
+      - type: redirect
+        source: "/docs/qip-router-get.uri"
+        destination: "/component-debugger/qip-router-get"
+      - type: redirect
+        source: "/docs/qipok-wasm"
+        destination: "/component-debugger/qipok-wasm"
+      - type: redirect
+        source: "/docs/qipok-wasm.uri"
+        destination: "/component-debugger/qipok-wasm"
+      - type: redirect
+        source: "/docs/qipx"
+        destination: "/docs/cli"
+      - type: redirect
+        source: "/docs/qipx.uri"
+        destination: "/docs/cli"
+      - type: redirect
+        source: "/docs/render-cyclomatic-complexity"
+        destination: "/wasm-inspector/render-cyclomatic-complexity"
+      - type: redirect
+        source: "/docs/render-cyclomatic-complexity.uri"
+        destination: "/wasm-inspector/render-cyclomatic-complexity"
+      - type: redirect
+        source: "/docs/reveal-input"
+        destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/docs/reveal-input.uri"
+        destination: "/docs/time-and-events"
       - type: redirect
         source: "/docs/routing-recipes"
         destination: "/docs/router-spec"
@@ -159,6 +219,12 @@ services:
       - type: redirect
         source: "/docs/timed-and-eventful-components.uri"
         destination: "/docs/time-and-events"
+      - type: redirect
+        source: "/docs/wasm-counts"
+        destination: "/wasm-inspector/wasm-counts"
+      - type: redirect
+        source: "/docs/wasm-counts.uri"
+        destination: "/wasm-inspector/wasm-counts"
       - type: redirect
         source: "/favicon"
         destination: "/image/favicon"

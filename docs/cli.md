@@ -8,7 +8,7 @@ Five command-line hosts run QIP components. Every one has a Node.js version, whi
 | [`qipx`](#qipx) | Node.js, Rust | Content and [TUI components](/docs/tui-components), and [Compliance oracles](/docs/comply) | Run, dry-run, benchmark and check components from one tool. |
 | [`qipok`](#qipok) | Node.js | Content components, files or directories, and [Compliance suites](/docs/comply) | Check components follow the Content ABI and pass their suites, as `qipx comply` does. |
 | [`qiptui`](#qiptui) | Node.js | One TUI component, or one plain-text Content component | Use an interactive text component in a terminal. |
-| [`qipgui`](#qipgui) | Node.js | One [GUI component](/docs/gui-components), plus optional transforms | Use a pixel-based component in a terminal with Kitty graphics. A prototype. |
+| [`qipgui`](#qipgui) | Node.js | One [GUI component](/docs/gui-components), plus optional transforms | Use a pixel-based component in a terminal with Kitty graphics. |
 
 `qipdo` and `qipx run` behave the same: they share a test suite with the Rust `qipx`. Pick `qipdo` when you only need to run pipelines, and `qipx` when you also want to benchmark or check compliance.
 
@@ -22,9 +22,15 @@ Components are `.wasm` paths. A dotted DNS name such as `qip.dev` before the fir
 printf '# Hello\n' | npx qipdo qip.dev text/markdown/gfm-commonmark.0.31.2.wasm
 ```
 
-An existing local file always wins. `qipdo` and `qipx` save each download at its relative path, so later runs stay local. `qiptui` and `qipgui` keep downloads in memory for that run only, and also accept a hosted path such as `qip.dev/tui/calendar-gregorian.wasm`.
+A host is a dotted ASCII DNS name with an optional port. Do not include `https://`, credentials, a path, a query or a fragment. IP addresses and `localhost` are not supported.
 
-Downloads have a 16 MiB limit, a 30-second timeout, and follow at most two redirects within the same HTTPS origin. Naming a host trusts it to supply executable component bytes.
+An existing local file always wins. `qipdo` and `qipx` save each download at its relative path, so later runs stay local. They create missing parent directories but never replace an existing file. `qiptui` and `qipgui` keep downloads in memory for that run only, and also accept a hosted path such as `qip.dev/tui/calendar-gregorian.wasm`.
+
+Only missing, safe relative paths that end in `.wasm` can use a host. Absolute paths, `..` segments, backslashes, queries, fragments and local directories are never fetched. The same rules apply to components and `--suite` oracles given to `comply`.
+
+Hosts are tried in order. The CLI moves to the next host after a connection or TLS failure, a timeout, HTTP 404 or 410, or HTTP 5xx. Any other HTTP error stops resolution. So does a response that is not valid for its command; it is not saved. This stops a later mirror from hiding a bad first host.
+
+Downloads have a 16 MiB limit, a 30-second timeout, and follow at most two redirects within the same HTTPS origin. A redirect to another origin stops resolution. Naming a host trusts it to supply executable component bytes, and each fallback host learns every component path requested from it.
 
 ### Input
 
@@ -35,7 +41,28 @@ Downloads have a 16 MiB limit, a 30-second timeout, and follow at most two redir
 | `-F name=@path` | Add a file's bytes, with its basename as the filename. |
 | `-F 'name=<path'` | Add a file's bytes as a regular field, without a filename. |
 
-With no input option, `qipdo` and `qipx run` read stdin. Combining `-i` with `-F` builds `multipart/related` input instead. See [Multipart input](/docs/qipx#multipart-input) for the exact encoding. `qipgui` accepts `-i` but not `-F`.
+With no input option, `qipdo` and `qipx run` read stdin. `--form` is an exact alias for `-F`. `qipgui` accepts `-i` but not `-F`.
+
+### Multipart input
+
+Repeated `-F` options build one `multipart/form-data` input:
+
+```sh
+npx qipdo -F mode=step -F component=@examples/counter.wasm \
+  multipart/form-data/form-data-to-tar.wasm > debugger-input.tar
+```
+
+`@path` sends only the final path segment as `filename`. Quote arguments that contain `<` in a shell. `@-` and `<-` read one field from stdin; `@-` sends `filename="-"` and `<-` does not. Only one field may read stdin, and TUI mode allows neither because stdin carries keys.
+
+Combine `-i` with `-F` to build `multipart/related` instead. The `-i` bytes are the root part. The first component must declare a canonical `multipart/related` input type, and its `type` parameter sets the root part's `Content-Type`. Give each other part as `name=@path;type=<content-type>` or `@path;type=<content-type>`; the name only identifies the option in errors and is not written to the body:
+
+```sh
+npx qipdo -i logo.svg -F 'font=@Inter-Regular.ttf;type=font/ttf' component.wasm
+```
+
+Go `qip`, Node.js `qipx` and `qipdo`, and Rust `qipx` produce byte-identical bodies. They keep flag order, use `Content-Type: application/octet-stream` for `@` fields unless `;type=` sets it, use CRLF framing, and use the component contract's default boundary, `uuid-00000000-0000-0000-0000-000000000000`. See [Multipart related](/docs/content-component#multipart-related).
+
+Field names and filenames must be printable ASCII without quotes or backslashes. Every host rejects a part body that contains the boundary as a delimiter line. To inspect the complete body, run it through `bytes/identity.wasm`.
 
 ### Uniforms
 
@@ -86,9 +113,35 @@ printf 'rgb(101, 79, 240)' | npx @qip.dev/qipx qip.dev run text/rgb-to-hex.wasm
 npx @qip.dev/qipx qip.dev comply text/rgb-to-hex.wasm --suite oracles/rgb-to-hex.comply.wasm
 ```
 
-The Rust `qipx` has the same subcommands and runs Wasm with Wasmtime. Build it from a checkout with `make qipx-rust`, then run `rust/qipx/target/debug/qipx`.
+Hosts go before the subcommand, and `-u` options follow the component they configure. Run `npx @qip.dev/qipx --help` for the current options.
 
-See the [qipx reference](/docs/qipx) for host resolution, dry runs and multipart input in full, and [Benchmarking Components](/docs/benchmarking-components) for reading `bench` results.
+`dry run` uses the same source planner as `run` but stops before the network. It prints every source each component could load from, observes local files, and validates the components that are already present. It makes no DNS or HTTPS requests, creates no directories, reads no input, calls no `render` and writes no output:
+
+```sh
+npx @qip.dev/qipx qip.dev mirror.example dry run text/markdown/gfm-commonmark.0.31.2.wasm
+```
+
+```text
+Sources:
+  0  local  text/markdown/gfm-commonmark.0.31.2.wasm
+  1  https  https://qip.dev/text/markdown/gfm-commonmark.0.31.2.wasm
+  2  https  https://mirror.example/text/markdown/gfm-commonmark.0.31.2.wasm
+
+Resolution:
+  0  missing
+  1  unexamined
+  2  unexamined
+
+Validation:
+  text/markdown/gfm-commonmark.0.31.2.wasm: deferred (local file missing)
+Pipeline compatibility: deferred (1 component missing locally)
+```
+
+`bench` runs on Node.js/V8 or Bun/JavaScriptCore. See [Benchmarking Components](/docs/benchmarking-components) for reading its results.
+
+`qipx` does not serve router projects or run GUI components. Use [`qip-router`](/docs/router) and [`qipgui`](#qipgui) for those.
+
+The Rust `qipx` has the same subcommands and runs Wasm with Wasmtime. Build it from a checkout with `make qipx-rust`, then run `rust/qipx/target/debug/qipx`.
 
 ## qipok
 
@@ -126,19 +179,17 @@ It accepts:
 
 ## qipgui
 
-`qipgui` is a prototype. It isn't published to npm yet, so run it from a checkout of the repository.
-
-It shows a GUI component in a terminal that supports the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and pixel mouse reports, such as kitty, Ghostty and WezTerm. Each KTX2 frame is sent to the terminal as an image, and mouse clicks and drags become `pointer_event` calls:
+`qipgui` shows a GUI component in a terminal that supports the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and pixel mouse reports, such as kitty, Ghostty and WezTerm. Each KTX2 frame is sent to the terminal as an image, and mouse clicks and drags become `pointer_event` calls:
 
 ```sh
-node npm/qipgui/qipgui.mjs gui/calculator.wasm
-node npm/qipgui/qipgui.mjs --size fill gui/paint.wasm
+npx qipgui qip.dev/gui/calculator.wasm
+npx qipgui qip.dev --size fill gui/paint.wasm
 ```
 
 Components after the first transform each frame, and the last one must output KTX2 `R8G8B8A8_SRGB`. Only the first component receives keys, pointer events and updates. This lets an SVG component run through a rasterizer:
 
 ```sh
-node npm/qipgui/qipgui.mjs gui/klondike.wasm \
+npx qipgui qip.dev gui/klondike.wasm \
   image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm -u background_color_rgba=0xffffffff
 ```
 
@@ -150,6 +201,6 @@ Transforms are assumed only to scale the frame, so clicks are mapped back to the
 | `--transport direct\|zlib\|file` | Send frames as base64 RGBA (`direct`, the default), as compressed RGBA (`zlib`), or through a temporary file. `file` only works when the terminal runs on the same machine. |
 | `--stats` | On exit, print the frame rate, render and encode times, bytes per frame, and input-to-frame latency. |
 
-`qipgui view <channel-url>` and `qipgui edit <channel-url>` join a shared channel, where everyone runs the same component and sees the same state. Unlike every other form, they use the network while they run: the channel's server chooses the component. `view` only watches and never sends input. `edit` sends your keys and pointer events to the server, and asks before starting unless you pass `--yes`. `node tools/qipgui-channel-server.mjs gui/calculator.wasm` starts a local test server and prints a `view` and an `edit` command.
+`qipgui view <channel-url>` and `qipgui edit <channel-url>` join a shared channel, where everyone runs the same component and sees the same state. Unlike every other form, they use the network while they run: the channel's server chooses the component. `view` only watches and never sends input. `edit` sends your keys and pointer events to the server, and asks before starting unless you pass `--yes`. `node tools/qipgui-channel-server.mjs gui/calculator.wasm` starts a local test server and prints a `view` and an `edit` command. The [qipgui shared channel protocol](/docs/qipgui-sync-protocol) specifies how the server orders input and how clients replay it.
 
 The [qipgui README](https://github.com/royalicing/qip/blob/main/npm/qipgui/README.md) has measured frame costs and what's still to verify in real terminals.

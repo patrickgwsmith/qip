@@ -116,7 +116,7 @@ expected output. The viewer counts them but does not list them. It stops at
 65,536 cases or 16 MiB of case bytes, and it accepts oracles up to 4 MiB.
 
 To run the same checks inside a QIP host, use
-[`qipok.wasm`](/docs/qipok-wasm). It runs the oracle and the implementation in
+[`qipok.wasm`](/component-debugger/qipok-wasm). It runs the oracle and the implementation in
 the qipdb interpreter.
 
 ## What It Does

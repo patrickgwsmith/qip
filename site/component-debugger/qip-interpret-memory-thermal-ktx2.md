@@ -20,7 +20,7 @@ npx qipdo qip.dev \
 This command converts the KTX2 output to PNG for viewing. The request uses the
 same `component`, `input`, and `uniforms[<key>]` fields and the same
 `instruction_budget` uniform as
-[the QIP Content interpreter](/docs/qip-content-interpreter).
+[the QIP Content interpreter](/component-debugger/qip-content-interpreter).
 
 ## Layout
 
@@ -32,7 +32,7 @@ bottom in ascending page order, with no gap between tiles.
 The image holds up to 32 tiles (the KTX2 height limit of 8192). Pages are
 taken from the `first_page` uniform upward, so set `first_page` to see pages
 past the first 32. To get the page number of each tile, run
-[`qip-interpret-memory-page-writes-csv`](/docs/qip-interpret-memory-page-writes-csv)
+[`qip-interpret-memory-page-writes-csv`](/component-debugger/qip-interpret-memory-page-writes-csv)
 with the same request: tiles are its rows with nonzero `reads` or `writes`, in
 the same order.
 

@@ -89,6 +89,16 @@
       "statusCode": 301
     },
     {
+      "source": "/docs/nontrapping-divides",
+      "destination": "/wasm-inspector/nontrapping-divides",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/nontrapping-divides.uri",
+      "destination": "/wasm-inspector/nontrapping-divides",
+      "statusCode": 301
+    },
+    {
       "source": "/docs/optimizing-autolink-https-with-qipdb",
       "destination": "/component-debugger/optimizing-autolink-https",
       "statusCode": 301
@@ -126,6 +136,16 @@
     {
       "source": "/docs/optimizing-rgb-to-hex-with-qipdb.uri",
       "destination": "/component-debugger/optimizing-rgb-to-hex",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-zero-copy-candidates",
+      "destination": "/component-debugger/optimizing-zero-copy-candidates",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/optimizing-zero-copy-candidates.uri",
+      "destination": "/component-debugger/optimizing-zero-copy-candidates",
       "statusCode": 301
     },
     {
@@ -169,6 +189,36 @@
       "statusCode": 301
     },
     {
+      "source": "/docs/qip-content-interpreter",
+      "destination": "/component-debugger/qip-content-interpreter",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-content-interpreter.uri",
+      "destination": "/component-debugger/qip-content-interpreter",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-interpret-memory-page-writes-csv",
+      "destination": "/component-debugger/qip-interpret-memory-page-writes-csv",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-interpret-memory-page-writes-csv.uri",
+      "destination": "/component-debugger/qip-interpret-memory-page-writes-csv",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-interpret-memory-thermal-ktx2",
+      "destination": "/component-debugger/qip-interpret-memory-thermal-ktx2",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-interpret-memory-thermal-ktx2.uri",
+      "destination": "/component-debugger/qip-interpret-memory-thermal-ktx2",
+      "statusCode": 301
+    },
+    {
       "source": "/docs/qip-preview",
       "destination": "/docs/qip-elements",
       "statusCode": 301
@@ -176,6 +226,56 @@
     {
       "source": "/docs/qip-preview.uri",
       "destination": "/docs/qip-elements",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-router-get",
+      "destination": "/component-debugger/qip-router-get",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qip-router-get.uri",
+      "destination": "/component-debugger/qip-router-get",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qipok-wasm",
+      "destination": "/component-debugger/qipok-wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qipok-wasm.uri",
+      "destination": "/component-debugger/qipok-wasm",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qipx",
+      "destination": "/docs/cli",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/qipx.uri",
+      "destination": "/docs/cli",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/render-cyclomatic-complexity",
+      "destination": "/wasm-inspector/render-cyclomatic-complexity",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/render-cyclomatic-complexity.uri",
+      "destination": "/wasm-inspector/render-cyclomatic-complexity",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/reveal-input",
+      "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/reveal-input.uri",
+      "destination": "/docs/time-and-events",
       "statusCode": 301
     },
     {
@@ -236,6 +336,16 @@
     {
       "source": "/docs/timed-and-eventful-components.uri",
       "destination": "/docs/time-and-events",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/wasm-counts",
+      "destination": "/wasm-inspector/wasm-counts",
+      "statusCode": 301
+    },
+    {
+      "source": "/docs/wasm-counts.uri",
+      "destination": "/wasm-inspector/wasm-counts",
       "statusCode": 301
     },
     {

@@ -188,7 +188,7 @@ pipeline, after content recipes and before the `application/warc` layer:
 is malformed or whose step fails makes the request fail, and the error names
 the block and its line in the page's file. Results are cached by input and
 module bytes, so a block in a parent layout runs once, not once per child
-page. See [the full syntax](https://qip.dev/docs/qip-router-get#server-rendered-partial-blocks).
+page. See [the full syntax](https://qip.dev/component-debugger/qip-router-get#server-rendered-partial-blocks).
 
 ## Current boundary
 

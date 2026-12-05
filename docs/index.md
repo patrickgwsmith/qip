@@ -27,7 +27,7 @@ These docs cover four things:
 - **Running components in other languages:** embedding QIP components in JavaScript, Swift, Java, Python, Go, .NET and Ruby apps.
 - **Authoring components:** writing components in Zig or C, building GUI and TUI components, testing, benchmarking, uniforms, and the router.
 
-Individual components are not part of the docs. That includes analysis and debugging tools such as qipdb, `wasm-counts` and the native-source translators. Each one belongs on its own page with the other [tools](/tools), and pages about individual components are moving out of the docs.
+Individual components are not part of the docs. That includes analysis and debugging tools such as qipdb and `wasm-counts`. Each one has its own page with the other [tools](/tools). The native-source translators are the exception: [Translating To Native Source](/docs/qip-component-to-native) is in the docs because it is a way to run any component inside an application.
 
 ## Principles
 
@@ -74,7 +74,7 @@ The current Tile and Form interfaces are evolving:
 - The repository's `IMAGE.md` for Tile components.
 - [Form ABI](/docs/form_abi) for Form components.
 
-[`qipx` CLI](/docs/qipx), [Router](/docs/router), [Recipes](/docs/recipes), and [Browser Elements](/docs/qip-elements) are reference implementation and tooling docs. They are useful when building with this repo, but they are not the core QIP component spec.
+[`qipx` CLI](/docs/cli#qipx), [Router](/docs/router), [Recipes](/docs/recipes), and [Browser Elements](/docs/qip-elements) are reference implementation and tooling docs. They are useful when building with this repo, but they are not the core QIP component spec.
 
 ## Why Core WebAssembly
 
@@ -129,7 +129,7 @@ Server Component and Client Component example.
 <li><span class="docs-section">Running</span>
 <ol>
 <li><a href="/docs/cli">Command-Line Hosts</a></li>
-<li><a href="/docs/qipx">qipx cli</a></li>
+<li><a href="/docs/qipgui-sync-protocol">qipgui Shared Channel Protocol</a></li>
 <li><a href="/docs/qip-elements">Browser Elements</a></li>
 <li><a hidden href="/docs/javascript-runner">JavaScript Renderer Annotated Source</a></li>
 <li><a href="/docs/adopting-qip-in-react">Tutorial: Next.js</a></li>
@@ -140,6 +140,7 @@ Server Component and Client Component example.
 <li><a href="/docs/running-in-go">Running In Go</a></li>
 <li><a href="/docs/running-in-dotnet">Running In .NET</a></li>
 <li><a href="/docs/running-in-ruby">Running In Ruby</a></li>
+<li><a href="/docs/qip-component-to-native">Translating To Native Source</a></li>
 </ol>
 </li>
 <li><span class="docs-section">QIP spec</span>
@@ -161,19 +162,11 @@ Server Component and Client Component example.
 <ol>
 <li><a href="/docs/module-patterns">QIP Component Patterns</a></li>
 <li><a href="/docs/zig-components">Writing QIP Components In Zig</a></li>
+<li><a href="/docs/provable-loops">Provable Loops</a></li>
 <li><a href="/docs/c-wasm-toolchains">Building C Libraries As QIP Components</a></li>
 <li><a href="/docs/benchmarking-components">Benchmarking Components</a></li>
 <li><a href="/docs/empirical-optimization">Empirical Component Optimization</a></li>
-<li><a href="/docs/optimizing-zero-copy-candidates">Optimizing Two Zero-Copy Candidates</a></li>
 <li><a href="/docs/tracing">Tracing</a></li>
-<li><a href="/docs/qip-content-interpreter">Running A Content Component In The QIP Interpreter</a></li>
-<li><a href="/docs/qip-router-get">Resolving A Router Path In The QIP Interpreter</a></li>
-<li><a href="/docs/qipok-wasm">Checking Compliance In The QIP Interpreter</a></li>
-<li><a href="/docs/qip-interpret-memory-page-writes-csv">Counting Memory Page Reads And Writes In The QIP Interpreter</a></li>
-<li><a href="/docs/qip-interpret-memory-thermal-ktx2">Drawing A Memory Heat Map In The QIP Interpreter</a></li>
-<li><a href="/docs/wasm-counts">Counting A WebAssembly Module</a></li>
-<li><a href="/docs/render-cyclomatic-complexity">Render-Reachable WebAssembly Cyclomatic Complexity</a></li>
-<li><a href="/docs/nontrapping-divides">Proving Non-Trapping Divides</a></li>
 <li><a href="/docs/interactive-rendering-performance">Interactive Rendering Performance</a></li>
 <li><a href="/docs/timing-gui-render-layers">Timing GUI Render Layers</a></li>
 <li><a href="/docs/testing-gui-components">Testing GUI Components</a></li>

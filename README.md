@@ -538,7 +538,6 @@ ls ./site
 - [Provable Loops](docs/provable-loops.md)
 - [Running In JavaScript](docs/running-in-javascript.md)
 - [Command-Line Hosts](docs/cli.md): qipdo, qipx, qiptui and qipgui
-- [qipx CLI](docs/qipx.md)
 - [QIP Component Compliance](docs/comply.md)
 
 ----

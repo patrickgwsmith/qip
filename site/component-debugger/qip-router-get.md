@@ -4,7 +4,7 @@
 It takes a whole site and a request path, resolves the path as the
 [router](/docs/router-spec) does, and returns the HTTP response. Every recipe
 runs in the bounded Zig interpreter that
-[`qip-content-interpreter.wasm`](/docs/qip-content-interpreter) uses, so the
+[`qip-content-interpreter.wasm`](/component-debugger/qip-content-interpreter) uses, so the
 result needs no host runtime beyond the one running this component.
 
 ```sh
@@ -283,7 +283,7 @@ three components. The offset is a byte offset in the component's input, so for a
 | 3 | A recipe or partial step trapped, rejected its input, has an invalid uniform, declares an input type that does not match, returned non-UTF-8 non-image output, or returned an invalid WARC archive. | The recipe's or component's part. |
 | 4 | The instruction budget ran out. | The part of the recipe or component that was running. |
 | 5 | A response, archive or path exceeded the component's buffers. | Varies. |
-| 6 | The target HTML has an uppercase tag, attribute or `rel` token, more than 256 Kindred Route references, or an invalid `<?start ...?>` block: malformed, unnamed or duplicate-named, unclosed, nested, a stray `<?end?>`, `alt` on non-image output, or a missing input or step route. | For a block, its `<?start` (or the stray `<?end?>`) in the page's source file, when the source contains it verbatim. Otherwise the `:path` part. |
+| 6 | The target HTML has an uppercase `rel` token on a `<link>`, more than 256 Kindred Route references, or an invalid `<?start ...?>` block: malformed, unnamed or duplicate-named, unclosed, nested, a stray `<?end?>`, `alt` on non-image output, or a missing input or step route. | For a block, its `<?start` (or the stray `<?end?>`) in the page's source file, when the source contains it verbatim. Otherwise the `:path` part. |
 
 ## When Not To Use It
 
