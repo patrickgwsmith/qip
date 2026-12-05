@@ -41,8 +41,8 @@
 //!   input type, or returned an invalid archive. Offset: the recipe's part in `site`.
 //! - 4 budget exhausted. Offset: the part of the recipe that was running.
 //! - 5 too large: a response or archive exceeded this component's buffers.
-//! - 6 invalid HTML: the target page has an uppercase tag, attribute or `rel`
-//!   token, more than 256 Kindred Route references, or an invalid
+//! - 6 invalid HTML: the target page has an uppercase `rel` token on a
+//!   `<link>`, more than 256 Kindred Route references, or an invalid
 //!   `<?start ...?>` block. Offset: for a block, its `<?start` (or stray
 //!   `<?end?>`) in the page's source file when written there verbatim;
 //!   otherwise the `:path` part.
@@ -1735,7 +1735,6 @@ fn htmlDependencyPaths(html: []const u8, base_path: []const u8) Fail!void {
             continue;
         }
         const tag_name = html[name_start..cursor];
-        if (hasUpper(tag_name)) return fail(.invalid_html, path_offset);
 
         var attributes: [64]Attribute = undefined;
         var attribute_count: usize = 0;
@@ -1754,7 +1753,6 @@ fn htmlDependencyPaths(html: []const u8, base_path: []const u8) Fail!void {
                 continue;
             }
             const attribute_name = html[attribute_start..cursor];
-            if (hasUpper(attribute_name)) return fail(.invalid_html, path_offset);
             while (htmlSpace(byteAt(html, cursor))) cursor += 1;
             var value: []const u8 = "";
             if (byteAt(html, cursor) == '=') {

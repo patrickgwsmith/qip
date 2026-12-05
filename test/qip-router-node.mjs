@@ -321,8 +321,13 @@ test("Node router renders <?start ...?> blocks before Kindred Routes and the WAR
   await assert.rejects(router.get("/broken"), /broken\.html:3: block "missing": step \/missing\.wasm is not a component or file in the site/);
 });
 
-test("Node router requires lowercase HTML dependency markup", async () => {
+test("Node router accepts uppercase HTML names and only follows lowercase dependency markup", async () => {
   const contentRoot = await mkdtemp(join(tmpdir(), "qip-node-router-kindred-case-"));
+  await writeFile(join(contentRoot, "svg.html"), [
+    '<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0"/></linearGradient>',
+    '<marker id="m" refX="1" markerWidth="2"/></defs></svg>',
+    '<img src="/hero.png">',
+  ].join("\n"));
   await writeFile(join(contentRoot, "upper-tag.html"), '<IMG src="/hero.png">');
   await writeFile(join(contentRoot, "upper-attribute.html"), '<img SRC="/hero.png">');
   await writeFile(join(contentRoot, "upper-relation.html"), '<link rel="STYLESHEET" href="/site.css">');
@@ -330,8 +335,10 @@ test("Node router requires lowercase HTML dependency markup", async () => {
   await writeFile(join(contentRoot, "site.css"), "css");
 
   const router = await createQIPRouter({ contentRoot });
-  await assert.rejects(router.kindred("/upper-tag"), /uppercase tag <IMG>/);
-  await assert.rejects(router.kindred("/upper-attribute"), /uppercase attribute SRC/);
+  assert.deepEqual(await router.kindred("/svg"), [{ method: "GET", path: "/hero.png" }]);
+  // Uppercase names are allowed but not matched: src is still read from <IMG>, SRC is not.
+  assert.deepEqual(await router.kindred("/upper-tag"), [{ method: "GET", path: "/hero.png" }]);
+  assert.deepEqual(await router.kindred("/upper-attribute"), []);
   await assert.rejects(router.kindred("/upper-relation"), /non-lowercase link rel token STYLESHEET/);
 });
 
@@ -571,7 +578,14 @@ test("Node and Go routers produce identical page and full-site WARC bytes", asyn
   );
   assertSameArchive(nodeHostWarc, goHostWarc.stdout);
   assert.match(nodeHostWarc.toString("latin1"), /<meta property="og:image" content="https:\/\/example\.com\//);
-  assert.doesNotMatch(nodeHostWarc.toString("latin1"), /http:\/\/qip\.local/);
+  // The site serves the router .wasm files themselves, which hold
+  // http://qip.local as their built-in default origin. Every other record
+  // must use the requested host.
+  const leaks = nodeHostWarc.toString("latin1").split(/(?=WARC\/1\.1\r\n)/)
+    .filter((record) => record.includes("http://qip.local"))
+    .map((record) => /^WARC-Target-URI: (\S+)\r$/m.exec(record)?.[1] ?? "(no target URI)")
+    .filter((target) => !target.endsWith(".wasm"));
+  assert.deepEqual(leaks, []);
 });
 
 test("Node router waits for the full-site WARC build for missing paths in derived directories", async () => {

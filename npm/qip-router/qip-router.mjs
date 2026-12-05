@@ -1202,7 +1202,6 @@ function htmlDependencyPaths(body, basePath) {
       continue;
     }
     const tagName = html.slice(nameStart, cursor);
-    if (/[A-Z]/.test(tagName)) throw new Error(`HTML for ${basePath} has uppercase tag <${tagName}>`);
 
     const attributes = new Map();
     let complete = false;
@@ -1220,9 +1219,6 @@ function htmlDependencyPaths(body, basePath) {
         continue;
       }
       const attributeName = html.slice(attributeStart, cursor);
-      if (/[A-Z]/.test(attributeName)) {
-        throw new Error(`HTML for ${basePath} has uppercase attribute ${attributeName} on <${tagName}>`);
-      }
       while (htmlSpace(html[cursor])) cursor += 1;
       let value = "";
       if (html[cursor] === "=") {
