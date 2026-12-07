@@ -223,6 +223,23 @@ a canonical KTX2 no larger than 256×256. It reverses KTX2's top-down rows and
 swaps RGBA to BGRA for the ICO bitmap. Use `bmp-to-ico.wasm` when the source is
 already BMP; neither component resizes an image.
 
+`ktx2-r8g8b8a8-srgb-to-kitty.wasm` writes a canonical KTX2 as Kitty graphics
+protocol escape sequences. It sends raw RGBA (`f=32`) as base64 in
+4096-character chunks with `a=T` and `q=2`, so the terminal displays the image
+at the cursor and sends no replies. Print the output in a terminal that
+supports the protocol, such as Kitty, Ghostty, WezTerm or Konsole; other
+terminals show the base64 text or nothing. `columns` scales the image to that
+many terminal cells wide; the default, 0, shows one image pixel per screen
+pixel. The output is about 1.33 times the pixel bytes, because the payload is
+not compressed:
+
+```sh
+npx qipdo qip.dev -i page.html \
+  text/html/html-to-svg-inter-paths.wasm \
+  image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm \
+  image/ktx2/ktx2-r8g8b8a8-srgb-to-kitty.wasm -u columns=100
+```
+
 `ktx2-r8g8b8a8-srgb-color-palette.wasm` returns up to eight representative
 opaque sRGB colours as DTCG 2025.10 design tokens with the
 `application/design-tokens+json` content type. The `dev.qip.image-palette`

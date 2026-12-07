@@ -56,6 +56,7 @@ path,input_encoding,input_mime,input_capacity_bytes,output_encoding,output_mime,
 /image/ktx2/ktx2-r8g8b8a8-srgb-double.wasm,bytes,image/ktx2;vkFormat=R8G8B8A8_SRGB;colorPrimaries=BT709;transferFunction=SRGB,25000224,bytes,image/ktx2;vkFormat=R8G8B8A8_SRGB;colorPrimaries=BT709;transferFunction=SRGB,100000224
 /image/ktx2/ktx2-r8g8b8a8-srgb-to-bmp-b8g8r8a8-srgb.wasm,bytes,image/ktx2;vkFormat=R8G8B8A8_SRGB;colorPrimaries=BT709;transferFunction=SRGB,100000224,bytes,image/bmp,100000054
 /image/ktx2/ktx2-r8g8b8a8-srgb-to-favicon.wasm,bytes,image/ktx2;vkFormat=R8G8B8A8_SRGB;colorPrimaries=BT709;transferFunction=SRGB,262368,bytes,image/x-icon,270398
+/image/ktx2/ktx2-r8g8b8a8-srgb-to-kitty.wasm,bytes,image/ktx2;vkFormat=R8G8B8A8_SRGB;colorPrimaries=BT709;transferFunction=SRGB,100000224,utf8,text/plain,133626348
 /image/ktx2/ktx2-r8g8b8a8-srgb-to-webp-lossy.wasm,bytes,image/ktx2,100000224,bytes,image/webp,67108864
 /image/png/png-to-bmp-b8g8r8a8-srgb-simd.wasm,bytes,image/png,67108864,bytes,image/bmp,100000054
 /image/png/png-to-bmp-b8g8r8a8-srgb.wasm,bytes,image/png,67108864,bytes,image/bmp,100000054
