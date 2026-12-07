@@ -536,6 +536,7 @@ ls ./site
 - [Translating QIP Components To Native Source](docs/qip-component-to-native.md)
 - [Hard Limits](docs/hard-limits.md)
 - [Provable Loops](docs/provable-loops.md)
+- [Checking Components With Lean](docs/checking-components-with-lean.md)
 - [Running In JavaScript](docs/running-in-javascript.md)
 - [CLI](docs/cli.md): qipdo, qipx, qiptui and qipgui
 - [QIP Component Compliance](docs/comply.md)

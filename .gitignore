@@ -35,6 +35,7 @@ go.work.sum
 tmp/
 __pycache__
 .zig-cache/
+lean/.lake/
 
 /qip
 site-static.tar

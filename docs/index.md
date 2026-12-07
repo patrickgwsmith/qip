@@ -162,6 +162,7 @@ Server Component and Client Component example.
 <li><a href="/docs/module-patterns">QIP Component Patterns</a></li>
 <li><a href="/docs/zig-components">Writing QIP Components In Zig</a></li>
 <li><a href="/docs/provable-loops">Provable Loops</a></li>
+<li><a href="/docs/checking-components-with-lean">Checking Components With Lean</a></li>
 <li><a href="/docs/c-wasm-toolchains">Building C Libraries As QIP Components</a></li>
 <li><a href="/docs/benchmarking-components">Benchmarking Components</a></li>
 <li><a href="/docs/empirical-optimization">Empirical Component Optimization</a></li>

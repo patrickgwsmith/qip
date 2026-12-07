@@ -1,0 +1,25 @@
+name = "qip-wasm"
+version = "0.1.0"
+defaultTargets = ["QipWasm", "QipGen", "GenProofs"]
+testDriver = "TestRunner"
+
+[[lean_lib]]
+name = "QipWasm"
+
+[[lean_exe]]
+name = "TestRunner"
+root = "TestRunner"
+
+[[lean_exe]]
+name = "WriteCheck"
+root = "WriteCheck"
+
+[[lean_exe]]
+name = "WasmToLean"
+root = "WasmToLean"
+
+[[lean_lib]]
+name = "QipGen"
+
+[[lean_lib]]
+name = "GenProofs"
