@@ -2282,13 +2282,27 @@ function benchmarkSample(candidate, input, expected, targetNanoseconds) {
   let renders = 0;
   do {
     const start = process.hrtime.bigint();
-    const result = render(candidate.recipe, input);
+    const result = renderBenchmarkCandidate(candidate, input);
     const renderElapsed = Number(process.hrtime.bigint() - start);
     assertBenchmarkOutput(expected, result, candidate.label, `run ${candidate.renderCount + renders + 1}`);
     elapsed += renderElapsed;
     renders += 1;
   } while (elapsed < targetNanoseconds);
   return { elapsed, renders, mean: elapsed / renders };
+}
+
+// Time and Events components initialize once per instance, so a second
+// render(input_size) on the same instance is a contract violation. Give each
+// render after the first a fresh instance, and include that in the timing.
+function renderBenchmarkCandidate(candidate, input) {
+  if (candidate.freshPerRender && candidate.rendered) {
+    const instance = new WebAssembly.Instance(candidate.module);
+    const component = newComponent(candidate.wasm, instance, candidate.contract);
+    candidate.component = component;
+    candidate.recipe = createRecipe([{ component, label: candidate.label, uniforms: candidate.uniforms }]);
+  }
+  candidate.rendered = true;
+  return render(candidate.recipe, input);
 }
 
 async function loadBenchmarkCandidate(spec, options, hosts) {
@@ -2310,6 +2324,11 @@ async function loadBenchmarkCandidate(spec, options, hosts) {
   return {
     label: spec.label,
     wasm,
+    module,
+    contract,
+    uniforms: spec.uniforms,
+    freshPerRender: typeof instance.exports.begin_update_at === "function",
+    rendered: false,
     component,
     recipe,
     compileNanoseconds,
@@ -2387,7 +2406,13 @@ function printBenchmarkReport(candidates, input, inputLabel, expected, options, 
   console.log(`  Architecture: ${environment.architecture}`);
   console.log(`  CPU: ${displayText(environment.cpu)}`);
   console.log(`  Runtime: ${environment.runtime}`);
-  console.log("Boundary: uniforms, input/output copies, and render on one reused instance\n");
+  if (candidates.some((candidate) => !candidate.freshPerRender)) {
+    console.log("Boundary: uniforms, input/output copies, and render on one reused instance");
+  }
+  if (candidates.some((candidate) => candidate.freshPerRender)) {
+    console.log("Boundary: instantiation, uniforms, input/output copies, and render on a fresh instance per render (Time and Events)");
+  }
+  console.log("");
 
   const summaries = candidates.map((candidate) => summarizeBenchmarkSamples(candidate.samples, candidate.measuredNanoseconds / candidate.renderCount));
   const fastestMean = Math.min(...summaries.map((summary) => summary.mean));
@@ -2463,9 +2488,9 @@ async function benchCommand(argv, hosts) {
     inputLabel = `multipart/related (${options.formValues.length + 1} parts)`;
   }
 
-  const expected = render(candidates[0].recipe, input);
+  const expected = renderBenchmarkCandidate(candidates[0], input);
   for (let index = 1; index < candidates.length; index += 1) {
-    assertBenchmarkOutput(expected, render(candidates[index].recipe, input), candidates[index].label, "check");
+    assertBenchmarkOutput(expected, renderBenchmarkCandidate(candidates[index], input), candidates[index].label, "check");
   }
 
   const minimumSamples = options.runs ?? 10;
@@ -2473,7 +2498,7 @@ async function benchCommand(argv, hosts) {
   const sampleTarget = options.runs === undefined ? 1e6 : 0;
   for (const candidate of candidates) {
     for (let warmup = 0; warmup < options.warmup; warmup += 1) {
-      assertBenchmarkOutput(expected, render(candidate.recipe, input), candidate.label, `warmup ${warmup + 1}`);
+      assertBenchmarkOutput(expected, renderBenchmarkCandidate(candidate, input), candidate.label, `warmup ${warmup + 1}`);
     }
     if (collectAfterWarmup) globalThis.gc();
 

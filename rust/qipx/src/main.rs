@@ -934,6 +934,14 @@ fn vendor_download(path: &str, bytes: &[u8]) -> Result<(), String> {
 
 struct BenchCandidate {
     label: String,
+    module: Module,
+    uniforms: Vec<(String, String)>,
+    // Time and Events components initialize once per instance. Benchmarks
+    // set fresh_per_render for them so each render after the first gets a
+    // fresh instance; run, tui and comply keep one instance.
+    timed: bool,
+    fresh_per_render: bool,
+    rendered: bool,
     store: Store<()>,
     instance: Instance,
     memory: wasmtime::Memory,
@@ -1007,8 +1015,14 @@ impl BenchCandidate {
                 "{path} inputless generator must not declare an input content type"
             ));
         }
+        let timed = instance.get_func(&mut store, "begin_update_at").is_some();
         Ok(Self {
             label: path.to_owned(),
+            module,
+            uniforms: Vec::new(),
+            timed,
+            fresh_per_render: false,
+            rendered: false,
             store,
             instance,
             memory,
@@ -1022,7 +1036,28 @@ impl BenchCandidate {
         })
     }
 
+    fn reinstantiate(&mut self) -> Result<(), String> {
+        let path = self.label.as_str();
+        let mut store = Store::new(self.module.engine(), ());
+        let instance =
+            Instance::new(&mut store, &self.module, &[]).map_err(|e| format!("{path}: {e}"))?;
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or_else(|| format!("{path} does not export memory"))?;
+        for (name, value) in &self.uniforms {
+            apply_uniform(&instance, &mut store, path, name, value)?;
+        }
+        self.store = store;
+        self.instance = instance;
+        self.memory = memory;
+        Ok(())
+    }
+
     fn render(&mut self, input: &[u8]) -> Result<Vec<u8>, String> {
+        if self.fresh_per_render && self.rendered {
+            self.reinstantiate()?;
+        }
+        self.rendered = true;
         let path = self.label.as_str();
         if self.input_ptr.is_none() && !input.is_empty() {
             return Err(format!(
@@ -1461,6 +1496,8 @@ fn bench(args: &[String], hosts: &[String]) -> Result<(), String> {
         .map(|spec| BenchCandidate::load(&engine, &spec.path, max_memory, hosts))
         .collect::<Result<Vec<_>, _>>()?;
     for (candidate, spec) in candidates.iter_mut().zip(&paths) {
+        candidate.uniforms = spec.uniforms.clone();
+        candidate.fresh_per_render = candidate.timed;
         for (name, value) in &spec.uniforms {
             apply_uniform(
                 &candidate.instance,
@@ -1556,7 +1593,14 @@ fn bench(args: &[String], hosts: &[String]) -> Result<(), String> {
     println!("  Architecture: {}", node_arch_name());
     println!("  CPU: {}", cpu_description().display_text());
     println!("  Runtime: {}", runtime_description());
-    println!("Boundary: input/output copies and render on one reused instance");
+    if candidates.iter().any(|candidate| !candidate.fresh_per_render) {
+        println!("Boundary: input/output copies and render on one reused instance");
+    }
+    if candidates.iter().any(|candidate| candidate.fresh_per_render) {
+        println!(
+            "Boundary: instantiation, uniforms, input/output copies and render on a fresh instance per render (Time and Events)"
+        );
+    }
     for (candidate, mean) in candidates.iter().zip(means) {
         println!("{}: {mean:.0} ns mean", candidate.label.display_text());
     }

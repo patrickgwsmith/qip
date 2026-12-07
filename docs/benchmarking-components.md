@@ -67,6 +67,13 @@ reported instantiation time on every request, so check that line for large
 modules. Its memory line is allocated WebAssembly linear memory, not process
 RSS.
 
+A [Time and Events](/docs/time-and-events) component, one that exports
+`begin_update_at`, initializes once per instance, so a second
+`render(input_size)` on the same instance is a contract violation. For these
+components `qipx bench` creates a fresh instance before every render after the
+first and includes that instantiation in the measured time. The report's
+`Boundary:` line says which boundary each run used.
+
 Use `--warmup <n>` to change warmup work. Use `-r <n>` when you need an exact
 render count instead of the default three-second measured target.
 

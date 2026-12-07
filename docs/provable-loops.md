@@ -216,7 +216,7 @@ Two modes are enough for any grammar you'd parse by recursive descent: "produce 
 
 Three things to hold yourself to:
 
-1. **Byte-identical output.** `qip bench old.wasm new.wasm` asserts outputs match while it measures. Diff against the artifact in git, not against your memory of the behavior.
+1. **Byte-identical output.** `npx @qip.dev/qipx bench -i input old.wasm new.wasm` asserts outputs match while it measures. Diff against the artifact in git, not against your memory of the behavior.
 2. **Same boundary.** Nesting accepted and rejected at exactly the same depth as before. Write the two tests: `MAX_DEPTH + 1` levels pass, `MAX_DEPTH + 2` fail.
 3. **Measure.** For these two modules: JSON 3% slower on a 900 KB document, noise on depth-heavy input; SVG within noise; binaries +250 and +690 bytes. What you buy: the profile passes, per-level memory drops from a ~2 KB call frame to the bytes you chose, and the depth bound is a number in your source instead of a property of the host's stack size — the recursive SVG rasterizer overflowed at ~25 levels, silently, host-dependently. The loop version handles 128 and traps on 129, everywhere.
 
