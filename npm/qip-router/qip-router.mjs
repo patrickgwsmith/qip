@@ -2859,6 +2859,7 @@ function usage() {
     `                   origin of every WARC-Target-URI, such as\n` +
     `                   https://example.com. Defaults to https:// plus the\n` +
     `                   domain in the site's CNAME file, or else qip.local\n` +
+    `  -p, --port <port>  With dev, the port to listen on. Defaults to 4000\n` +
     `  --wasm-checks <dir>  Check every recipe and component module with the\n` +
     `                   pass-through checkers in this flat directory.\n` +
     `                   Defaults to <content-directory>/_wasm_checks\n` +
@@ -2899,7 +2900,7 @@ function parseCLI(argv) {
       options.wasmChecksRoot = value;
     }
     else if (arg === "--host") options.hostname = rest[++index];
-    else if (arg === "--port") options.port = Number(rest[++index]);
+    else if (arg === "-p" || arg === "--port") options.port = Number(rest[++index]);
     else if (arg === "-o" || arg === "--output") options.output = rest[++index];
     else if (arg === "--check-kindred") options.checkKindred = true;
     else if (arg === "--include-multipart-source") options.includeMultipartSource = true;
