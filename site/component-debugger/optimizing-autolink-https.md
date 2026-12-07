@@ -125,10 +125,9 @@ make -j \
 
 node --test test/html-adjacent.mjs
 
-./qip bench \
+npx @qip.dev/qipx bench \
   -i fixtures/autolink-https-canonical.html \
   --benchtime=5s \
-  --node \
   /tmp/autolink-https-before.wasm \
   text/html/autolink-https.wasm
 

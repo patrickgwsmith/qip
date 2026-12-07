@@ -132,10 +132,9 @@ node tools/generate-html-link-extractor-benchmark.mjs \
 Keep a baseline artifact before rebuilding. Then compare both modules:
 
 ```sh
-./qip bench \
+npx @qip.dev/qipx bench \
   -i /tmp/html-link-extractor-label-heavy.html \
   -r 300 \
-  --node \
   /tmp/html-link-extractor-correct-before-fast.wasm \
   text/html/html-link-extractor.wasm
 ```

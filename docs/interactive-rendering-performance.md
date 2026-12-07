@@ -74,7 +74,7 @@ The order is not absolute, but the dependencies matter. Packed stores help much 
 
 ## Node/V8 Benchmark Process
 
-We prefer the Node benchmark when optimizing `<qip-play>` examples because most users will run the same WebAssembly through V8 in Chrome or Node. `qip bench` is still useful for CLI regressions, but it uses wazero and can give a different performance shape.
+We prefer the Node benchmark when optimizing `<qip-play>` examples because most users will run the same WebAssembly through V8 in Chrome or Node. `qipx bench` covers ordinary Content components on the same engine; use it before writing a dedicated harness.
 
 Use this process when making a rendering optimization:
 
@@ -162,6 +162,6 @@ The important lesson is that the WebGL2 port did not merely show that GPUs are f
 
 Do not start with a scene IR for a tiny component that renders one static bitmap or a simple text transform. The overhead is only worth it when a renderer has repeated primitives, transforms, blend modes, or multiple backends.
 
-Do not build a WebGL2 comparison just because the software renderer is slow. First check whether the slow path is obvious with `qip bench` or the V8 helper. If a module spends most of its time in one loop over a known buffer, a small benchmark clone is usually more useful than a browser GPU port.
+Do not build a WebGL2 comparison just because the software renderer is slow. First check whether the slow path is obvious with `qipx bench` or the V8 helper. If a module spends most of its time in one loop over a known buffer, a small benchmark clone is usually more useful than a browser GPU port.
 
 For one-off demos, write the direct renderer first. When the same ideas appear twice, promote them into a small IR and compile or interpret that IR deliberately.

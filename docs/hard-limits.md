@@ -59,7 +59,7 @@ Use this flag on commands that execute components:
 
 ```bash
 qipdo --max-memory 67108864 text/trim.wasm
-qip bench -i input.txt --max-memory 67108864 text/trim.wasm
+qipx bench -i input.txt --max-memory 67108864 text/trim.wasm
 qip image -i in.png -o out.png --max-memory 8388608 components/rgba/invert.wasm
 ```
 
@@ -400,4 +400,4 @@ For a production component:
 3. Keep host capabilities in the host and pass required data as bytes.
 4. Pass untrusted stages through `wasm-bounded-loops.wasm`, or run them in a
    subprocess the caller can kill.
-5. Run `qip bench` after the contract and resource limits are stable.
+5. Run `qipx bench` after the contract and resource limits are stable.

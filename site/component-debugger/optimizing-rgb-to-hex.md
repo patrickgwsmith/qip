@@ -101,5 +101,5 @@ These runtime counts describe one accepted input. Other inputs take different
 paths: whitespace adds loop iterations, raw `r,g,b` input skips wrapper checks,
 and invalid input returns early. Compliance cases protect the accepted syntax,
 channel limits, malformed separators, and long decimal values, but qipdb is
-still a debugger rather than a benchmark. Use `qip bench` or `qipx bench` to
+still a debugger rather than a benchmark. Use `qipx bench` to
 compare elapsed time after qipdb identifies the work to remove.

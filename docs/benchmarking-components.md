@@ -1,10 +1,10 @@
 # Benchmarking Components
 
-Start with `qip bench`. It measures a component through the same wazero execution
-path as `qip run`, checks the output on every measured run, and makes
-before-and-after comparisons difficult to accidentally invalidate. Use `qipx
-bench` for warmed Node.js/V8 measurements. Add a small Node.js harness when a
-browser lifecycle or component-specific telemetry is part of the measurement.
+Start with `qipx bench`. It measures a component on V8, the engine most users
+run components in through Chrome and Node.js. It checks the output on every
+measured run and makes before-and-after comparisons difficult to accidentally
+invalidate. Add a small Node.js harness when a browser lifecycle or
+component-specific telemetry is part of the measurement.
 
 Benchmarking is not a substitute for a correctness test. Keep a deterministic
 test fixture and expected output first; then time the exact artifact that passed
@@ -32,7 +32,7 @@ node tools/benchmark-site-warc-recipes.mjs --runs 10
 See [Empirical Component Optimization](/docs/empirical-optimization) for the
 full correctness, inspection, hypothesis, measurement, and iteration loop.
 
-## The Default: `qip bench`
+## The Default: `qipx bench`
 
 Build once, then run the benchmark without another build or test process in
 parallel:
@@ -40,36 +40,46 @@ parallel:
 ```sh
 make -j text/markdown/commonmark.0.31.2.wasm
 
-./qip bench \
+NODE_OPTIONS=--expose-gc npx @qip.dev/qipx bench \
   -i README.md \
   --benchtime=3s \
   text/markdown/commonmark.0.31.2.wasm
 ```
 
-`qip bench` compiles the module once and creates a fresh instance for each
-sample. Its report includes:
+`qipx bench` validates and compiles each Content component once, creates one
+instance, then warms and measures each component in input order. It uses 10
+warmup renders by default and measures the same reused instance boundary as the
+`render()` JavaScript API: set uniforms, copy input, call `render`, and copy
+output. Its report includes:
 
-- mean, standard deviation, minimum, p95, and maximum total time;
-- mean execution and instantiation time, plus one compile measurement;
-- mean and peak allocated WebAssembly linear memory;
+- mean, standard deviation, minimum, p50, p95, and maximum render time;
+- renders per second and input throughput;
+- one compile and one instantiation measurement;
+- allocated WebAssembly linear memory;
 - input and output capacities;
-- raw and gzip-compressed module size; and
-- output length and SHA-256.
+- raw and gzip-compressed module size;
+- output length and SHA-256; and
+- OS, CPU, and runtime identification.
 
-The total time is the best first number for a normal Content component because
-QIP hosts do not promise that instances will be reused. The execution breakdown
-helps distinguish a slow algorithm from a large module that is expensive to
-instantiate.
+Because the instance is reused and warmed, the render time shows the algorithm's
+sustained speed. A host that creates a fresh instance per request also pays the
+reported instantiation time on every request, so check that line for large
+modules. Its memory line is allocated WebAssembly linear memory, not process
+RSS.
+
+Use `--warmup <n>` to change warmup work. Use `-r <n>` when you need an exact
+render count instead of the default three-second measured target.
 
 For a component that accepts `multipart/form-data`, repeat `-F` or `--form` as
-you would with `qip run`. QIP constructs the same canonical multipart bytes for
-every sample:
+you would with `qipdo`. `qipx` constructs the same canonical multipart bytes for
+every render:
 
 ```sh
-./qip bench \
+npx @qip.dev/qipx bench \
+  -F mode=step \
   -F component=@text/hello.wasm \
   -r 100 \
-  tui/qipdb.wasm
+  multipart/form-data/form-data-to-tar.wasm
 ```
 
 Use `-F name=value` for a text field, `-F name=@path` for file bytes, or
@@ -78,77 +88,17 @@ that accepts `multipart/related`, use `-i root.svg` and
 `-F '@Inter.ttf;type=font/ttf'` (quoted, since `;` ends a shell command). The
 first component declares the root type.
 
-## Compare A Reused Instance In Node.js
-
-Pass `--node` to add an opt-in V8 measurement for Content components:
-
-```sh
-./qip bench \
-  -i README.md \
-  --benchtime=3s \
-  --node \
-  text/markdown/commonmark.0.31.2.wasm
-```
-
-Node.js is required only when the flag is present. QIP finds `node` on `PATH`,
-starts one child process without a shell, and sends the already-validated Wasm
-bytes and input through a pipe. It does not create a temporary script, copy the
-component to another file, or maintain a compiled-artifact cache.
-
-The Node process compiles and instantiates each module once, performs one
-unmeasured correctness render, then reuses that instance for every measured
-request. With `-r`, Node runs the requested number of samples. With
-`--benchtime`, wazero first determines how many samples meet the duration
-target and Node runs that same count. Multiple candidate modules are alternated
-inside the process. Every repeated Node output must match its first output, and
-the final output must match the wazero baseline byte for byte.
-
-Read the two reports as different lifecycle boundaries:
-
-- The normal wazero total creates and closes a fresh instance for each sample.
-- The Node total copies input, calls `render`, and copies output on one reused
-  instance. Compilation and the one instantiation are reported separately.
-
-The displayed ratio retains those labels because it is not an engine-only
-speedup. It answers how a warmed V8 host compares with QIP's default
-fresh-instance boundary. Node's memory line is allocated WebAssembly linear
-memory, not process RSS.
-
-If Node.js is already your target runtime, use `qipx bench` directly:
-
-```sh
-NODE_OPTIONS=--expose-gc npx @qip.dev/qipx bench \
-  -i README.md \
-  --benchtime=3s \
-  /tmp/commonmark-before.wasm \
-  text/markdown/commonmark.0.31.2.wasm
-```
-
-`qipx bench` validates and compiles each Content component once, creates one
-instance, then warms and measures each component in input order. It uses 10
-warmup renders by default and measures the same reused instance boundary as the
-`render()` JavaScript API. Every warmup and measured render must match the first
-candidate's output type and bytes. Its report adds p50, renders per second,
-input throughput, runtime and CPU identification, and relative time. Use
-`--warmup <n>` to change warmup work. Use `-r <n>` when you need an exact render
-count instead of the default three-second measured target.
-
-`qipx bench` also accepts repeatable `-F` or `--form` fields instead of `-i`.
-It constructs the same canonical multipart bytes as `qipx run` and Go
-`qip bench`, including support for one `-F name=@-` field read from standard
-input. Multipart form input and `-i` are mutually exclusive.
-
 Input throughput is external input bytes divided by mean end-to-end render time.
 It includes uniform setters and input and output copies; it is not Wasm memory
 bandwidth. Empty input is reported as `Input empty` because no meaningful byte
 rate exists.
 
-The example opts into manual GC with `--expose-gc` and uses `NODE_OPTIONS` so
-the normal `npx` command still works. When the flag is present, `qipx` collects
-after each component's warmup and before measuring that component. Without the
-flag, the runtime manages collection normally. `qipx` does not collect before
-each measured render, so measured-phase GC pauses remain part of sustained
-throughput.
+The first example opts into manual GC with `--expose-gc` and uses
+`NODE_OPTIONS` so the normal `npx` command still works. When the flag is
+present, `qipx` collects after each component's warmup and before measuring
+that component. Without the flag, the runtime manages collection normally.
+`qipx` does not collect before each measured render, so measured-phase GC pauses
+remain part of sustained throughput.
 
 Run the same benchmark under Bun to compare JavaScriptCore's WebAssembly
 implementation. Use `bunx --bun` to override the package's Node shebang.
@@ -166,28 +116,23 @@ The report identifies Bun and JavaScriptCore instead of Bun's Node-compatible
 `process.versions.node` and `process.versions.v8` values. Compare runtimes only
 when the input, components, output, host, and command options are the same.
 
-Synchronous WebAssembly blocks the Node thread, so a JavaScript timer cannot
-interrupt a render. `qipx bench` does not offer a per-render timeout. Use only
-admitted components and stop the process if an unexpected render does not
+`qipx bench` supports the Content contract, not Tile or Interactive components.
+Synchronous WebAssembly blocks the JavaScript thread, so a timer cannot
+interrupt a render and `qipx bench` does not offer a per-render timeout. Use
+only admitted components and stop the process if an unexpected render does not
 return.
-
-`--node` currently supports the Content contract, not Tile or Interactive
-components. Synchronous V8 execution cannot receive a JavaScript timer while a
-render is running, so QIP supervises the Node process with an aggregate
-deadline rather than claiming an exact per-render Node timeout. The wazero
-samples have no per-run timeout either: each one runs to completion.
 
 Prefer `--benchtime` for quick components. It gathers as many samples as fit in
 the requested measured time:
 
 ```sh
-./qip bench -i input.bin --benchtime=5s component.wasm
+npx @qip.dev/qipx bench -i input.bin --benchtime=5s component.wasm
 ```
 
 Use a fixed run count for slow inputs:
 
 ```sh
-./qip bench \
+npx @qip.dev/qipx bench \
   -i fixtures/25mp-lossless.jp2 \
   -r 3 \
   image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
@@ -205,16 +150,18 @@ cp text/markdown/commonmark.0.31.2.wasm \
 # Make the source change and rebuild the production target.
 make -j text/markdown/commonmark.0.31.2.wasm
 
-./qip bench \
+npx @qip.dev/qipx bench \
   -i README.md \
   --benchtime=3s \
   /tmp/commonmark-before.wasm \
   text/markdown/commonmark.0.31.2.wasm
 ```
 
-QIP alternates the order in which it runs the modules. It also requires every
-output byte from every sample to match the first module. The final comparison
-reports relative speed and the variant with the lowest peak linear memory.
+`qipx` measures the modules one after another in the order given. It requires
+every warmup and measured output to match the first module's output type and
+bytes. The final comparison reports each variant's time relative to the fastest.
+Because the modules do not alternate, run the comparison more than once, and
+swap the order, before trusting a small difference.
 
 Keep the old artifact at a separate path. Rebuilding the same target and relying
 on remembered numbers loses both the executable baseline and the strongest
@@ -245,11 +192,11 @@ repository. A benchmark without its input is not reproducible.
 
 ## When To Write A Node.js Harness
 
-Start with `qip bench --node` or `qipx bench` for an ordinary Content transform.
-Write a separate Node harness when the browser/V8 host needs a different
-execution boundary or component-specific behavior. Common cases are:
+Start with `qipx bench` for an ordinary Content transform. Write a separate Node
+harness when the browser/V8 host needs a different execution boundary or
+component-specific behavior. Common cases are:
 
-- measuring a reused instance after V8 has warmed and optimized it;
+- measuring a fresh instance per request instead of a reused one;
 - driving interactive events or a particular renderer state;
 - timing one exported kernel rather than a complete Content invocation;
 - reading component-specific counters such as allocator peak usage; and
@@ -288,11 +235,11 @@ tool. Each comparison supplies different evidence:
 
 - QIP variant comparisons tell you whether your change helped.
 - A native reference estimates the remaining performance gap.
-- Cross-engine Node and wazero results show whether a speedup or slowdown
-  changes with the runtime.
+- Cross-engine V8 and JavaScriptCore results (Node and Bun) show whether a
+  speedup or slowdown changes with the runtime.
 
-Match boundaries before comparing numbers. If `qip bench` includes
-instantiation and output copying, a native command that times only its inner
+Match boundaries before comparing numbers. If `qipx bench` includes uniform
+setters and input and output copying, a native command that times only its inner
 codec loop is not an equivalent end-to-end measurement. Either align the
 boundaries or label the difference plainly.
 
@@ -360,7 +307,7 @@ faster. Flawless first, then fast.
 
 ## Memory Needs Two Measurements
 
-`qip bench` reports allocated WebAssembly linear memory. For a fixed-memory
+`qipx bench` reports allocated WebAssembly linear memory. For a fixed-memory
 component, that may be the full declared memory even if the algorithm touches
 much less of it.
 
@@ -394,8 +341,9 @@ changes:
    and representative distribution.
 
 If a claimed improvement is smaller than the run-to-run standard deviation,
-collect more samples and repeat the trial. If the component ships in both CLI
-and browser hosts, confirm the change with wazero and V8.
+collect more samples and repeat the trial. If the component ships to Safari or
+Bun as well as Chrome and Node, confirm the change on JavaScriptCore with
+`bunx --bun` too.
 
 ## Recommended Workflow
 
@@ -403,10 +351,11 @@ Use this sequence for most component work:
 
 1. Add a deterministic fixture and correctness test.
 2. Save the current `.wasm` artifact as the baseline.
-3. Run `qip bench` against baseline and candidate on several inputs.
-4. Inspect execution, instantiation, memory, and binary size—not only the mean.
-5. Add `--node` for a normal warmed V8 comparison; write a Node harness only
-   for stateful, browser-specific, or telemetry measurements.
+3. Run `qipx bench` against baseline and candidate on several inputs.
+4. Inspect render time, compile and instantiation time, memory, and binary
+   size—not only the mean.
+5. Write a Node harness only for stateful, browser-specific, or telemetry
+   measurements.
 6. Compare with a mature native implementation that accepts the same input and
    produces equivalent output.
 7. Run `make -j test`, then repeat the timing commands without parallel work.

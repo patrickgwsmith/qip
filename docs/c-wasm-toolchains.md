@@ -184,7 +184,7 @@ zero live bytes after cleanup.
 
 This is separate from linear-memory reporting. The module declares 640 MiB of
 fixed Wasm memory because its input, output, arena, stack, and static data must
-all fit. `qip bench` reports that host-visible allocation; allocator telemetry
+all fit. `qipx bench` reports that host-visible allocation; allocator telemetry
 reports the smaller amount of arena storage actually live during the decode.
 Record both when memory is a design constraint. See
 [Benchmarking Components](/docs/benchmarking-components) for the measurement
