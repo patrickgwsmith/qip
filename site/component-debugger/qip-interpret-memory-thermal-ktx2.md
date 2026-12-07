@@ -111,5 +111,5 @@ at or above `first_page` becomes an outer Content rejection.
 
 The image shows where work ended up in memory, not which functions did it. Use
 qipdb to step through the instructions that write a bright byte. The interpreter
-runs much slower than `qip run`, so measure speed with
+runs much slower than `qipdo`, so measure speed with
 [benchmarks](/docs/benchmarking-components), not with this tool.

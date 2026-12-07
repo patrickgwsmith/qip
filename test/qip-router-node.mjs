@@ -713,7 +713,7 @@ test("Node router lists every module that fails a Wasm check", async () => {
   for (const module of ["_components/demo/markdown.wasm", "_recipes/text/markdown/10-markdown-basic.wasm"]) {
     for (const check of ["wasm-bounded-loops.wasm", "wasm-strict-profile.wasm"]) {
       assert.ok(error.message.includes(`${module}: ${check} rejected input`), `${module} ${check}\n${error.message}`);
-      assert.match(error.message, new RegExp(`qip run -i \\S*${module.replaceAll(".", "\\.")} -- \\S*_wasm_checks/${check.replaceAll(".", "\\.")}`));
+      assert.match(error.message, new RegExp(`qipdo -i \\S*${module.replaceAll(".", "\\.")} -- \\S*_wasm_checks/${check.replaceAll(".", "\\.")}`));
     }
   }
   assert.doesNotMatch(error.message, /wasm-memory-resumable\.wasm rejected/);

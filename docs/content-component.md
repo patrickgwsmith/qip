@@ -254,7 +254,7 @@ The host also tracks an optional MIME type:
 
 | Boundary | Rule |
 | --- | --- |
-| Initial input | A caller-provided type is authoritative. Direct stdin or `-i` input to `qip run` has no separate type channel; without an initial type, the first stage is permitted. |
+| Initial input | A caller-provided type is authoritative. Direct stdin or `-i` input to `qipdo` has no separate type channel; without an initial type, the first stage is permitted. |
 | Stage input | A declared type must match the tracked type exactly, except for KTX2 profile matching above. Without metadata, UTF-8 input accepts any valid UTF-8 and bytes input accepts any bytes. |
 | Stage output | A declared type replaces the tracked type. Otherwise UTF-8-to-UTF-8 and output through `output_bytes_cap` preserve it; bytes-to-UTF-8 makes it unspecified. |
 

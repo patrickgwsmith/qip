@@ -147,7 +147,7 @@ The new emoji finder accepts up to 1,024 UTF-8 input bytes and shows the active
 emoji's details without a separate Enter or Escape action. The original finder
 is preserved as `tui/emoji-finder-old.wasm`, including its combination mode.
 `qip tui` and `qipx tui` currently run eventful components; use `qiptui` or
-`<qip-tui>` for host-managed text input, or `qip run` for a finite render.
+`<qip-tui>` for host-managed text input, or `qipdo` for a finite render.
 
 ## Input And Component Files
 

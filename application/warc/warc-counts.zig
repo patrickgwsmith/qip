@@ -9,7 +9,7 @@
 //! make -j qip application/warc/warc-counts.wasm
 //!
 //! qip router warc -C ./site |
-//!   qip run application/warc/warc-counts.wasm
+//!   qipdo application/warc/warc-counts.wasm
 //! ```
 //!
 //! Output has this form:

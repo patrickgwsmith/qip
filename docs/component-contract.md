@@ -66,7 +66,7 @@ path:
 4. `qip comply --suite` uses Compliance and requires an exported `memory` and
    `comply() -> i32` entry point.
 
-`qip run` invokes only Content. It can perform the initial render of a
+`qipdo` invokes only Content. It can perform the initial render of a
 component with Time and Events, but it does not open updates or deliver
 events. When exports overlap, the selected command and the rules above decide
 which behavior the host invokes.

@@ -76,6 +76,6 @@ rejection. The tool does not report pages for a run that did not finish.
 
 Page totals do not show when the component wrote each byte or which
 instructions produced it. Use qipdb to step through instructions and inspect
-memory as the component runs. The interpreter runs much slower than `qip run`,
+memory as the component runs. The interpreter runs much slower than `qipdo`,
 so measure speed with [benchmarks](/docs/benchmarking-components), not with
 this tool.

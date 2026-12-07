@@ -48,7 +48,7 @@
 //! the component traps on any violation. Subjective flow analysis (loop
 //! bounds) lives in wasm-bounded-loops; run both for the full strict tier:
 //!
-//!   qip run -i m.wasm -- wasm-strict-profile.wasm wasm-bounded-loops.wasm
+//!   qipdo -i m.wasm -- wasm-strict-profile.wasm wasm-bounded-loops.wasm
 //!
 //! A future Go strict-policy entry point should mirror this table and use the
 //! same accept/reject fixtures. Full Wasm validation remains a separate layer.

@@ -58,7 +58,7 @@ pass/fail check.
 Use this flag on commands that execute components:
 
 ```bash
-qip run --max-memory 67108864 text/trim.wasm
+qipdo --max-memory 67108864 text/trim.wasm
 qip bench -i input.txt --max-memory 67108864 text/trim.wasm
 qip image -i in.png -o out.png --max-memory 8388608 components/rgba/invert.wasm
 ```
@@ -138,7 +138,7 @@ initial memory image without instantiating the module.
 
 Indirect calls are not rejected by the normal CLI policy. C libraries and
 translated components can use function tables and indirect calls. Rejecting
-them for every `qip run` would reject valid existing components. The strict
+them for every run would reject valid existing components. The strict
 profile rejects them because it must collect the complete call graph before it
 can reject recursion.
 
@@ -245,7 +245,7 @@ snapshot byte. The baseline is zero-padded or cut to the snapshot's length, so
 unchanged bytes become zero and grown pages stay as they are:
 
 ```bash
-qip run -i snapshot.bin \
+qipdo -i snapshot.bin \
   -F 'baseline=@baseline.bin;type=application/octet-stream' \
   -o diff.gz -- bytes/xor.wasm bytes/gzip-compress.wasm
 ```
@@ -254,8 +254,8 @@ XOR undoes itself. Decompress the diff, then send it as the root with the same
 baseline to get the snapshot back at its original length:
 
 ```bash
-qip run -i diff.gz -o diff.bin -- bytes/gzip-decompress.wasm
-qip run -i diff.bin \
+qipdo -i diff.gz -o diff.bin -- bytes/gzip-decompress.wasm
+qipdo -i diff.bin \
   -F 'baseline=@baseline.bin;type=application/octet-stream' \
   -o snapshot.bin -- bytes/xor.wasm
 ```

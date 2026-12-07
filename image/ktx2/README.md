@@ -195,7 +195,7 @@ curve and negative values are mirrored through zero, so HDR values survive a
 round trip (`test/wgsl-srgb-linear.mjs`).
 
 ```bash
-qip run -i photo.rgba32f -o deutan.rgba32f -- \
+qipdo -i photo.rgba32f -o deutan.rgba32f -- \
   components/rgba32float-srgb/to-linear.wasm \
   components/rgba32float-linear/color-blind-deutan.wasm \
   components/rgba32float-linear/to-srgb.wasm
@@ -435,7 +435,7 @@ or `min_each` (mode `2`).
 Run a pixel diff piped directly into a pass/fail score gate:
 
 ```sh
-qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -- \
+qipdo -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -- \
   image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm \
   application/json/diff-score-combine.wasm -u min_score=0.98
 ```
@@ -444,14 +444,14 @@ Combine both pixel and SSIM scores with custom weights, and render a visual diff
 PNG when a check fails:
 
 ```sh
-qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o pixel.json -- \
+qipdo -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o pixel.json -- \
   image/ktx2/ktx2-r8g8b8a8-srgb-diff-pixel.wasm
-qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o ssim.json -- \
+qipdo -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o ssim.json -- \
   image/ktx2/ktx2-r8g8b8a8-srgb-diff-ssim.wasm
 printf '[%s,%s]\n' "$(cat pixel.json)" "$(cat ssim.json)" | \
-  qip run application/json/diff-score-combine.wasm -u w0=0.4 -u w1=0.6 -u min_score=0.95
+  qipdo application/json/diff-score-combine.wasm -u w0=0.4 -u w1=0.6 -u min_score=0.95
 
-qip run -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o diff.png -- \
+qipdo -i actual.ktx2 -F 'expected=@expected.ktx2;type=image/ktx2' -o diff.png -- \
   image/ktx2/ktx2-r8g8b8a8-srgb-diff-image.wasm \
   image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm
 ```

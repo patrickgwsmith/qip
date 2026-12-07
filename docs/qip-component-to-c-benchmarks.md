@@ -426,7 +426,7 @@ cc -std=c11 -O3 -DNDEBUG \
 Generate the QIP C header with:
 
 ```sh
-./qip run \
+qipdo \
   -i text/markdown/commonmark.0.31.2.wasm \
   -o /tmp/commonmark-qip.h \
   application/wasm/qip-component-to-c.wasm

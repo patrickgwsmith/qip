@@ -145,7 +145,7 @@ test("recipe tools return catalog-backed CLI and browser JavaScript", async () =
   assert.match(recipe.steps[1], /ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-webp-lossless\.wasm$/);
 
   const cli = await call(server, "qip.dev.recipes.get_cli", { recipe });
-  assert.match(cli.structuredContent.cli, /^qip run -i input\.svg -o output\.webp -- \\\n/);
+  assert.match(cli.structuredContent.cli, /^qipdo -i input\.svg -o output\.webp -- \\\n/);
   assert.doesNotMatch(cli.structuredContent.cli, /\n\+/);
 
   const browser = await call(server, "qip.dev.recipes.get_browser_javascript", { recipe });

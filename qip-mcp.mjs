@@ -363,7 +363,7 @@ function commandFor(recipe, inputMime, outputMime) {
   const inputExtension = FILE_EXTENSIONS[inputMime] ?? "input";
   const outputExtension = FILE_EXTENSIONS[outputMime] ?? "output";
   const paths = recipe.map((component) => component.path.replace(/^\//, "")).join(" \\\n  ");
-  return `qip run -i input.${inputExtension} -o output.${outputExtension} -- \\\n  ${paths}`;
+  return `qipdo -i input.${inputExtension} -o output.${outputExtension} -- \\\n  ${paths}`;
 }
 
 function moduleDescriptor(component) {
@@ -536,7 +536,7 @@ function toolDefinitions() {
     {
       name: "qip.dev.recipes.get_cli",
       title: "Get qip.dev recipe CLI command",
-      description: "Generate a copy-ready qip run command for an explicit, catalog-backed component recipe.",
+      description: "Generate a copy-ready qipdo command for an explicit, catalog-backed component recipe.",
       inputSchema: { type: "object", properties: { recipe: recipeSchema }, required: ["recipe"], additionalProperties: false },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

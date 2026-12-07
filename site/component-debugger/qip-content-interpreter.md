@@ -54,7 +54,7 @@ contract.
 
 ## When Not To Use It
 
-Use `qip run` when you need the normal runtime, target-specific content-type
+Use `qipdo` when you need the normal runtime, target-specific content-type
 composition, or production speed. Use qipdb when you need instruction steps,
 memory inspection, counters, or terminal interaction. This interpreter
 component is useful for testing the interpreter itself, measuring interpreter

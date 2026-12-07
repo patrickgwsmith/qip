@@ -22,7 +22,7 @@
 //! Output: `application/pdf`.
 //!
 //! ```sh
-//! qip run -i doc.svg \
+//! qipdo -i doc.svg \
 //!   -F 'regular=@fixtures/inter-4.1/ttf/InterDisplay-Regular.ttf;type=font/ttf' \
 //!   -F 'bold=@fixtures/inter-4.1/ttf/InterDisplay-Bold.ttf;type=font/ttf' \
 //!   -o doc.pdf -- \

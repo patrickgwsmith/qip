@@ -26,7 +26,7 @@
 //! `viewBox` must be exactly `0 0 width height`.
 //!
 //! ```sh
-//! ./qip run -i logo.svg -o logo.pdf -- \
+//! qipdo -i logo.svg -o logo.pdf -- \
 //!   image/svg+xml/svg-to-pdf-inter-font.wasm
 //! ```
 //!

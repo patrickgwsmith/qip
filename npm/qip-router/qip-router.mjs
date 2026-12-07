@@ -904,7 +904,7 @@ async function loadWasmChecks(checksRoot, { passes, compiled }) {
     failures.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || (a.check.spec.label < b.check.spec.label ? -1 : 1));
     const lines = failures.map(({ path, check, message }) =>
       `  ${displayPath(path)}: ${message}\n` +
-      `    qip run -i ${displayPath(path)} -- ${displayPath(check.spec.filePath)}`);
+      `    qipdo -i ${displayPath(path)} -- ${displayPath(check.spec.filePath)}`);
     const count = failures.length === 1 ? "1 Wasm check failure" : `${failures.length} Wasm check failures`;
     throw new Error(`${count} in ${displayPath(checksRoot)}:\n${lines.join("\n")}`);
   }

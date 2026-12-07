@@ -4,7 +4,7 @@ A Compliance oracle is like a portable test suite packaged as Wasm, but with a n
 
 Run oracles with `qip comply` (or `npx qipok`). It checks that a Content component satisfies QIP's Content Component ABI and strict wasm profile, then runs any Compliance oracles you pass against it.
 
-Use Compliance oracles for behavior that should be reusable across implementations: preserve empty input, reject invalid UTF-8, normalize phone numbers, or accept exactly the Luhn-valid account numbers. Do not use them as a wrapper around `qip run` or as a replacement for local unit tests that are easier to read in the implementation's source language.
+Use Compliance oracles for behavior that should be reusable across implementations: preserve empty input, reject invalid UTF-8, normalize phone numbers, or accept exactly the Luhn-valid account numbers. Do not use them as a wrapper around `qipdo` or as a replacement for local unit tests that are easier to read in the implementation's source language.
 
 The implementation and Compliance oracle can be written in different languages. Use the best tool for each side: a Content component can stay small and fast in Zig, C, Odin, or another Wasm-targeting language, while the oracle can use a language with a convenient standard library for parsing fixtures, generating cases, or embedding a corpus. This separation also helps review. A bug is less likely to hide when the implementation and oracle do not share the same parser, helper library, or code-generation path.
 

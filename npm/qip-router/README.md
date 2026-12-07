@@ -54,7 +54,7 @@ such as `wasm-bounded-loops.wasm` or `wasm-strict-profile.wasm`. Every active
 recipe module and every component asset must pass each one: `render` must
 succeed and return its input unchanged. The checks run before any recipe is
 instantiated, at startup and on every reload. The router runs them all and
-then fails with every failing module and check, each with a `qip run` command
+then fails with every failing module and check, each with a `qipdo` command
 that reproduces it. A leading `-` disables a check, and the directory must be
 flat. Passes are remembered by the SHA-256 of the check and the module, so a
 reload only checks modules that changed. Details are in the

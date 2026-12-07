@@ -146,7 +146,7 @@ maps its own environment onto the same calls.
 
 | Host | What the host owns | What the component does |
 | --- | --- | --- |
-| `qip run` or `qipx` | Files, standard input and output, pipeline order | Performs finite Content transforms |
+| `qipdo` or `qipx` | Files, standard input and output, pipeline order | Performs finite Content transforms |
 | Browser or native app | Windows, input devices, clocks, display surfaces | Updates state and renders GUI or TUI output |
 | QIP Router | Paths, source files, HTTP metadata, response delivery | Transforms one response or a complete WARC archive |
 | CI or compliance host | Fixtures, policies, deadlines, expected behavior | Runs the implementation or declares compliance cases |
@@ -182,7 +182,7 @@ non-trapping divides, and whether all persistent state lives in linear memory.
 This pipeline runs four checkers on a base64 decoder:
 
 ```bash
-qip run -i text/base64-decode-simd.wasm -o /dev/null -- \
+qipdo -i text/base64-decode-simd.wasm -o /dev/null -- \
   application/wasm/wasm-strict-profile.wasm \
   application/wasm/wasm-bounded-loops.wasm \
   application/wasm/wasm-nontrapping-divides.wasm \

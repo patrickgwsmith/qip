@@ -21,7 +21,7 @@
 //!
 //! Example:
 //!   printf '%s' 'title=Reusable+components&subtitle=Rendered+with+DejaVu' |
-//!     qip run -- text-to-og-image-svg-dejavu-sans-mono.wasm \
+//!     qipdo -- text-to-og-image-svg-dejavu-sans-mono.wasm \
 //!       -u text_color_rgba=0xffffffff -u background_color_rgba=0x4b2e83ff > og-image.svg
 //!
 //! This is a bounded Latin-1 title-card renderer, not a general text layout

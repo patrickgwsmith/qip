@@ -120,8 +120,8 @@ Put `-u <key=value>` or `--uniform <key=value>` immediately after the component
 it configures. Repeat the option to set more than one uniform:
 
 ```bash
-qip run module.wasm -u key=value
-qip run module.wasm -u width=900 -u height=400 -u font_size=48
+qipdo module.wasm -u key=value
+qipdo module.wasm -u width=900 -u height=400 -u font_size=48
 qip image -i in.jpg -o out.png filter.wasm -u radius=2.0 -u angle=0.26
 ```
 
@@ -129,14 +129,14 @@ Examples from this repository:
 
 ```bash
 # i32 uniform
-qip run text/text-to-bmp.wasm -u cols=120
+qipdo text/text-to-bmp.wasm -u cols=120
 
 # f32 uniforms
 qip image -i in.jpg -o out.png \
   components/rgba/color-halftone.wasm -u max_radius=2.0 -u angle_c=0.26
 
 # 0xRRGGBBAA passed as the raw bits of an i32
-qip run image/svg+xml/svg-recolor-current-color.wasm \
+qipdo image/svg+xml/svg-recolor-current-color.wasm \
   -u color_rgba=0xff5511ff
 ```
 

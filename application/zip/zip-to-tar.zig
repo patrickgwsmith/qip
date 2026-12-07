@@ -3,7 +3,7 @@
 //! directly into their final TAR body, so regular files do not require a
 //! whole-entry scratch allocation.
 //!
-//!     qip run \
+//!     qipdo \
 //!       -i download.zip \
 //!       -o download.tar \
 //!       application/zip/zip-to-tar.wasm

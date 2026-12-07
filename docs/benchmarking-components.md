@@ -313,7 +313,7 @@ the reusable native harness. The timed region copies input, calls `render`, and
 copies output, matching the warmed generated-C boundary:
 
 ```sh
-./qip run \
+qipdo \
   -i text/markdown/commonmark.0.31.2.wasm \
   -o /tmp/commonmark-qip.zig \
   application/wasm/qip-component-to-zig.wasm

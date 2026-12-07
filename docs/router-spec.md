@@ -392,7 +392,7 @@ The rules:
 
 - **Load time.** Checks run whenever the router loads its routes and recipes: at startup, and on every reload, including a hard reload and `SIGHUP` in `dev`. They run before any recipe module is instantiated, and the router instantiates recipes from the same bytes that it checked.
 - **Fail closed.** A rejection, a trap, input larger than the check's `input_bytes_cap`, or output that differs from the input all fail the module. So does a check that does not load: it must have no imports, export the Content contract, and declare `application/wasm` input if it declares an input type.
-- **Every failure at once.** The router runs every check over every module before it fails, and lists each failing module, check and error, with the `qip run` command that reproduces it.
+- **Every failure at once.** The router runs every check over every module before it fails, and lists each failing module, check and error, with the `qipdo` command that reproduces it.
 - **Whole load fails.** Any failure fails the load. At startup the command exits with an error. On a reload, the router keeps serving the previous route table and recipes, as with any other failed reload.
 - **Checks are not checked.** The modules in the checks directory are not themselves run through the checks, so a strict check that its own build cannot pass, such as a checker that fails `wasm-bounded-loops`, does not lock the router out.
 - **Changed components.** Component assets are read on each request. When a component's bytes differ from those checked at load, the router must check the new bytes before serving them and respond with `500 Internal Server Error` if they fail.
@@ -516,7 +516,7 @@ npx qip-router dev -C ./site --wasm-checks ../shared-wasm-checks
 - **A recipe is not running.** Check that the file is directly in `<recipe-root>/<type>/<subtype>/`, that the source file's MIME type matches that directory, and that the filename starts with a numeric prefix and not a `-`.
 - **You see rendered HTML but wanted the raw Markdown.** Request the source route, such as `/docs/router.md`.
 - **Route loading fails with a duplicate prefix.** Two active recipe files in one MIME directory start with the same number. Rename one, or disable it with a leading `-`.
-- **Route loading fails with a Wasm check.** The error lists each module and check that failed, with a `qip run -i <module> -- <check>` command that reproduces it. Fix the module, move it out of `_recipes` or `_components`, or disable the check with a leading `-`.
+- **Route loading fails with a Wasm check.** The error lists each module and check that failed, with a `qipdo -i <module> -- <check>` command that reproduces it. Fix the module, move it out of `_recipes` or `_components`, or disable the check with a leading `-`.
 - **A form component is missing.** Check that `<qip-form>` has exactly one direct `<source>`, and that its `src` resolves to an `application/wasm` component route.
 
 ## When Not To Use The Router
