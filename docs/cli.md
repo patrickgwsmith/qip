@@ -1,14 +1,14 @@
-# Command-Line Hosts
+# CLI
 
 Five command-line hosts run QIP components. Every one has a Node.js version, which requires Node.js 22 or newer and has no runtime dependencies. `qipx` also has a Rust version, built on Wasmtime.
 
 | Command | Language | Runs | Use it to |
 | --- | --- | --- | --- |
 | [`qipdo`](#qipdo) | Node.js | A chain of [Content components](/docs/content-component) | Transform input into output, like a Unix pipe. |
-| [`qipx`](#qipx) | Node.js, Rust | Content and [TUI components](/docs/tui-components), and [Compliance oracles](/docs/comply) | Run, dry-run, benchmark and check components from one tool. |
 | [`qipok`](#qipok) | Node.js | Content components, files or directories, and [Compliance suites](/docs/comply) | Check components follow the Content ABI and pass their suites, as `qipx comply` does. |
-| [`qiptui`](#qiptui) | Node.js | One TUI component, or one plain-text Content component | Use an interactive text component in a terminal. |
 | [`qipgui`](#qipgui) | Node.js | One [GUI component](/docs/gui-components), plus optional transforms | Use a pixel-based component in a terminal with Kitty graphics. |
+| [`qiptui`](#qiptui) | Node.js | One [TUI component](/docs/tui-components), or one plain-text Content component | Use an interactive text component in a terminal. |
+| [`qipx`](#qipx) | Node.js, Rust | Content and TUI components, and Compliance oracles | Run, dry-run, benchmark and check components from one tool. |
 
 `qipdo` and `qipx run` behave the same: they share a test suite with the Rust `qipx`. Pick `qipdo` when you only need to run pipelines, and `qipx` when you also want to benchmark or check compliance.
 

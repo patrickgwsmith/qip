@@ -119,7 +119,22 @@ Server Component and Client Component example.
 <qip-main-layout>
 <nav class="docs-sidebar" aria-label="Docs">
 <ol>
-<li><span class="docs-section">Getting Started</span>
+<li><span class="docs-section"><a href="/docs/component-contract">QIP spec</a></span>
+<ol>
+<li><a href="/docs/content-component">Content Component</a></li>
+<li><a href="/docs/recipes">Recipes</a></li>
+<li><a href="/docs/time-and-events">Time And Events</a></li>
+<li><a href="/docs/gui-components">GUI Components</a></li>
+<li><a href="/docs/tui-components">TUI Components</a></li>
+<li><a href="/docs/qipgui-sync-protocol">qipgui Shared Channel Protocol</a></li>
+<li><a href="/docs/uniforms">Uniforms</a></li>
+<li><a href="/docs/hard-limits">Hard Limits</a></li>
+<li><a href="/docs/formats">Formats and Encodings</a></li>
+<li><a hidden href="/docs/form_abi">Form ABI!</a></li>
+<li><a href="/docs/comply">Compliance Oracles</a></li>
+</ol>
+</li>
+<li><span class="docs-section">Why</span>
 <ol>
 <li><a href="/docs">Why QIP Exists</a></li>
 <li><a href="/docs/how-it-works">How QIP Works</a></li>
@@ -128,8 +143,7 @@ Server Component and Client Component example.
 </li>
 <li><span class="docs-section">Running</span>
 <ol>
-<li><a href="/docs/cli">Command-Line Hosts</a></li>
-<li><a href="/docs/qipgui-sync-protocol">qipgui Shared Channel Protocol</a></li>
+<li><a href="/docs/cli">CLI</a></li>
 <li><a href="/docs/qip-elements">Browser Elements</a></li>
 <li><a hidden href="/docs/javascript-runner">JavaScript Renderer Annotated Source</a></li>
 <li><a href="/docs/adopting-qip-in-react">Tutorial: Next.js</a></li>
@@ -141,21 +155,6 @@ Server Component and Client Component example.
 <li><a href="/docs/running-in-dotnet">Running In .NET</a></li>
 <li><a href="/docs/running-in-ruby">Running In Ruby</a></li>
 <li><a href="/docs/qip-component-to-native">Translating To Native Source</a></li>
-</ol>
-</li>
-<li><span class="docs-section">QIP spec</span>
-<ol>
-<li><a href="/docs/component-contract">Component Contracts</a></li>
-<li><a href="/docs/content-component">Content Component</a></li>
-<li><a href="/docs/recipes">Recipes</a></li>
-<li><a href="/docs/time-and-events">Time And Events</a></li>
-<li><a href="/docs/gui-components">GUI Components</a></li>
-<li><a href="/docs/tui-components">TUI Components</a></li>
-<li><a href="/docs/uniforms">Uniforms</a></li>
-<li><a href="/docs/hard-limits">Hard Limits</a></li>
-<li><a href="/docs/formats">Formats and Encodings</a></li>
-<li><a hidden href="/docs/form_abi">Form ABI!</a></li>
-<li><a href="/docs/comply">Compliance Oracles</a></li>
 </ol>
 </li>
 <li><span class="docs-section">Making components</span>
