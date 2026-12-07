@@ -1,8 +1,9 @@
 // hello-c.c - qip-compatible WebAssembly module in C
 #include <stdint.h>
 
-// Static memory buffers for input and output
-static char input_buffer[65536];  // 64KB
+// Static memory buffers for input and output. The output is "Hello, "
+// followed by the input, so the input must leave 7 bytes of room.
+static char input_buffer[65536 - 7];
 static char output_buffer[65536]; // 64KB
 
 // Export the static input pointer and capacities.

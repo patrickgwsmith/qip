@@ -3,6 +3,10 @@
 const builtin = @import("builtin");
 const INPUT_CAP: usize = 8 * 1024 * 1024;
 const OUTPUT_CAP: usize = 32 * 1024 * 1024;
+// A row of 32-bit pixels must fit in the input buffer, so no valid image is
+// wider or taller than this. Rejecting larger dimensions up front keeps every
+// u32 stride and size calculation below from overflowing.
+const MAX_DIMENSION: u32 = INPUT_CAP / 4;
 const INPUT_CONTENT_TYPE = "image/bmp";
 const OUTPUT_CONTENT_TYPE = "image/bmp";
 
@@ -128,6 +132,9 @@ fn renderImpl(input_size_in: u32) u32 {
     const abs_height: u32 = @abs(height);
 
     const uwidth: u32 = @intCast(width);
+    if (uwidth > MAX_DIMENSION or abs_height > MAX_DIMENSION) {
+        return 0;
+    }
     const src_stride: u32 = uwidth * 4;
     const src_pixels: u64 = @as(u64, src_stride) * @as(u64, abs_height);
     if (@as(u64, pixel_offset) + src_pixels > input_size) {

@@ -73,7 +73,8 @@ theorem copy_loop (fuel : Nat) (n : BitVec 32) (L : F3) (s : Machine Globals)
     · simp only [F3.set_l2, F3.set_l1]; bv_omega
 
 /--
-For every name length `n` that fits in memory (`n ≤ 65529`; memory is 3 pages),
+For every name length `n` up to the declared `input_utf8_cap` (`n ≤ 65529`, which is
+0x10000 - 7 so `"Hello, " ++ name` fits in the 3-page memory),
 `hello`'s function 3 terminates without trapping and returns the output length:
 12 (`"Hello, World"`) for an empty name, otherwise `7 + n` (`"Hello, " ++ name`).
 -/
@@ -125,7 +126,8 @@ theorem hello_output_length (fuel : Nat) (n : BitVec 32) (s : Machine Globals)
           exact seq_br hloop
 
 /--
-`hello`'s exported `render` succeeds for every input length that fits, returning
+`hello`'s exported `render` succeeds for every input the host can pass (up to
+`input_utf8_cap` = 65529 bytes), returning
 output pointer 131072 (high 32 bits) and the output length (low 32 bits).
 -/
 theorem hello_render (fuel : Nat) (n : BitVec 32) (s : Machine Globals)

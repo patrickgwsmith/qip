@@ -149,9 +149,9 @@ theorem hello_render (fuel : Nat) (n : BitVec 32) (s : Machine Globals)
       .ok ((131072#64 <<< 32) ||| (if n = 0#32 then 12#32 else 7#32 + n).zeroExtend 64, s')
 ```
 
-In words: for every name of up to 65,529 bytes, `render` does not trap, and returns pointer 131072 with length 12 for an empty name, otherwise 7 + n.
+In words: for every name of up to 65,529 bytes (the `input_utf8_cap` `hello` now advertises), `render` does not trap, and returns pointer 131072 with length 12 for an empty name, otherwise 7 + n.
 
-The hypotheses are where bugs show up. The `65529` in `hn` was not chosen; the proof could not be completed with 65,536, the capacity `hello` advertises, because the last 7 bytes do not fit. That is a real bug, described below.
+The hypotheses are where bugs show up. The `65529` in `hn` was not chosen; the proof could not be completed with 65,536, the capacity `hello` used to advertise, because the last 7 bytes do not fit. That was a real bug, described below.
 
 Properties worth proving about a component, roughly from easiest to hardest:
 
@@ -167,9 +167,9 @@ Proofs of loops are real work. `hello`'s one loop takes about 100 lines. Nested 
 
 | Component | Bug | How it was found |
 |---|---|---|
-| `image/bmp/bmp-double2.zig` | Top-down BMPs (negative height) produced 0 bytes. `@intCast(height)` ran before the sign check, which is undefined behaviour for a negative height, and LLVM removed the branch. Fixed with `@abs(height)`. | Comparing the C and Zig builds |
-| `bmp-double.c`, `bmp-double2.zig`, `bmp-double-simd.zig` | `width * 4` wraps in 32 bits. A 58-byte BMP with `width = 0x40000001` passes the size checks, then the pixel loop writes from the output buffer to the end of memory and traps. Not fixed yet. | Reading the source, confirmed with `WriteCheck` |
-| `text/hello.wat` | Names of 65,530 to 65,536 bytes trap: memory is 3 pages and `"Hello, "` plus the name runs 7 bytes past the end. Not fixed yet. | The proof of `hello_render` would not go through |
+| `image/bmp/bmp-double2.zig`, `bmp-double-simd.zig` | Top-down BMPs (negative height) produced 0 bytes. `@intCast(height)` ran before the sign check, which is undefined behaviour for a negative height, and LLVM removed the branch. Fixed with `@abs(height)`. | Comparing the C and Zig builds |
+| `bmp-double.c`, `bmp-double2.zig`, `bmp-double-simd.zig` | `width * 4` wraps in 32 bits. A 58-byte BMP with `width = 0x40000001` passes the size checks, then the pixel loop writes from the output buffer to the end of memory and traps. Fixed by rejecting any width or height above `INPUT_CAP / 4` (a row that could not fit in the input) before computing strides; the C build also now clamps `input_size` and negates `height` without signed overflow. | Reading the source, confirmed with `WriteCheck` |
+| `text/hello.wat` | Names of 65,530 to 65,536 bytes trap: memory is 3 pages and `"Hello, "` plus the name runs 7 bytes past the end. `hello-c`, `hello-zig` and `hello-odin` had the same bug. Fixed by advertising `input_utf8_cap` as 0x10000 − 7 = 65,529, as `hello-assemblyscript` already did. | The proof of `hello_render` would not go through |
 
 Lessons for component authors from these:
 

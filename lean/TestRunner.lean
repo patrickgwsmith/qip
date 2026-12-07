@@ -247,6 +247,17 @@ def main : IO Unit := do
   checkBmpDoublePair "bad magic" bmpC bmpZig (ByteArray.mk (Array.replicate 64 0x00)) none
   checkBmpDoublePair "truncated pixels" bmpC bmpZig (makeBmp32 2 2 px1x1) none
 
+  -- Oversized dimensions. `width = 0x40000001` used to wrap `width * 4` to 4 and
+  -- `width * 8` to 8, passing the size checks and then writing from the output
+  -- buffer to the end of memory before trapping. Both builds now reject any
+  -- dimension above INPUT_CAP / 4 before computing strides.
+  checkBmpDoublePair "width 0x40000001 (stride overflow)" bmpC bmpZig
+    (makeBmp32 0x40000001 1 px1x1) none
+  checkBmpDoublePair "width INPUT_CAP/4 + 1" bmpC bmpZig
+    (makeBmp32 (2 ^ 21 + 1) 1 (px1x1 ++ px1x1)) none
+  checkBmpDoublePair "height INT32_MIN" bmpC bmpZig
+    (makeBmp32 1 (-(2 ^ 31)) (px1x1 ++ px1x1)) none
+
   -- 3. Additional larger real integer-only QIP components decode & validate cleanly
   for rel in [
     "bytes/bytes-to-sha256.wasm",

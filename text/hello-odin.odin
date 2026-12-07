@@ -2,7 +2,8 @@ package hello_odin
 
 import "base:intrinsics"
 
-INPUT_CAP :: 64 * 1024
+// The output is "Hello, " followed by the input, so leave 7 bytes of room.
+INPUT_CAP :: 64 * 1024 - 7
 OUTPUT_CAP :: 64 * 1024
 PREFIX_LEN :: 7
 DEFAULT_LEN :: 5

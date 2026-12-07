@@ -1,7 +1,8 @@
 const std = @import("std");
 
 // Memory layout
-const INPUT_CAP: u32 = 0x10000;
+// The output is "Hello, " followed by the input, so leave 7 bytes of room.
+const INPUT_CAP: u32 = 0x10000 - 7;
 const OUTPUT_CAP: u32 = 0x10000;
 
 var input_buf: [INPUT_CAP]u8 = undefined;

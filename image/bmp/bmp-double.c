@@ -3,6 +3,10 @@
 
 #define INPUT_CAP (8 * 1024 * 1024)
 #define OUTPUT_CAP (32 * 1024 * 1024)
+// A row of 32-bit pixels must fit in the input buffer, so no valid image is
+// wider or taller than this. Rejecting larger dimensions up front keeps every
+// stride and size calculation below from overflowing uint32_t.
+#define MAX_DIMENSION (INPUT_CAP / 4)
 
 static unsigned char input_buffer[INPUT_CAP];
 static unsigned char output_buffer[OUTPUT_CAP];
@@ -78,6 +82,9 @@ static void write_u32_le(uint32_t off, uint32_t value) {
 
 __attribute__((export_name("render")))
 uint64_t render(uint32_t input_size) {
+    if (input_size > INPUT_CAP) {
+        input_size = INPUT_CAP;
+    }
     if (input_size < 54) {
         return ((uint64_t)output_ptr() << 32) | (uint32_t)(0);
     }
@@ -104,14 +111,14 @@ uint64_t render(uint32_t input_size) {
         return ((uint64_t)output_ptr() << 32) | (uint32_t)(0);
     }
 
-    int top_down = 0;
-    uint32_t abs_height = (uint32_t)height;
-    if (height < 0) {
-        top_down = 1;
-        abs_height = (uint32_t)(-height);
-    }
+    int top_down = height < 0;
+    // Negate in uint32_t: -height is undefined for INT32_MIN.
+    uint32_t abs_height = top_down ? 0u - (uint32_t)height : (uint32_t)height;
 
     uint32_t uwidth = (uint32_t)width;
+    if (uwidth > MAX_DIMENSION || abs_height > MAX_DIMENSION) {
+        return ((uint64_t)output_ptr() << 32) | (uint32_t)(0);
+    }
     uint32_t src_stride = uwidth * 4u;
     uint64_t src_pixels = (uint64_t)src_stride * (uint64_t)abs_height;
     if (pixel_offset + src_pixels > input_size) {

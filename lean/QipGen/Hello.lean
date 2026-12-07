@@ -43,7 +43,7 @@ structure F1 where
 def f1 (fuel : Nat) : M (BitVec 32) :=
   let L : F1 := {}
   bind (block (
-    pure (.fall (L.set_r0 (65536#32))))) fun e =>
+    pure (.fall (L.set_r0 (65529#32))))) fun e =>
   pure e.locals.r0
 
 /-- Locals of Wasm function 2. -/

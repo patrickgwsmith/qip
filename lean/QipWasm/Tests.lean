@@ -191,7 +191,7 @@ private def controlTestModule : Module :=
 #guard contentBytes Examples.helloNaiveModule "" 200 == some "Hello, World"
 #guard contentBytes Examples.helloNaiveModule "Lean" 400 == some "Hello, Lean"
 
--- `text/luhn.wat` (differential-checked against `./qip run text/luhn.wasm`)
+-- `text/luhn.wat` (differential-checked against `qipdo text/luhn.wasm`)
 #guard contentBytes Examples.luhnModule "79927398713" == some "79927398713"
 #guard contentBytes Examples.luhnModule "  4532-0151-1283-0366\n" == some "4532015112830366"
 #guard contentRejected Examples.luhnModule "" ==
@@ -389,7 +389,7 @@ private def identityWasmBytes : ByteArray := hexBytes "
 -- Exact binary bytes of `text/hello.wasm` (274 bytes, exercises 10-byte i64 LEB128, globals, if/block/loop)
 private def helloWasmBytes : ByteArray := hexBytes "
   0061736d01000000010f036000017f60017f017f60017f017e03060500000001
-  02050401010303061d047f00418080040b7f00418080040b7f00418080080b7f
+  02050401010303061d047f00418080040b7f0041f9ff030b7f00418080080b7f
   00418080040b074205066d656d6f7279020009696e7075745f70747200000e69
   6e7075745f757466385f63617000010f6f75747075745f757466385f63617000
   020672656e64657200040a850105040023000b040023010b040023030b650102

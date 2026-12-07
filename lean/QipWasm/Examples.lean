@@ -39,7 +39,7 @@ def helloModule : Module :=
   { memory := some { pages := 3, maxPages := some 3 }
     globals := #[
       { valType := .i32, mutable := false, init := .i32 0x10000#32 }, -- 0: input_ptr
-      { valType := .i32, mutable := false, init := .i32 0x10000#32 }, -- 1: input_utf8_cap
+      { valType := .i32, mutable := false, init := .i32 0xfff9#32 },  -- 1: input_utf8_cap (0x10000 - 7)
       { valType := .i32, mutable := false, init := .i32 0x20000#32 }, -- 2: output_ptr
       { valType := .i32, mutable := false, init := .i32 0x10000#32 }  -- 3: output_utf8_cap
     ]
@@ -93,7 +93,7 @@ def helloNaiveModule : Module :=
   { memory := some { pages := 3, maxPages := some 3 }
     globals := #[
       { valType := .i32, mutable := false, init := .i32 0x10000#32 }, -- 0: input_ptr
-      { valType := .i32, mutable := false, init := .i32 0x10000#32 }, -- 1: input_utf8_cap
+      { valType := .i32, mutable := false, init := .i32 0xfff9#32 },  -- 1: input_utf8_cap (0x10000 - 7)
       { valType := .i32, mutable := false, init := .i32 0x20000#32 }, -- 2: output_ptr
       { valType := .i32, mutable := false, init := .i32 0x10000#32 }  -- 3: output_utf8_cap
     ]

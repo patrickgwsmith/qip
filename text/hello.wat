@@ -7,7 +7,10 @@
   (global $input_ptr i32 (i32.const 0x10000))
   (func (export "input_ptr") (result i32)
     (global.get $input_ptr))
-  (global $input_utf8_cap i32 (i32.const 0x10000))
+  ;; Output is "Hello, " (7 bytes) followed by the input, and must fit in the
+  ;; 0x10000-byte output buffer that ends at the end of memory, so the input
+  ;; can be at most 0x10000 - 7 bytes.
+  (global $input_utf8_cap i32 (i32.const 0xfff9))
   (func (export "input_utf8_cap") (result i32)
     (global.get $input_utf8_cap))
   (global $output_ptr i32 (i32.const 0x20000))
