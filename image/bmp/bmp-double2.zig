@@ -124,12 +124,8 @@ fn renderImpl(input_size_in: u32) u32 {
         return 0;
     }
 
-    var top_down = false;
-    var abs_height: u32 = @intCast(height);
-    if (height < 0) {
-        top_down = true;
-        abs_height = @intCast(-height);
-    }
+    const top_down = height < 0;
+    const abs_height: u32 = @abs(height);
 
     const uwidth: u32 = @intCast(width);
     const src_stride: u32 = uwidth * 4;
