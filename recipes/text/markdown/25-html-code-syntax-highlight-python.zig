@@ -400,42 +400,91 @@ fn isStringPrefix(c: u8) bool {
     return c == 'r' or c == 'R' or c == 'b' or c == 'B' or c == 'u' or c == 'U' or c == 'f' or c == 'F';
 }
 
-fn stringQuoteStart(code: []const u8, start: usize) ?usize {
+const Quote = struct {
+    byte: u8,
+    len: usize,
+};
+
+// Code inside <code> is HTML-escaped, so a quote may arrive as an entity.
+fn quoteAt(code: []const u8, start: usize) ?Quote {
     if (start >= code.len) return null;
-    if (code[start] == '"' or code[start] == '\'') return start;
-    if (!isStringPrefix(code[start])) return null;
-    var i = start + 1;
-    if (i < code.len and isStringPrefix(code[i])) i += 1;
-    if (i < code.len and (code[i] == '"' or code[i] == '\'')) return i;
+    if (code[start] == '"' or code[start] == '\'') return .{ .byte = code[start], .len = 1 };
+    if (code[start] != '&') return null;
+    const rest = code[start..];
+    if (std.mem.startsWith(u8, rest, "&quot;")) return .{ .byte = '"', .len = 6 };
+    if (std.mem.startsWith(u8, rest, "&#34;")) return .{ .byte = '"', .len = 5 };
+    if (std.mem.startsWith(u8, rest, "&#39;")) return .{ .byte = '\'', .len = 5 };
+    if (std.mem.startsWith(u8, rest, "&#x27;")) return .{ .byte = '\'', .len = 6 };
+    if (std.mem.startsWith(u8, rest, "&apos;")) return .{ .byte = '\'', .len = 6 };
     return null;
 }
 
-fn stringEnd(code: []const u8, start: usize) usize {
-    const quote_start = stringQuoteStart(code, start) orelse return start + 1;
-    const quote = code[quote_start];
-    const triple = quote_start + 2 < code.len and code[quote_start + 1] == quote and code[quote_start + 2] == quote;
-    var i = quote_start + (if (triple) @as(usize, 3) else 1);
+/// End of `count` consecutive quotes of `byte` starting at `start`, in any encoding.
+fn quoteRunEnd(code: []const u8, start: usize, byte: u8, count: usize) ?usize {
+    var i = start;
+    var n: usize = 0;
+    while (n < count) : (n += 1) {
+        const q = quoteAt(code, i) orelse return null;
+        if (q.byte != byte) return null;
+        i += q.len;
+    }
+    return i;
+}
+
+const StringOpen = struct {
+    quote_start: usize,
+    byte: u8,
+    triple: bool,
+    content_start: usize,
+};
+
+fn stringOpen(code: []const u8, start: usize) ?StringOpen {
+    if (start >= code.len) return null;
+    var i = start;
+    if (isStringPrefix(code[i])) {
+        i += 1;
+        if (i < code.len and isStringPrefix(code[i])) i += 1;
+    }
+    const q = quoteAt(code, i) orelse return null;
+    if (quoteRunEnd(code, i, q.byte, 3)) |content_start| {
+        return .{ .quote_start = i, .byte = q.byte, .triple = true, .content_start = content_start };
+    }
+    return .{ .quote_start = i, .byte = q.byte, .triple = false, .content_start = i + q.len };
+}
+
+fn stringQuoteStart(code: []const u8, start: usize) ?usize {
+    const open = stringOpen(code, start) orelse return null;
+    return open.quote_start;
+}
+
+/// Position of the closing delimiter and the end just past it.
+const StringClose = struct { content_end: usize, end: usize };
+
+fn stringClose(code: []const u8, open: StringOpen) StringClose {
+    var i = open.content_start;
     var escaped = false;
     while (i < code.len) {
-        const c = code[i];
         if (escaped) {
             escaped = false;
             i += 1;
             continue;
         }
-        if (c == '\\') {
+        if (code[i] == '\\') {
             escaped = true;
             i += 1;
             continue;
         }
-        if (triple) {
-            if (i + 2 < code.len and code[i] == quote and code[i + 1] == quote and code[i + 2] == quote) return i + 3;
-        } else if (c == quote) {
-            return i + 1;
+        if (quoteRunEnd(code, i, open.byte, if (open.triple) 3 else 1)) |end| {
+            return .{ .content_end = i, .end = end };
         }
         i += 1;
     }
-    return code.len;
+    return .{ .content_end = code.len, .end = code.len };
+}
+
+fn stringEnd(code: []const u8, start: usize) usize {
+    const open = stringOpen(code, start) orelse return start + 1;
+    return stringClose(code, open).end;
 }
 
 fn numberEnd(code: []const u8, start: usize) usize {
@@ -504,17 +553,16 @@ fn fStringSubstitutionEnd(code: []const u8, start: usize, limit: usize) usize {
 }
 
 fn writePythonString(code: []const u8, start: usize, w: *Writer) usize {
-    const quote_start = stringQuoteStart(code, start) orelse return start + 1;
-    const end = stringEnd(code, start);
-    if (!isFString(code, start, quote_start)) {
+    const open = stringOpen(code, start) orelse return start + 1;
+    const close = stringClose(code, open);
+    const end = close.end;
+    if (!isFString(code, start, open.quote_start)) {
         w.writeSpan("hljs-string", code[start..end]);
         return end;
     }
 
-    const quote = code[quote_start];
-    const triple = quote_start + 2 < code.len and code[quote_start + 1] == quote and code[quote_start + 2] == quote;
-    const content_start = quote_start + (if (triple) @as(usize, 3) else 1);
-    const content_end = end -| (if (triple) @as(usize, 3) else 1);
+    const content_start = open.content_start;
+    const content_end = close.content_end;
     w.openSpan("hljs-string");
     w.writeSlice(code[start..content_start]);
     var i = content_start;
@@ -727,4 +775,11 @@ test "skips highlighted and non-Python blocks" {
     try std.testing.expectEqualStrings(highlighted, runForTest(highlighted));
     const java = "<code class=\"language-java\">class App {}</code>";
     try std.testing.expectEqualStrings(java, runForTest(java));
+}
+
+test "treats HTML-escaped quotes as string delimiters" {
+    const input = "<code class=\"language-python\">run(&quot;# not a comment&quot;)  # comment\nx = &#39;a&#39; + f&quot;{y}&quot; + &quot;&quot;&quot;# doc&quot;&quot;&quot;</code>";
+    const got = runForTest(input);
+    const expected = "<code class=\"language-python hljs\">run(<span class=\"hljs-string\">&quot;# not a comment&quot;</span>)  <span class=\"hljs-comment\"># comment</span>\nx = <span class=\"hljs-string\">&#39;a&#39;</span> + <span class=\"hljs-string\">f&quot;<span class=\"hljs-subst\">{y}</span>&quot;</span> + <span class=\"hljs-string\">&quot;&quot;&quot;# doc&quot;&quot;&quot;</span></code>";
+    try std.testing.expectEqualStrings(expected, got);
 }
