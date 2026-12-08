@@ -55,7 +55,7 @@ while (i + 1 < s.len) : (i += 1) {}
 while (i + needle.len <= hay.len) : (i += 1) {}
 ```
 
-The verifier also ignores writes to the cursor on a path that always leaves the function, such as a parser storing its position before it returns an error.
+The verifier also ignores writes to the cursor on a path that always leaves the loop, such as a parser storing its position before it returns an error, or an inner scan setting its cursor before it breaks out or continues the outer loop. The reverse holds too: a step on a path that always leaves the loop does not count as that loop's step. A `continue` of an outer loop counts as an exit of the loops inside it.
 
 ## Scanning: carry the length, never trust a sentinel
 
@@ -265,6 +265,8 @@ Pick the budget from the input shape — bytes processed, nodes allocated, pixel
 3. Make every write to that cursor a constant step in one direction. Move other work to other locals.
 4. Put the cursor exit test in the loop condition. Compare it with a constant, a local set before the loop, or a global.
 5. Rebuild and run the pipeline again. The optimizer changes the Wasm shape, so verify the artifact, not the source.
+
+Once a module passes, [`wasm-max-loop-iterations-csv.wasm`](/wasm-inspector/max-loop-iterations) runs the same proof and reports how many times each loop can run, as a formula in the input size where it can work one out. A bound of `4294967298` means the loop is proven to end, but its limit is in memory or otherwise out of view.
 
 ## When not to bother
 

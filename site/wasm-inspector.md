@@ -627,3 +627,4 @@ npx qipdo qip.dev -i component.wasm -- application/wasm/wasm-counts.wasm
 - [Counting a WebAssembly module](/wasm-inspector/wasm-counts) describes the CSV this page draws.
 - [Render-reachable cyclomatic complexity](/wasm-inspector/render-cyclomatic-complexity) measures the branch complexity of the code `render` can reach.
 - [Proving integer divisions do not trap](/wasm-inspector/nontrapping-divides) checks every division and remainder.
+- [Maximum loop iterations](/wasm-inspector/max-loop-iterations) bounds how many times each loop can run.

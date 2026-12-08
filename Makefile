@@ -611,7 +611,11 @@ image/jxl/jxl-to-ktx2-r8g8b8a8-srgb.wasm: $(JXL_DECODER_DEPS)
 	cp $(RUST_WASM_TARGET_DIR)/wasm32-unknown-unknown/release/qip-jxl-to-ktx2-r8g8b8a8-srgb.wasm $@
 
 application/wasm/wasm-bounded-loops.wasm: ZIG_WASM_MAX_MEMORY = 25165824
-application/wasm/wasm-bounded-loops.wasm: application/wasm/wasm-bounded-loops.zig application/wasm/lib/wasm-reader.zig
+application/wasm/wasm-bounded-loops.wasm: application/wasm/wasm-bounded-loops.zig application/wasm/lib/loop-evidence.zig application/wasm/lib/wasm-reader.zig
+	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
+
+application/wasm/wasm-max-loop-iterations-csv.wasm: ZIG_WASM_MAX_MEMORY = 58720256
+application/wasm/wasm-max-loop-iterations-csv.wasm: application/wasm/wasm-max-loop-iterations-csv.zig application/wasm/lib/loop-evidence.zig application/wasm/lib/wasm-reader.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
 application/wasm/wasm-bounded-output.wasm: ZIG_WASM_MAX_MEMORY = 20971520

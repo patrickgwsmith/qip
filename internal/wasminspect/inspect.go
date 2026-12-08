@@ -219,12 +219,23 @@ func detectLocalEquality(recent []instrTrace, ne bool) (localPair, bool) {
 	return localPair{a: a, b: b}, true
 }
 
+// copySourceLocal reports the local whose value is on top of the stack: one
+// just read, or one just written by local.tee, as in
+// `local.tee T (X + 1); local.set X`.
 func copySourceLocal(recent []instrTrace) (uint32, bool) {
 	if len(recent) == 0 {
 		return 0, false
 	}
-	return traceLocalGet(recent[len(recent)-1])
+	last := recent[len(recent)-1]
+	if local, ok := traceLocalTee(last); ok {
+		return local, true
+	}
+	return traceLocalGet(last)
 }
+
+// maxDerivedHops bounds how many copies and steps are followed back from a
+// temp to the local it came from, as in `t = i; u = t + 1; i = u`.
+const maxDerivedHops = 2
 
 // addChain flattens a fused add tree such as (X + load8(p)) + 1, the shape
 // LLVM emits when it merges split stride updates back into one expression.
@@ -2047,23 +2058,39 @@ func parseCodeSection(
 }
 
 // bodyExitInfo holds the results of the must-exit prepass over a function
-// body. mustExit[i] means every path starting at instruction ordinal i
-// leaves the function: no path reaches a loop backedge or runs on. The
-// virtual index past the final end is true (falling off returns).
-// takenExit[i] is, for a br/br_if at ordinal i, whether the taken edge must
-// exit; false for backedges and unhandled shapes (under-approximation is
-// sound: it only credits less exit evidence).
+// body. leave[i] is how many of the enclosing control frames, counted from
+// the outermost, some path starting at instruction ordinal i may stay
+// inside: every path from i leaves each frame at index leave[i] or deeper.
+// 0 means every path leaves the function; the frame count at i means
+// nothing is known. A branch back to a loop header leaves the frames inside
+// that loop and stays in the loop itself. The virtual index past the final
+// end is 0 (falling off returns). Under-approximation is sound: a larger
+// value only credits less exit evidence.
 type bodyExitInfo struct {
-	mustExit  []bool
-	takenExit []bool
-	// elseExit[i] is, for an if at ordinal i, whether the false edge (the
-	// else body, or the code after the end when there is no else) must exit.
-	elseExit []bool
+	leave []int32
+	// takenLeave[i] is, for a br/br_if at ordinal i, the leave value of the
+	// taken edge.
+	takenLeave []int32
+	// elseLeave[i] is, for an if at ordinal i, the leave value of the false
+	// edge (the else body, or the code after the end when there is no else).
+	elseLeave []int32
 }
 
+// liveFrames returns the frames a path with the given leave value may stay
+// inside, and leftFrames the ones it must leave.
+func liveFrames(controlStack []controlFrame, leave int32) []controlFrame {
+	return controlStack[:min(int(leave), len(controlStack))]
+}
+
+func leftFrames(controlStack []controlFrame, leave int32) []controlFrame {
+	return controlStack[min(int(leave), len(controlStack)):]
+}
+
+// aux values for a branch: the continuation ordinal of a forward target, or
+// one of these. A backedge to the loop at frame index t is auxBackedge - t.
 const (
-	auxBackedge  = -1
-	auxFuncLabel = -2
+	auxFuncLabel = -1
+	auxBackedge  = -2
 )
 
 type preFrame struct {
@@ -2093,12 +2120,14 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 
 	ops := make([]byte, 0, 64)
 	aux := make([]int32, 0, 64)
+	depths := make([]int32, 0, 64) // open frames before each instruction
 	frames := make([]preFrame, 0, 16)
 	ifElseCont := map[int]int{} // if ordinal -> ordinal of its false edge
 
 	appendInstr := func(op byte, a int32) {
 		ops = append(ops, op)
 		aux = append(aux, a)
+		depths = append(depths, int32(len(frames)))
 	}
 
 	for {
@@ -2116,8 +2145,8 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 			if op == 0x04 {
 				ifOrd = ord
 			}
-			frames = append(frames, preFrame{isLoop: op == 0x03, ifOrd: ifOrd})
 			appendInstr(op, 0)
+			frames = append(frames, preFrame{isLoop: op == 0x03, ifOrd: ifOrd})
 		case 0x05:
 			// The then-arm jumps from here to after the if's end; the if's
 			// false edge enters the else body at ord+1.
@@ -2135,7 +2164,7 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 				if r.remaining() != 0 {
 					return bodyExitInfo{}, errors.New("trailing bytes after final end")
 				}
-				return finishBodyExit(ops, aux, ifElseCont), nil
+				return finishBodyExit(ops, aux, depths, ifElseCont), nil
 			}
 			f := frames[len(frames)-1]
 			frames = frames[:len(frames)-1]
@@ -2156,7 +2185,7 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 			if int(depth) < len(frames) {
 				target := len(frames) - 1 - int(depth)
 				if frames[target].isLoop {
-					a = auxBackedge
+					a = int32(auxBackedge - target)
 				} else {
 					a = 0
 					frames[target].brSites = append(frames[target].brSites, ord)
@@ -2168,12 +2197,20 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 			if err != nil {
 				return bodyExitInfo{}, err
 			}
+			// Targets aren't resolved to their continuations. Each one at
+			// least leaves the frames inside its target, so the table's
+			// leave value is the largest of those.
+			tableLeave := 0
 			for i := 0; i <= int(targetCount); i++ {
-				if _, err := r.readVarU32(); err != nil {
+				depth, err := r.readVarU32()
+				if err != nil {
 					return bodyExitInfo{}, err
 				}
+				if int(depth) < len(frames) {
+					tableLeave = max(tableLeave, len(frames)-int(depth))
+				}
 			}
-			appendInstr(op, 0)
+			appendInstr(op, int32(tableLeave))
 		default:
 			if err := skipInstrImmediates(r, op); err != nil {
 				return bodyExitInfo{}, err
@@ -2183,47 +2220,52 @@ func computeBodyExit(body []byte) (bodyExitInfo, error) {
 	}
 }
 
-func finishBodyExit(ops []byte, aux []int32, ifElseCont map[int]int) bodyExitInfo {
+func finishBodyExit(ops []byte, aux []int32, depths []int32, ifElseCont map[int]int) bodyExitInfo {
 	n := len(ops)
-	mustExit := make([]bool, n+1)
-	takenExit := make([]bool, n)
-	elseExit := make([]bool, n)
-	mustExit[n] = true
+	leave := make([]int32, n+1)
+	takenLeave := make([]int32, n)
+	elseLeave := make([]int32, n)
 	for i := n - 1; i >= 0; i-- {
 		switch ops[i] {
 		case 0x00, 0x0f: // unreachable, return
-			mustExit[i] = true
+			leave[i] = 0
 		case 0x0c: // br
-			takenExit[i] = branchEdgeExits(aux[i], mustExit)
-			mustExit[i] = takenExit[i]
-		case 0x0d: // br_if
-			takenExit[i] = branchEdgeExits(aux[i], mustExit)
-			mustExit[i] = takenExit[i] && mustExit[i+1]
-		case 0x0e: // br_table: not tracked, under-approximate
-			mustExit[i] = false
-		case 0x04: // if: both edges must exit
-			elseCont, has := ifElseCont[i]
-			elseExit[i] = has && mustExit[elseCont]
-			mustExit[i] = mustExit[i+1] && elseExit[i]
-		case 0x05: // else marker: the then-arm's jump to after the end
-			if aux[i] > 0 {
-				mustExit[i] = mustExit[aux[i]]
+			takenLeave[i] = branchEdgeLeave(aux[i], leave)
+			leave[i] = takenLeave[i]
+		case 0x0d: // br_if: both edges
+			takenLeave[i] = branchEdgeLeave(aux[i], leave)
+			leave[i] = max(takenLeave[i], leave[i+1])
+		case 0x0e: // br_table
+			leave[i] = aux[i]
+		case 0x04: // if: both edges
+			elseLeave[i] = depths[i]
+			if elseCont, has := ifElseCont[i]; has {
+				elseLeave[i] = leave[elseCont]
 			}
+			leave[i] = min(max(leave[i+1], elseLeave[i]), depths[i])
+		case 0x05: // else marker: the then-arm's jump to after the end
+			leave[i] = depths[i]
+			if aux[i] > 0 {
+				leave[i] = leave[aux[i]]
+			}
+		case 0x02, 0x03: // block, loop: its own frame isn't open here yet
+			leave[i] = min(leave[i+1], depths[i])
 		default:
-			mustExit[i] = mustExit[i+1]
+			leave[i] = leave[i+1]
 		}
 	}
-	return bodyExitInfo{mustExit: mustExit, takenExit: takenExit, elseExit: elseExit}
+	return bodyExitInfo{leave: leave, takenLeave: takenLeave, elseLeave: elseLeave}
 }
 
-func branchEdgeExits(a int32, mustExit []bool) bool {
-	switch a {
-	case auxBackedge:
-		return false
-	case auxFuncLabel:
-		return true
+func branchEdgeLeave(a int32, leave []int32) int32 {
+	switch {
+	case a == auxFuncLabel:
+		return 0
+	case a <= auxBackedge:
+		// Stays in the target loop, leaves every frame inside it.
+		return auxBackedge - a + 1
 	default:
-		return mustExit[a]
+		return leave[a]
 	}
 }
 
@@ -2335,6 +2377,31 @@ func parseFunctionBody(
 		}
 		return d, true
 	}
+	// derivedFrom follows t's copies and steps back to target and returns
+	// their combined direction: 0 when t is a plain copy. Each hop's fact is
+	// newer than the one after it (a later write to the middle local would
+	// have made the first hop stale), so the steps compose. Steps in
+	// opposite directions don't.
+	derivedFrom := func(t uint32, target uint32) (loopCounterDirection, bool) {
+		dir := loopCounterDirection(0)
+		for range maxDerivedHops {
+			d, ok := derivedSource(t)
+			if !ok {
+				return 0, false
+			}
+			if d.dir != 0 {
+				if dir != 0 && dir != d.dir {
+					return 0, false
+				}
+				dir = d.dir
+			}
+			if d.src == target {
+				return dir, true
+			}
+			t = d.src
+		}
+		return 0, false
+	}
 	dropFactsAfter := func(hi int) {
 		for t, d := range derived {
 			if d.at > hi {
@@ -2354,11 +2421,18 @@ func parseFunctionBody(
 	}
 	// An exit test on t is also an exit test on the local t was derived
 	// from, as in `t = i + 1; if (t >= n) break; ...; i = t`: every step used
-	// is monotonic, so t moving toward the bound means its source does.
+	// is monotonic, so t moving toward the bound means its source does. The
+	// same holds for the source's own source.
 	withDerivedSources := func(out []boundCandidate) []boundCandidate {
 		for _, c := range out {
-			if d, ok := derivedSource(c.local); ok {
+			t := c.local
+			for range maxDerivedHops {
+				d, ok := derivedSource(t)
+				if !ok {
+					break
+				}
 				out = append(out, boundCandidate{local: d.src, direction: c.direction, partner: c.partner, hasPartner: c.hasPartner})
+				t = d.src
 			}
 		}
 		return out
@@ -2382,19 +2456,20 @@ func parseFunctionBody(
 	// path, as in the `i = n` copy LLVM emits before leaving a scan loop, and
 	// it can't reach another iteration of the loops that branch leaves. Only
 	// the frames the branch stays inside are tainted.
-	pendingTaint, hasPendingTaint := uint32(0), false
+	pendingTaint, pendingTaintLive, hasPendingTaint := uint32(0), 0, false
 	resolvePendingTaint := func(keep int) {
 		if hasPendingTaint {
-			markLoopCounterTaint(loops, controlStack[:keep], pendingTaint)
+			markLoopCounterTaint(loops, controlStack[:min(keep, pendingTaintLive)], pendingTaint)
 			hasPendingTaint = false
 		}
 	}
-	taintWrite := func(op byte, local uint32) {
+	// live is the frames the write can reach another iteration of.
+	taintWrite := func(op byte, local uint32, live []controlFrame) {
 		if op == 0x21 {
-			pendingTaint, hasPendingTaint = local, true
+			pendingTaint, pendingTaintLive, hasPendingTaint = local, len(live), true
 			return
 		}
-		markLoopCounterTaint(loops, controlStack, local)
+		markLoopCounterTaint(loops, live, local)
 	}
 	// equal holds two locals known to be equal on the current straight-line
 	// path: the fall-through of br_if (a != b), or the body of if (a == b).
@@ -2523,14 +2598,11 @@ func parseFunctionBody(
 				// the function before other control flow, the condition was
 				// an exit test, as in: if (i >= n) return.
 				armed = conditionCandidates(false)
-				// Must-exit generalizes that through nested control flow,
-				// and covers the inverse edge: an else arm that exits.
-				if exitInfo.mustExit[ord+1] {
-					applyArmedExits(loops, controlStack, conditionCandidates(false))
-				}
-				if exitInfo.elseExit[ord] {
-					applyArmedExits(loops, controlStack, conditionCandidates(true))
-				}
+				// The prepass generalizes that through nested control flow:
+				// the condition is an exit test for every loop its arm must
+				// leave. Likewise the inverse for the false edge.
+				applyArmedExits(loops, leftFrames(controlStack, exitInfo.leave[ord+1]), conditionCandidates(false))
+				applyArmedExits(loops, leftFrames(controlStack, exitInfo.elseLeave[ord]), conditionCandidates(true))
 			} else {
 				fm.ControlFlowOps++
 			}
@@ -2602,15 +2674,12 @@ func parseFunctionBody(
 			// leaves the function, the branch skipped past an exit, as in:
 			// loop { block { br_if 0 (i != n); return } ... }.
 			armed = continueCandidates
-			// Must-exit covers both edges through arbitrary forward flow:
-			// a taken edge whose target's continuation leaves the function,
-			// and a fall-through that leaves via later conditional paths.
-			if exitInfo.takenExit[ord] {
-				applyArmedExits(loops, controlStack, exitCandidates)
-			}
-			if exitInfo.mustExit[ord+1] {
-				applyArmedExits(loops, controlStack, continueCandidates)
-			}
+			// The prepass covers both edges through arbitrary forward
+			// flow: each is an exit for every loop its paths must leave,
+			// whether by leaving the function, branching out, or
+			// continuing an outer loop.
+			applyArmedExits(loops, leftFrames(controlStack, exitInfo.takenLeave[ord]), exitCandidates)
+			applyArmedExits(loops, leftFrames(controlStack, exitInfo.leave[ord+1]), continueCandidates)
 			equal, hasEqual = detectLocalEquality(recent, true)
 		case 0x0e:
 			targetCount, err := r.readVarU32()
@@ -2707,26 +2776,21 @@ func parseFunctionBody(
 				fm.LocalOps++
 			}
 			if op == 0x21 || op == 0x22 {
-				// When every path from here leaves the function, the write
-				// can't reach another iteration of any loop, as in a parser
-				// storing its result and position before returning.
-				liveStack := controlStack
-				if exitInfo.mustExit[ord+1] {
-					liveStack = controlStack[:0]
-				}
+				// A write can't reach another iteration of a loop that
+				// every path from here leaves, as in a parser storing its
+				// result and position before returning, or a scan setting
+				// its cursor before breaking out.
+				liveStack := liveFrames(controlStack, exitInfo.leave[ord+1])
 				newDerived, hasNewDerived := derivedUpdate{}, false
 				identity := false
 				if src, dir, ok := detectValueUpdate(recent); ok {
-					via, viaOK := derivedSource(src)
 					if src == idx {
 						markLoopCounterUpdate(loops, liveStack, idx, dir)
-					} else if viaOK && via.src == idx && (via.dir == 0 || via.dir == dir) {
+					} else if via, ok := derivedFrom(src, idx); ok && (via == 0 || via == dir) {
 						// A step of a copy of idx, as in `j = i; ...; i = j + 1`.
 						markLoopCounterUpdate(loops, liveStack, idx, dir)
 					} else {
-						if len(liveStack) != 0 {
-							taintWrite(op, idx)
-						}
+						taintWrite(op, idx, liveStack)
 						newDerived, hasNewDerived = derivedUpdate{src: src, dir: dir}, true
 					}
 				} else if dir, weakStep, ok := detectFusedUpdate(recent, idx); ok {
@@ -2738,22 +2802,18 @@ func parseFunctionBody(
 				} else if detectNonnegLocalStep(recent, idx, smallNonneg) {
 					markLoopCounterWeakInc(loops, liveStack, idx)
 				} else if from, ok := copySourceLocal(recent); ok {
-					if d, ok := derivedSource(from); ok && d.src == idx {
+					if via, ok := derivedFrom(from, idx); ok {
 						// Closes a step through a temp (dir 0 is a copy of a
 						// copy: no change, so no taint).
-						markLoopCounterUpdate(loops, liveStack, idx, d.dir)
+						markLoopCounterUpdate(loops, liveStack, idx, via)
 					} else if hadEqual && priorEqual.matches(from, idx) {
 						identity = true // the values are equal, so nothing changes
 					} else if from != idx {
-						if len(liveStack) != 0 {
-							taintWrite(op, idx)
-						}
+						taintWrite(op, idx, liveStack)
 						newDerived, hasNewDerived = derivedUpdate{src: from}, true
 					}
 				} else {
-					if len(liveStack) != 0 {
-						taintWrite(op, idx)
-					}
+					taintWrite(op, idx, liveStack)
 				}
 				// A real write to either local breaks the equality.
 				if !identity && hasEqual && (equal.a == idx || equal.b == idx) {
@@ -3090,8 +3150,9 @@ func markBranchLoopEvidence(loops []loopEvidence, controlStack []controlFrame, d
 				markLoopCounterExit(loop, candidate)
 			}
 		}
-		return
 	}
+	// The branch leaves every loop nested inside its target, whether the
+	// target is a block's end or an outer loop's header (a `continue`).
 	for i := len(controlStack) - 1; i > targetIndex; i-- {
 		frame := controlStack[i]
 		if frame.op != 0x03 || frame.loopIdx < 0 || frame.loopIdx >= len(loops) {
@@ -3102,7 +3163,9 @@ func markBranchLoopEvidence(loops []loopEvidence, controlStack []controlFrame, d
 			markLoopCounterExit(loop, candidate)
 		}
 	}
-	controlStack[targetIndex].pending = append(controlStack[targetIndex].pending, exitCandidates...)
+	if target.op != 0x03 {
+		controlStack[targetIndex].pending = append(controlStack[targetIndex].pending, exitCandidates...)
+	}
 }
 
 func applyArmedExits(loops []loopEvidence, controlStack []controlFrame, candidates []boundCandidate) {
