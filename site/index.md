@@ -194,9 +194,74 @@ qip-edit source { display: none }
     font-weight: 700;
 }
 
+.qip-boundary-figure .d-badge {
+    fill: var(--link);
+}
+
+.qip-boundary-figure .d-badge-num {
+    fill: var(--bg);
+    font-size: 10px;
+    font-weight: 700;
+}
+
 .qip-boundary-figure .d-footer {
     fill: var(--muted);
     font-size: 11.5px;
+}
+.qip-pipeline-figure .d-brick-a {
+    fill: var(--diagram-surface);
+    stroke: var(--link);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.qip-pipeline-figure .d-brick-b {
+    fill: var(--diagram-accent-bg);
+    stroke: var(--link);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.qip-pipeline-figure .d-seam-pill {
+    fill: var(--bg);
+    stroke: var(--link);
+    stroke-width: 1.5;
+}
+
+.qip-pipeline-figure .d-name {
+    fill: var(--text);
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.code-tabs-bar:not([hidden]) {
+    display: flex;
+    gap: 0.2rem;
+    margin-bottom: 0.4rem;
+}
+
+.code-tabs-bar button {
+    padding: 0.24rem 0.65rem;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.code-tabs-bar button:hover {
+    color: var(--text);
+}
+
+.code-tabs-bar button[aria-selected="true"] {
+    border-color: var(--line);
+    color: var(--link);
+}
+
+.code-tabs-panel > pre {
+    margin-top: 0;
 }
 </style>
 
@@ -210,11 +275,13 @@ Render across browser, server, mobile, native, CLI, and CI. Same input, same out
 
 ---
 
-## Render any content into any other content
+## Works on everyone’s machine
+
+**WebAssembly components that render identically everywhere.**
 
 Just like the web is `request -> response`, QIP components are `input -> output`, for any MIME type, not just HTML or JavaScript.
 
-<figure class="qip-boundary-figure">
+<figure class="qip-boundary-figure" id="component-boundary">
 <svg class="qip-diagram-wide" viewBox="0 0 840 356" role="img" aria-labelledby="qip-boundary-title qip-boundary-desc">
 <title id="qip-boundary-title">How a QIP component boundary works</title>
 <desc id="qip-boundary-desc">The host owns files, network, clock, environment variables, secrets, and syscalls, separated from component.wasm by a zero-import barrier. The host writes explicit input bytes with a MIME type into linear memory, optionally sets numeric uniforms, calls render(input_size), and reads the returned output slice with a MIME type or receives a recoverable rejection. Execution is deterministic with bounded memory and zero runtime dependencies.</desc>
@@ -256,17 +323,21 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <text class="d-small" x="529" y="211" text-anchor="middle">ptr, size · cap</text>
 <rect class="d-render-box" x="266" y="247" width="308" height="52" rx="7" />
 <text class="d-label" x="420" y="269" text-anchor="middle">render(input_size)</text>
+<circle class="d-badge" cx="334" cy="265" r="7.5" /><text class="d-badge-num" x="334" y="268.5" text-anchor="middle">2</text>
 <text class="d-small" x="420" y="287" text-anchor="middle">pure code · loops · SIMD · scratch</text>
 <line class="d-flow" x1="326" y1="220" x2="326" y2="245" marker-end="url(#qip-arrow-accent)" />
 <line class="d-flow" x1="514" y1="247" x2="514" y2="222" marker-end="url(#qip-arrow-accent)" />
 <line class="d-flow" x1="156" y1="197" x2="226" y2="197" marker-end="url(#qip-arrow-accent)" />
 <text class="d-step" x="178" y="189" text-anchor="middle">write</text>
+<circle class="d-badge" cx="178" cy="170" r="7.5" /><text class="d-badge-num" x="178" y="173.5" text-anchor="middle">1</text>
 <line class="d-flow-opt" x1="156" y1="273" x2="264" y2="273" marker-end="url(#qip-arrow-muted)" />
 <text class="d-small" x="178" y="265" text-anchor="middle">set</text>
 <line class="d-flow" x1="612" y1="197" x2="682" y2="197" marker-end="url(#qip-arrow-accent)" />
 <text class="d-step" x="662" y="189" text-anchor="middle">read</text>
+<circle class="d-badge" cx="662" cy="170" r="7.5" /><text class="d-badge-num" x="662" y="173.5" text-anchor="middle">4</text>
 <line class="d-flow-opt" x1="574" y1="273" x2="682" y2="273" marker-end="url(#qip-arrow-muted)" />
 <text class="d-small" x="662" y="265" text-anchor="middle">reject</text>
+<circle class="d-badge" cx="662" cy="246" r="7.5" /><text class="d-badge-num" x="662" y="249.5" text-anchor="middle">3</text>
 <rect class="d-io-box" x="684" y="159" width="144" height="76" rx="7" />
 <text class="d-label" x="756" y="182" text-anchor="middle">output bytes</text>
 <text class="d-accent" x="756" y="201" text-anchor="middle">+ MIME type</text>
@@ -316,19 +387,23 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <text class="d-small" x="101" y="396" text-anchor="middle">ptr, size · cap</text>
 <rect class="d-render-box" x="208" y="260" width="134" height="134" rx="7" />
 <text class="d-label" x="275" y="308" text-anchor="middle">render()</text>
+<circle class="d-badge" cx="275" cy="283" r="7.5" /><text class="d-badge-num" x="275" y="286.5" text-anchor="middle">2</text>
 <text class="d-small" x="275" y="328" text-anchor="middle">pure code</text>
 <text class="d-small" x="275" y="344" text-anchor="middle">loops · SIMD</text>
 <text class="d-small" x="275" y="360" text-anchor="middle">scratch</text>
 <line class="d-flow" x1="101" y1="172" x2="101" y2="240" marker-end="url(#qip-m-arrow-accent)" />
-<text class="d-step" x="109" y="189">write</text>
+<circle class="d-badge" cx="117" cy="185" r="7.5" /><text class="d-badge-num" x="117" y="188.5" text-anchor="middle">1</text>
+<text class="d-step" x="129" y="189">write</text>
 <line class="d-flow-opt" x1="275" y1="172" x2="275" y2="258" marker-end="url(#qip-m-arrow-muted)" />
 <text class="d-small" x="283" y="189">set</text>
 <line class="d-flow" x1="174" y1="278" x2="206" y2="278" marker-end="url(#qip-m-arrow-accent)" />
 <line class="d-flow" x1="208" y1="376" x2="176" y2="376" marker-end="url(#qip-m-arrow-accent)" />
 <line class="d-flow" x1="101" y1="410" x2="101" y2="458" marker-end="url(#qip-m-arrow-accent)" />
-<text class="d-step" x="109" y="450">read</text>
+<circle class="d-badge" cx="117" cy="446" r="7.5" /><text class="d-badge-num" x="117" y="449.5" text-anchor="middle">4</text>
+<text class="d-step" x="129" y="450">read</text>
 <line class="d-flow-opt" x1="275" y1="394" x2="275" y2="458" marker-end="url(#qip-m-arrow-muted)" />
-<text class="d-small" x="283" y="450">reject</text>
+<circle class="d-badge" cx="291" cy="446" r="7.5" /><text class="d-badge-num" x="291" y="449.5" text-anchor="middle">3</text>
+<text class="d-small" x="303" y="450">reject</text>
 <rect class="d-io-box" x="6" y="460" width="204" height="62" rx="7" />
 <text class="d-label" x="108" y="480" text-anchor="middle">output bytes</text>
 <text class="d-accent" x="108" y="497" text-anchor="middle">+ MIME type</text>
@@ -340,6 +415,116 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <text class="d-footer" x="180" y="560" text-anchor="middle">bounded memory · zero dependencies</text>
 </svg>
 </figure>
+
+No SDK required: the ABI is light enough to call by hand. Load the `.wasm` directly, then follow the numbered steps from the diagram: write your input into its memory, call `render`, check for a rejection, and read the output back.
+
+<div class="code-tabs" id="no-sdk-snippet">
+<div class="code-tabs-bar" role="tablist" aria-label="Language" hidden>
+<button type="button" role="tab" id="no-sdk-tab-js" aria-controls="no-sdk-panel-js" aria-selected="true">JavaScript</button>
+<button type="button" role="tab" id="no-sdk-tab-python" aria-controls="no-sdk-panel-python" aria-selected="false" tabindex="-1">Python</button>
+</div>
+<div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-js" aria-labelledby="no-sdk-tab-js">
+
+```js
+import {
+  memory,
+  input_ptr,
+  input_utf8_cap,
+  render,
+} from "/text/markdown/gfm-commonmark.0.31.2.wasm";
+
+export function markdownToHTML(markdown) {
+  // ① write: input bytes → input buffer (input_ptr · cap)
+  const input = new Uint8Array(memory.buffer, input_ptr(), input_utf8_cap());
+  const { read, written } = new TextEncoder().encodeInto(markdown, input);
+  if (read !== markdown.length) throw new RangeError("Markdown too large");
+
+  // ② render(input_size)
+  const result = BigInt.asUintN(64, render(written));
+
+  // ③ reject: the top bit flags invalid input
+  if (result >> 63n) throw new Error("rejected input");
+
+  // ④ read: output buffer (ptr, size) → output bytes
+  const ptr = Number((result >> 32n) & 0x7fff_ffffn);
+  const size = Number(result & 0xffff_ffffn);
+  return new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, size));
+}
+
+markdownToHTML("# No SDK _required_");
+// <h1>No SDK <em>required</em></h1>
+```
+
+</div>
+<div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-python" aria-labelledby="no-sdk-tab-python">
+
+```python
+from wasmtime import Instance, Module, Store
+
+store = Store()
+module = Module.from_file(store.engine, "gfm-commonmark.0.31.2.wasm")
+exports = Instance(store, module, []).exports(store)
+memory, input_ptr, input_utf8_cap, render = (
+    exports[name] for name in ("memory", "input_ptr", "input_utf8_cap", "render")
+)
+
+
+def markdown_to_html(markdown: str) -> str:
+    # ① write: input bytes → input buffer (input_ptr · cap)
+    source = markdown.encode()
+    if len(source) > input_utf8_cap(store):
+        raise ValueError("Markdown too large")
+    memory.write(store, source, input_ptr(store))
+
+    # ② render(input_size)
+    result = render(store, len(source)) & 0xFFFF_FFFF_FFFF_FFFF
+
+    # ③ reject: the top bit flags invalid input
+    if result >> 63:
+        raise ValueError("rejected input")
+
+    # ④ read: output buffer (ptr, size) → output bytes
+    ptr = (result >> 32) & 0x7FFF_FFFF
+    size = result & 0xFFFF_FFFF
+    return memory.read(store, ptr, ptr + size).decode()
+
+
+markdown_to_html("# No SDK _required_")
+# <h1>No SDK <em>required</em></h1>
+```
+
+</div>
+</div>
+
+<script type="module">
+const root = document.getElementById("no-sdk-snippet");
+const bar = root.querySelector(".code-tabs-bar");
+const tabs = [...bar.querySelectorAll('[role="tab"]')];
+function select(tab, focus = false) {
+  for (const other of tabs) {
+    const selected = other === tab;
+    other.setAttribute("aria-selected", String(selected));
+    other.tabIndex = selected ? 0 : -1;
+    document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+  }
+  if (focus) tab.focus();
+}
+bar.addEventListener("click", (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  if (tab) select(tab);
+});
+bar.addEventListener("keydown", (event) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+  if (!step) return;
+  const index = tabs.indexOf(document.activeElement);
+  select(tabs[(index + step + tabs.length) % tabs.length], true);
+  event.preventDefault();
+});
+bar.hidden = false;
+select(tabs[0]);
+</script>
+
+That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python only needs [Wasmtime](https://github.com/bytecodealliance/wasmtime-py). See [Running QIP in JavaScript](/docs/running-in-javascript) or [Python](/docs/running-in-python) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [Java](/docs/running-in-java), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
 
 Your components can render Markdown into HTML, URLs into QR codes, SVG into bitmap images, SQLite databases into CSV, or WARC archives into deployable websites. Missing something? Prompt a small component and add it to your collection.
 
@@ -457,57 +642,105 @@ Your existing application keeps ownership of databases, auth, network requests, 
 
 **When not to use QIP:** keep code in normal host code when it needs streaming I/O, sockets or network protocols, direct file I/O, live database queries, `async`/`await` concurrency, unbounded datasets, secrets, or native OS frameworks.
 
-## Tests that outlive implementations
-
-Because a QIP component only exchanges bytes and MIME types, its tests do not need to share a language, framework, or codebase with the implementation.
-
-A Compliance oracle (`*.comply.wasm`) packages an executable specification as WebAssembly. Run one oracle against implementations in WAT, C, Odin, Zig, or Rust, and swap `.wasm` binaries whenever a faster or smaller build passes every case:
-
-```bash
-npx qipok \
-  text/base64-decode-simd.wasm \
-  text/base64-decode-c-simd.wasm \
-  text/base64-decode-odin-simd.wasm \
-  text/base64-decode-zig-simd.wasm \
-  --suite compliance/base64-decode.comply.wasm
-```
-
-You can also pipe a component's `.wasm` bytes through static bytecode checkers before any host runs it—verifying its instruction profile, loop bounds, non-trapping divides, and memory-only state:
-
-```bash
-curl -s https://qip.dev/text/base64-decode-simd.wasm \
-| npx qipdo qip.dev -o /dev/null \
-  application/wasm/wasm-strict-profile.wasm \
-  application/wasm/wasm-bounded-loops.wasm \
-  application/wasm/wasm-nontrapping-divides.wasm \
-  application/wasm/wasm-memory-resumable.wasm
-```
-
-The specification and static checks stay fixed while implementations—written by hand or generated by a coding agent—compete on speed, memory, and binary size. Read [Compliance oracles](/docs/comply) and [Hard Limits](/docs/hard-limits) for how these checks work.
-
 ## Portable pipelines of purity
 
-You can pipe one component into another step-by-step like a recipe.
+You can pipe one component into another step-by-step like a recipe. A component's output bytes become the next component's input bytes, so components snap together wherever one's output MIME type is the next one's input MIME type.
 
-Make a recipe you like? It will work identically on mobile, in a browser, in your CI pipeline, or on Windows. You can be confident if it works here, it works there.
+<figure class="qip-boundary-figure qip-pipeline-figure" id="pipeline-bricks">
+<svg class="qip-diagram-wide" viewBox="0 0 840 196" role="img" aria-labelledby="qip-pipeline-title qip-pipeline-desc">
+<title id="qip-pipeline-title">Four components snapped together into one pipeline</title>
+<desc id="qip-pipeline-desc">Four components drawn as interlocking bricks. gfm-commonmark takes text/markdown and returns text/html, html-to-svg-inter-paths takes text/html and returns image/svg+xml, svg-rasterize-to-ktx2-r8g8b8a8-srgb takes image/svg+xml and returns image/ktx2, and ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png takes image/ktx2 and returns image/png. Each brick's output studs fit the next brick's input sockets, labelled with the MIME type they share.</desc>
+<defs>
+<path id="qip-brick-wide" d="M0,0 H175 V24 h12 v16 h-12 V52 h12 v16 h-12 V80 H0 V68 h12 v-16 h-12 V40 h12 v-16 h-12 Z" />
+</defs>
+<use href="#qip-brick-wide" x="595" y="70" class="d-brick-b" />
+<use href="#qip-brick-wide" x="420" y="70" class="d-brick-a" />
+<use href="#qip-brick-wide" x="245" y="70" class="d-brick-b" />
+<use href="#qip-brick-wide" x="70" y="70" class="d-brick-a" />
+<circle class="d-badge" cx="164" cy="96" r="7.5" /><text class="d-badge-num" x="164" y="99.5" text-anchor="middle">1</text>
+<text class="d-name" x="164" y="128" text-anchor="middle">gfm-commonmark</text>
+<circle class="d-badge" cx="339" cy="96" r="7.5" /><text class="d-badge-num" x="339" y="99.5" text-anchor="middle">2</text>
+<text class="d-name" x="339" y="128" text-anchor="middle">html-to-svg-inter-paths</text>
+<circle class="d-badge" cx="514" cy="96" r="7.5" /><text class="d-badge-num" x="514" y="99.5" text-anchor="middle">3</text>
+<text class="d-name" x="514" y="121" text-anchor="middle">svg-rasterize-to-</text>
+<text class="d-name" x="514" y="135" text-anchor="middle">ktx2-r8g8b8a8-srgb</text>
+<circle class="d-badge" cx="689" cy="96" r="7.5" /><text class="d-badge-num" x="689" y="99.5" text-anchor="middle">4</text>
+<text class="d-name" x="689" y="121" text-anchor="middle">ktx2-r8g8b8a8-or-</text>
+<text class="d-name" x="689" y="135" text-anchor="middle">b8g8r8a8-srgb-to-png</text>
+<text class="d-small" x="70" y="48" text-anchor="middle">input</text>
+<rect class="d-seam-pill" x="12" y="59" width="116" height="22" rx="11" />
+<text class="d-accent" x="70" y="74" text-anchor="middle">text/markdown</text>
+<text class="d-small" x="245" y="48" text-anchor="middle">output = next input</text>
+<rect class="d-seam-pill" x="187" y="59" width="116" height="22" rx="11" />
+<text class="d-accent" x="245" y="74" text-anchor="middle">text/html</text>
+<text class="d-small" x="420" y="48" text-anchor="middle">output = next input</text>
+<rect class="d-seam-pill" x="362" y="59" width="116" height="22" rx="11" />
+<text class="d-accent" x="420" y="74" text-anchor="middle">image/svg+xml</text>
+<text class="d-small" x="595" y="48" text-anchor="middle">output = next input</text>
+<rect class="d-seam-pill" x="537" y="59" width="116" height="22" rx="11" />
+<text class="d-accent" x="595" y="74" text-anchor="middle">image/ktx2</text>
+<text class="d-small" x="770" y="48" text-anchor="middle">output</text>
+<rect class="d-seam-pill" x="712" y="59" width="116" height="22" rx="11" />
+<text class="d-accent" x="770" y="74" text-anchor="middle">image/png</text>
+<text class="d-footer" x="420" y="182" text-anchor="middle">every seam is plain bytes + a MIME type · swap any brick for another with the same ends</text>
+</svg>
+<svg class="qip-diagram-tall" viewBox="0 0 360 374" role="img" aria-labelledby="qip-pipeline-title-m qip-pipeline-desc-m">
+<title id="qip-pipeline-title-m">Four components snapped together into one pipeline</title>
+<desc id="qip-pipeline-desc-m">Four components drawn as interlocking bricks. gfm-commonmark takes text/markdown and returns text/html, html-to-svg-inter-paths takes text/html and returns image/svg+xml, svg-rasterize-to-ktx2-r8g8b8a8-srgb takes image/svg+xml and returns image/ktx2, and ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png takes image/ktx2 and returns image/png. Each brick's output studs fit the next brick's input sockets, labelled with the MIME type they share.</desc>
+<defs>
+<path id="qip-brick-tall" d="M0,0 H30 v12 h24 v-12 H246 v12 h24 v-12 H300 V70 H270 v12 h-24 v-12 H54 v12 h-24 v-12 H0 Z" />
+</defs>
+<use href="#qip-brick-tall" x="30" y="232" class="d-brick-b" />
+<use href="#qip-brick-tall" x="30" y="162" class="d-brick-a" />
+<use href="#qip-brick-tall" x="30" y="92" class="d-brick-b" />
+<use href="#qip-brick-tall" x="30" y="22" class="d-brick-a" />
+<circle class="d-badge" cx="180" cy="49" r="7.5" /><text class="d-badge-num" x="180" y="52.5" text-anchor="middle">1</text>
+<text class="d-name" x="180" y="74" text-anchor="middle">gfm-commonmark</text>
+<circle class="d-badge" cx="180" cy="119" r="7.5" /><text class="d-badge-num" x="180" y="122.5" text-anchor="middle">2</text>
+<text class="d-name" x="180" y="144" text-anchor="middle">html-to-svg-inter-paths</text>
+<circle class="d-badge" cx="180" cy="189" r="7.5" /><text class="d-badge-num" x="180" y="192.5" text-anchor="middle">3</text>
+<text class="d-name" x="180" y="214" text-anchor="middle">svg-rasterize-to-ktx2-r8g8b8a8-srgb</text>
+<circle class="d-badge" cx="180" cy="259" r="7.5" /><text class="d-badge-num" x="180" y="262.5" text-anchor="middle">4</text>
+<text class="d-name" x="180" y="284" text-anchor="middle">ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png</text>
+<rect class="d-seam-pill" x="122" y="11" width="116" height="22" rx="11" />
+<text class="d-accent" x="180" y="26" text-anchor="middle">text/markdown</text>
+<rect class="d-seam-pill" x="122" y="81" width="116" height="22" rx="11" />
+<text class="d-accent" x="180" y="96" text-anchor="middle">text/html</text>
+<rect class="d-seam-pill" x="122" y="151" width="116" height="22" rx="11" />
+<text class="d-accent" x="180" y="166" text-anchor="middle">image/svg+xml</text>
+<rect class="d-seam-pill" x="122" y="221" width="116" height="22" rx="11" />
+<text class="d-accent" x="180" y="236" text-anchor="middle">image/ktx2</text>
+<rect class="d-seam-pill" x="122" y="291" width="116" height="22" rx="11" />
+<text class="d-accent" x="180" y="306" text-anchor="middle">image/png</text>
+<text class="d-footer" x="180" y="346" text-anchor="middle">each output is the next input</text>
+<text class="d-footer" x="180" y="362" text-anchor="middle">plain bytes + a MIME type at every seam</text>
+</svg>
+</figure>
 
-For example, one component can render Markdown to HTML, then it passes that to the next component to highlight TSX code blocks:
+Here is that recipe as one command. Four components take Markdown to HTML, lay the HTML out as SVG, rasterize the SVG to pixels, and encode the pixels as a PNG:
 
 ```bash
 printf '%s\n' \
-  '# Markdown with code snippet' \
+  '# Portable pipelines' \
   '' \
-  '```tsx' \
-  'const pi: number = 3.14;' \
-  '```' \
-| npx qipdo qip.dev \
+  'One recipe with four components:' \
+  '' \
+  '- Markdown to HTML' \
+  '- HTML to SVG' \
+  '- SVG to pixels' \
+  '- pixels to PNG' \
+| npx qipdo qip.dev -o pipeline.png \
   text/markdown/gfm-commonmark.0.31.2.wasm \
-  text/html/html-code-syntax-highlight-tsx.wasm
+  text/html/html-to-svg-inter-paths.wasm \
+  image/svg+xml/svg-rasterize-to-ktx2-r8g8b8a8-srgb.wasm \
+  image/ktx2/ktx2-r8g8b8a8-or-b8g8r8a8-srgb-to-png.wasm
 
-# <h1>Markdown with code snippet</h1>
-# <pre><code class="language-tsx hljs"><span class="hljs-keyword">const</span> <span class="hljs-attr">pi</span>: <span class="hljs-built_in">number</span> = <span class="hljs-number">3.14</span>;
-# </code></pre>
+# pipeline.png: a 390×844 PNG of the rendered page
 ```
+
+Every brick is replaceable. Stop after the second one and you have an SVG. Swap the last one for `image/ktx2/ktx2-r8g8b8a8-srgb-to-kitty.wasm` and the page draws in your terminal instead.
+
+Make a recipe you like? It will work identically on mobile, in a browser, in your CI pipeline, or on Windows. You can be confident if it works here, it works there.
 
 ## The website router without bitrot
 
@@ -564,6 +797,34 @@ Ever need to generate a favicon or decode base64 and find yourself on a site wit
 - [CSS minifier](/css-minifier)
 
 Want another? Request me to make one.
+
+## Tests that outlive implementations
+
+Because a QIP component only exchanges bytes and MIME types, its tests do not need to share a language, framework, or codebase with the implementation.
+
+A Compliance oracle (`*.comply.wasm`) packages an executable specification as WebAssembly. Run one oracle against implementations in WAT, C, Odin, Zig, or Rust, and swap `.wasm` binaries whenever a faster or smaller build passes every case:
+
+```bash
+npx qipok \
+  text/base64-decode-simd.wasm \
+  text/base64-decode-c-simd.wasm \
+  text/base64-decode-odin-simd.wasm \
+  text/base64-decode-zig-simd.wasm \
+  --suite compliance/base64-decode.comply.wasm
+```
+
+You can also pipe a component's `.wasm` bytes through static bytecode checkers before any host runs it—verifying its instruction profile, loop bounds, non-trapping divides, and memory-only state:
+
+```bash
+curl -s https://qip.dev/text/base64-decode-simd.wasm \
+| npx qipdo qip.dev -o /dev/null \
+  application/wasm/wasm-strict-profile.wasm \
+  application/wasm/wasm-bounded-loops.wasm \
+  application/wasm/wasm-nontrapping-divides.wasm \
+  application/wasm/wasm-memory-resumable.wasm
+```
+
+The specification and static checks stay fixed while implementations—written by hand or generated by a coding agent—compete on speed, memory, and binary size. Read [Compliance oracles](/docs/comply) and [Hard Limits](/docs/hard-limits) for how these checks work.
 
 ## FAQ
 
