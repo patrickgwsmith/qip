@@ -2147,7 +2147,7 @@ site-checks: site-static
 	$(QIP_BIN) router get -C site / | $(QIP_BIN) run text/html/html-wcag-contrast-aa.wasm
 
 dev:
-	$(QIP_BIN) router dev -C ./site -p 4114 --view-source
+	$(QIP_ROUTER_NODE) dev -C ./site -p 4114 --view-source
 
 defluff:
 	find . -name '.DS_Store' -type f -delete
