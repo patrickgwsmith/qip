@@ -185,10 +185,6 @@ fn indexOfByte(s: []const u8, byte: u8) ?usize {
     return std.mem.indexOfScalar(u8, s, byte);
 }
 
-fn indexOfCommentEnd(s: []const u8) ?usize {
-    return std.mem.indexOf(u8, s, "-->");
-}
-
 fn hasVisibleText(s: []const u8) bool {
     return skipSpaces(s, 0) < s.len;
 }
@@ -209,16 +205,16 @@ fn parseHexColor(s_in: []const u8) ?Color {
     return .{ .r = digits[0] * 16 + digits[1], .g = digits[2] * 16 + digits[3], .b = digits[4] * 16 + digits[5] };
 }
 
-fn parseU8Token(s: []const u8, index: *usize) ?u8 {
-    index.* = skipSpaces(s, index.*);
+noinline fn parseU8Token(s: []const u8, index: *usize) ?u8 {
+    const start = skipSpaces(s, index.*);
+    var i = start;
     var value: u32 = 0;
-    const start = index.*;
-    while (index.* < s.len and s[index.*] >= '0' and s[index.*] <= '9') : (index.* += 1) {
-        value = value * 10 + (s[index.*] - '0');
+    while (i < s.len and s[i] >= '0' and s[i] <= '9') : (i += 1) {
+        value = value * 10 + (s[i] - '0');
         if (value > 255) return null;
     }
-    if (index.* == start) return null;
-    index.* = skipSpaces(s, index.*);
+    if (i == start) return null;
+    index.* = skipSpaces(s, i);
     if (index.* < s.len and s[index.*] == '%') return null;
     return @as(u8, @intCast(value));
 }
@@ -240,30 +236,36 @@ fn parseRgbColor(s_in: []const u8) ?Color {
     return .{ .r = channels[0], .g = channels[1], .b = channels[2] };
 }
 
-const NamedColor = struct { name: []const u8, color: Color };
+/// Index of `name` in `list`, ignoring ASCII case. Kept out of line so the
+/// list length is a runtime value: inlined over a constant table, LLVM counts
+/// a negative offset up to zero, which wasm-bounded-loops can't prove.
+noinline fn indexOfIgnoreCase(list: []const []const u8, name: []const u8) ?usize {
+    for (list, 0..) |candidate, i| {
+        if (eqlIgnoreCase(name, candidate)) return i;
+    }
+    return null;
+}
 
-const named_colors = [_]NamedColor{
-    .{ .name = "black", .color = .{ .r = 0, .g = 0, .b = 0 } },
-    .{ .name = "white", .color = .{ .r = 255, .g = 255, .b = 255 } },
-    .{ .name = "red", .color = .{ .r = 255, .g = 0, .b = 0 } },
-    .{ .name = "green", .color = .{ .r = 0, .g = 128, .b = 0 } },
-    .{ .name = "blue", .color = .{ .r = 0, .g = 0, .b = 255 } },
-    .{ .name = "gray", .color = .{ .r = 128, .g = 128, .b = 128 } },
-    .{ .name = "grey", .color = .{ .r = 128, .g = 128, .b = 128 } },
-    .{ .name = "darkgray", .color = .{ .r = 169, .g = 169, .b = 169 } },
-    .{ .name = "darkgrey", .color = .{ .r = 169, .g = 169, .b = 169 } },
-    .{ .name = "lightgray", .color = .{ .r = 211, .g = 211, .b = 211 } },
-    .{ .name = "lightgrey", .color = .{ .r = 211, .g = 211, .b = 211 } },
-    .{ .name = "yellow", .color = .{ .r = 255, .g = 255, .b = 0 } },
-    .{ .name = "orange", .color = .{ .r = 255, .g = 165, .b = 0 } },
-    .{ .name = "purple", .color = .{ .r = 128, .g = 0, .b = 128 } },
+const named_color_names = [_][]const u8{ "black", "white", "red", "green", "blue", "gray", "grey", "darkgray", "darkgrey", "lightgray", "lightgrey", "yellow", "orange", "purple" };
+const named_color_values = [named_color_names.len]Color{
+    .{ .r = 0, .g = 0, .b = 0 },
+    .{ .r = 255, .g = 255, .b = 255 },
+    .{ .r = 255, .g = 0, .b = 0 },
+    .{ .r = 0, .g = 128, .b = 0 },
+    .{ .r = 0, .g = 0, .b = 255 },
+    .{ .r = 128, .g = 128, .b = 128 },
+    .{ .r = 128, .g = 128, .b = 128 },
+    .{ .r = 169, .g = 169, .b = 169 },
+    .{ .r = 169, .g = 169, .b = 169 },
+    .{ .r = 211, .g = 211, .b = 211 },
+    .{ .r = 211, .g = 211, .b = 211 },
+    .{ .r = 255, .g = 255, .b = 0 },
+    .{ .r = 255, .g = 165, .b = 0 },
+    .{ .r = 128, .g = 0, .b = 128 },
 };
 
 fn namedColor(s: []const u8) ?Color {
-    for (named_colors) |entry| {
-        if (eqlIgnoreCase(s, entry.name)) return entry.color;
-    }
-    return null;
+    return named_color_values[indexOfIgnoreCase(&named_color_names, s) orelse return null];
 }
 
 fn parseColorValue(value_in: []const u8) ?Color {
@@ -338,7 +340,11 @@ fn parseBold(value: []const u8) ?bool {
 fn parseStyleDecls(css: []const u8) Style {
     var style = Style{};
     var start: usize = 0;
-    while (start < css.len) {
+    // Each declaration consumes at least its `;`, so `fuel` never runs out
+    // first. It's the bound wasm-bounded-loops can see, since `start` jumps.
+    var fuel = css.len;
+    defer if (fuel == 0 and start < css.len) @trap();
+    while (start < css.len and fuel > 0) : (fuel -= 1) {
         const end = if (indexOfByte(css[start..], ';')) |offset| start + offset else css.len;
         const decl = trim(css[start..end]);
         if (indexOfByte(decl, ':')) |colon| {
@@ -395,10 +401,18 @@ const case_insensitive_attribute_names = [_][]const u8{
 };
 
 fn htmlAttributeValueIsCaseInsensitive(name: []const u8) bool {
-    for (case_insensitive_attribute_names) |candidate| {
-        if (eqlIgnoreCase(name, candidate)) return true;
+    return indexOfIgnoreCase(&case_insensitive_attribute_names, name) != null;
+}
+
+/// Index of the `quote` that ends a string starting at `start`, or null if
+/// there's a backslash first or no closing quote.
+noinline fn closingQuote(s: []const u8, start: usize, quote: u8) ?usize {
+    var i = start;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == quote) return i;
+        if (s[i] == '\\') return null;
     }
-    return false;
+    return null;
 }
 
 fn parseAttributeSelector(compound: *CompoundSelector, s: []const u8, index: *usize) bool {
@@ -429,13 +443,8 @@ fn parseAttributeSelector(compound: *CompoundSelector, s: []const u8, index: *us
         } else return false;
         i = skipSpaces(s, i);
         if (i < s.len and (s[i] == '"' or s[i] == '\'')) {
-            const quote = s[i];
-            i += 1;
-            const quoted_start = i;
-            while (i < s.len and s[i] != quote) : (i += 1) {
-                if (s[i] == '\\') return false;
-            }
-            if (i >= s.len) return false;
+            const quoted_start = i + 1;
+            i = closingQuote(s, quoted_start, s[i]) orelse return false;
             attr.value = s[quoted_start..i];
             if (attr.value.len == 0 or attr.value.len > MAX_ATTR_VALUE) return false;
             i += 1;
@@ -459,7 +468,7 @@ fn parseAttributeSelector(compound: *CompoundSelector, s: []const u8, index: *us
     return true;
 }
 
-fn parseCompoundSelector(s: []const u8, compound: *CompoundSelector) bool {
+noinline fn parseCompoundSelector(s: []const u8, compound: *CompoundSelector) bool {
     compound.* = .{};
     if (s.len == 0) return false;
     var i: usize = 0;
@@ -470,7 +479,11 @@ fn parseCompoundSelector(s: []const u8, compound: *CompoundSelector) bool {
         compound.tag = s[0..end];
         i = end;
     }
-    while (i < s.len) {
+    // Every pass that doesn't return fills one of the id, class, attribute or
+    // :root slots, and :root ends the loop, so there are at most this many.
+    const max_items = 1 + MAX_SELECTOR_CLASSES + MAX_SELECTOR_ATTRS + 1;
+    var items: usize = 0;
+    while (i < s.len and items < max_items) : (items += 1) {
         if (s[i] == '#') {
             if (compound.id.len != 0) return false;
             compound.id = readCssName(s, i + 1, MAX_NAME) orelse return false;
@@ -488,13 +501,14 @@ fn parseCompoundSelector(s: []const u8, compound: *CompoundSelector) bool {
             i = s.len;
         } else return false;
     }
+    if (i < s.len) return false;
     return compound.tag.len != 0 or compound.id.len != 0 or compound.class_count != 0 or compound.attr_count != 0 or compound.root or s[0] == '*';
 }
 
 /// Scans to the next top-level `stop` byte (or the end), skipping quoted
 /// strings and attribute brackets. Returns null on an unbalanced `]` or an
 /// unterminated quote or bracket.
-fn scanTopLevel(s: []const u8, start: usize, comptime stop_on_space: bool) ?usize {
+noinline fn scanTopLevel(s: []const u8, start: usize, comptime stop_on_space: bool) ?usize {
     var i = start;
     var bracket_depth: u8 = 0;
     var quote: u8 = 0;
@@ -516,13 +530,17 @@ fn parseSelector(selector_in: []const u8, selector: *Selector) bool {
     if (s.len == 0) return false;
     selector.part_count = 0;
     var i: usize = 0;
-    while (i < s.len) {
+    // A local count rather than part_count, which lives in memory, so the
+    // loop checker can see the bound.
+    var count: usize = 0;
+    while (i < s.len) : (count += 1) {
+        if (count >= MAX_SELECTOR_PARTS) return false;
         i = skipSpaces(s, i);
-        if (i >= s.len or selector.part_count >= MAX_SELECTOR_PARTS) return false;
+        if (i >= s.len) return false;
         const start = i;
         i = scanTopLevel(s, i, true) orelse return false;
-        if (!parseCompoundSelector(s[start..i], &selector.parts[selector.part_count])) return false;
-        selector.part_count += 1;
+        if (!parseCompoundSelector(s[start..i], &selector.parts[count])) return false;
+        selector.part_count = @intCast(count + 1);
     }
     return true;
 }
@@ -606,20 +624,25 @@ fn selectorListMaxSpecificity(selectors: []const u8) u16 {
     return result;
 }
 
-fn findMatchingBrace(css: []const u8, open: usize) ?usize {
+/// Moves `i` from the `{` it points at to the matching `}`, skipping quoted
+/// strings. Traps if there isn't one. It steps the caller's cursor rather
+/// than returning a position: the callers' loops are bounded by fuel, but
+/// with `i = close` LLVM compiles their other scans into shapes
+/// wasm-bounded-loops rejects.
+inline fn advanceToMatchingBrace(css: []const u8, i: *usize) void {
     var depth: usize = 1;
     var quote: u8 = 0;
-    var i = open + 1;
-    while (i < css.len) : (i += 1) {
-        const c = css[i];
+    i.* += 1;
+    while (i.* < css.len) : (i.* += 1) {
+        const c = css[i.*];
         if (quote != 0) {
-            if (c == '\\') i += 1 else if (c == quote) quote = 0;
+            if (c == '\\') i.* += 1 else if (c == quote) quote = 0;
         } else if (c == '"' or c == '\'') quote = c else if (c == '{') depth += 1 else if (c == '}') {
             depth -= 1;
-            if (depth == 0) return i;
+            if (depth == 0) return;
         }
     }
-    return null;
+    @trap();
 }
 
 fn appendSlice(buffer: []u8, length: *usize, value: []const u8) bool {
@@ -629,7 +652,10 @@ fn appendSlice(buffer: []u8, length: *usize, value: []const u8) bool {
     return true;
 }
 
-fn expandNestedSelector(buffer: []u8, length: *usize, parent: []const u8, child: []const u8) bool {
+/// Counts the `&`s in `child` outside quotes and attribute brackets. Out of
+/// line so LLVM can't nest expandNestedSelector's second loop inside this
+/// one's exit path, where it would reuse this loop's counter.
+noinline fn countNestingSelectors(child: []const u8) usize {
     var ampersands: usize = 0;
     var quote: u8 = 0;
     var bracket_depth: u8 = 0;
@@ -638,6 +664,11 @@ fn expandNestedSelector(buffer: []u8, length: *usize, parent: []const u8, child:
             if (c == quote) quote = 0;
         } else if (c == '"' or c == '\'') quote = c else if (c == '[') bracket_depth +%= 1 else if (c == ']') bracket_depth -%= 1 else if (c == '&' and bracket_depth == 0) ampersands += 1;
     }
+    return ampersands;
+}
+
+fn expandNestedSelector(buffer: []u8, length: *usize, parent: []const u8, child: []const u8) bool {
+    const ampersands = countNestingSelectors(child);
     if (ampersands > 1) return false;
     if (ampersands == 0) {
         return appendSlice(buffer, length, parent) and appendSlice(buffer, length, " ") and appendSlice(buffer, length, child);
@@ -670,7 +701,13 @@ fn processRuleBody(css: []const u8, selectors: []const u8, inherited_specificity
     var quote: u8 = 0;
     var bracket_depth: u8 = 0;
     var paren_depth: u8 = 0;
-    while (i < css.len) : (i += 1) {
+    // Each pass advances `i` at least one byte; `fuel` is the bound the
+    // checker can see once the brace scan is inlined.
+    var fuel = css.len;
+    while (i < css.len and fuel > 0) : ({
+        i += 1;
+        fuel -= 1;
+    }) {
         const c = css[i];
         if (quote != 0) {
             if (c == '\\') i += 1 else if (c == quote) quote = 0;
@@ -692,7 +729,9 @@ fn processRuleBody(css: []const u8, selectors: []const u8, inherited_specificity
         pending = Style{};
         const child_list = trim(css[segment_start..i]);
         if (child_list.len == 0 or child_list[0] == '@') @trap();
-        const close = findMatchingBrace(css, i) orelse @trap();
+        const open = i;
+        advanceToMatchingBrace(css, &i);
+        const close = i;
         const actual_parent_max = selectorListMaxSpecificity(selectors);
         const parent_delta = if (inherited_specificity) |forced| forced -| actual_parent_max else 0;
         var child_cursor: usize = 0;
@@ -704,12 +743,12 @@ fn processRuleBody(css: []const u8, selectors: []const u8, inherited_specificity
             const expanded_len = buildNestedSelectorList(selectors, child, expanded[0..]) orelse @trap();
             const nested_specificity = selectorListMaxSpecificity(expanded[0..expanded_len]) + parent_delta;
             if (depth >= MAX_CSS_NESTING) @trap();
-            processRuleBody(css[i + 1 .. close], expanded[0..expanded_len], nested_specificity, rules, count, depth + 1);
+            processRuleBody(css[open + 1 .. close], expanded[0..expanded_len], nested_specificity, rules, count, depth + 1);
             child_cursor = child_next;
         }
-        i = close;
         segment_start = close + 1;
     }
+    if (fuel == 0 and i < css.len) @trap();
     // A backslash in a quoted string as the last byte skips past the end.
     if (i > css.len) @trap();
     const tail = trim(css[segment_start..]);
@@ -719,8 +758,12 @@ fn processRuleBody(css: []const u8, selectors: []const u8, inherited_specificity
 
 noinline fn parseStylesheet(css: []const u8, rules: []Rule, count: *usize) void {
     var i: usize = 0;
-    while (i < css.len) {
-        i = skipSpaces(css, i);
+    // Each pass consumes at least a `{` and its `}`; `fuel` is the bound the
+    // checker can see.
+    var fuel = css.len;
+    defer if (fuel == 0 and i < css.len) @trap();
+    while (i < css.len and fuel > 0) : (fuel -= 1) {
+        while (i < css.len and isSpace(css[i])) i += 1;
         if (i >= css.len) return;
         if (css[i] == '@') @trap();
         const selector_start = i;
@@ -733,20 +776,29 @@ noinline fn parseStylesheet(css: []const u8, rules: []Rule, count: *usize) void 
             } else if (c == '"' or c == '\'') quote = c else if (c == '[') bracket_depth +%= 1 else if (c == ']') bracket_depth -%= 1 else if (c == '{' and bracket_depth == 0) break;
         }
         if (i >= css.len) @trap();
-        const close = findMatchingBrace(css, i) orelse @trap();
-        const selectors = trim(css[selector_start..i]);
-        processRuleBody(css[i + 1 .. close], selectors, null, rules, count, 0);
-        i = close + 1;
+        const open = i;
+        advanceToMatchingBrace(css, &i);
+        const selectors = trim(css[selector_start..open]);
+        processRuleBody(css[open + 1 .. i], selectors, null, rules, count, 0);
+        i += 1;
     }
 }
 
 fn hasClass(class_attr: []const u8, name: []const u8) bool {
+    var start: usize = 0;
+    var in_class = false;
+    // Runs one past the end so the last class is checked inside the loop.
+    // With nothing after the loop, it still compiles to a shape
+    // wasm-bounded-loops accepts once inlined.
     var i: usize = 0;
-    while (i < class_attr.len) {
-        i = skipSpaces(class_attr, i);
-        const start = i;
-        while (i < class_attr.len and !isSpace(class_attr[i])) i += 1;
-        if (i > start and std.mem.eql(u8, class_attr[start..i], name)) return true;
+    while (i <= class_attr.len) : (i += 1) {
+        if (i == class_attr.len or isSpace(class_attr[i])) {
+            if (in_class and std.mem.eql(u8, class_attr[start..i], name)) return true;
+            in_class = false;
+        } else if (!in_class) {
+            start = i;
+            in_class = true;
+        }
     }
     return false;
 }
@@ -772,8 +824,12 @@ fn attrValueMatches(actual: []const u8, expected: []const u8, op: AttrOperator, 
 }
 
 fn findElementAttr(el: *const Element, name: []const u8) ?[]const u8 {
-    for (el.attrs) |attr| {
-        if (eqlIgnoreCase(attr.name, name)) return attr.value;
+    // Bounded by the constant rather than attrs.len (parseAttrs keeps it at
+    // most MAX_ELEMENT_ATTRS): inlined, a loop over the slice compiles to a
+    // countdown wasm-bounded-loops can't prove.
+    for (0..MAX_ELEMENT_ATTRS) |j| {
+        if (j >= el.attrs.len) return null;
+        if (eqlIgnoreCase(el.attrs[j].name, name)) return el.attrs[j].value;
     }
     return null;
 }
@@ -785,14 +841,19 @@ fn compoundMatches(part: *const CompoundSelector, el: *const Element) bool {
     for (part.classes[0..part.class_count]) |class| {
         if (!hasClass(el.class_attr, class)) return false;
     }
-    for (part.attrs[0..part.attr_count]) |*wanted| {
+    // Checked last to first: a countdown compiles to an exit test the loop
+    // checker can see. The order doesn't change the result.
+    var k: usize = part.attr_count;
+    while (k > 0) {
+        k -= 1;
+        const wanted = &part.attrs[k];
         const actual = findElementAttr(el, wanted.name) orelse return false;
         if (wanted.operator != .present and !attrValueMatches(actual, wanted.value, wanted.operator, wanted.insensitive)) return false;
     }
     return true;
 }
 
-fn selectorMatches(sel: *const Selector, el: *const Element, ancestors: []const Element) bool {
+noinline fn selectorMatches(sel: *const Selector, el: *const Element, ancestors: []const Element) bool {
     var part_index: usize = sel.part_count - 1;
     if (!compoundMatches(&sel.parts[part_index], el)) return false;
     var ancestor_end = ancestors.len;
@@ -835,7 +896,8 @@ fn passesAA(fg: Color, bg: Color, font_size_px: f64, bold: bool) bool {
     return contrastRatio(fg, bg) >= threshold;
 }
 
-fn findTagEnd(input: []const u8, start: usize) usize {
+/// Returns the index of the next `>` outside quotes, or the end of the input.
+noinline fn findTagEnd(input: []const u8, start: usize) usize {
     var i = start;
     var quote: u8 = 0;
     while (i < input.len) : (i += 1) {
@@ -851,39 +913,85 @@ fn findTagEnd(input: []const u8, start: usize) usize {
     return input.len;
 }
 
+const AttrScan = enum { tag_name, between, name, after_name, after_equals, quoted, unquoted };
+
+fn addAttr(attrs: *Attrs, items: *[MAX_ELEMENT_ATTRS]Attr, name: []const u8, value: []const u8) void {
+    if (eqlIgnoreCase(name, "id")) attrs.id = value;
+    if (eqlIgnoreCase(name, "class")) attrs.class = value;
+    if (eqlIgnoreCase(name, "style")) attrs.style = value;
+    if (attrs.count >= MAX_ELEMENT_ATTRS) @trap();
+    items[attrs.count] = .{ .name = name, .value = value };
+    attrs.count += 1;
+}
+
+/// Reads the attributes after the tag name in one pass: the cursor steps one
+/// byte at a time and `state` says where it is, instead of nested scans that
+/// each move the cursor.
 fn parseAttrs(tag_src: []const u8, items: *[MAX_ELEMENT_ATTRS]Attr) Attrs {
     var attrs = Attrs{};
-    var i: usize = 0;
-    while (i < tag_src.len and !isSpace(tag_src[i]) and tag_src[i] != '/') i += 1;
-    while (i < tag_src.len) {
-        while (i < tag_src.len and (isSpace(tag_src[i]) or tag_src[i] == '/')) i += 1;
-        const name_start = i;
-        while (i < tag_src.len and isNameChar(tag_src[i])) i += 1;
-        if (i == name_start) break;
-        const name = tag_src[name_start..i];
-        i = skipSpaces(tag_src, i);
-        var value: []const u8 = "";
-        if (i < tag_src.len and tag_src[i] == '=') {
-            i = skipSpaces(tag_src, i + 1);
-            if (i < tag_src.len and (tag_src[i] == '"' or tag_src[i] == '\'')) {
-                const q = tag_src[i];
-                i += 1;
-                const value_start = i;
-                while (i < tag_src.len and tag_src[i] != q) i += 1;
-                value = tag_src[value_start..i];
-                if (i < tag_src.len) i += 1;
-            } else {
-                const value_start = i;
-                while (i < tag_src.len and !isSpace(tag_src[i]) and tag_src[i] != '/') i += 1;
-                value = tag_src[value_start..i];
-            }
+    var state: AttrScan = .tag_name;
+    var name_start: usize = 0;
+    var name_end: usize = 0;
+    var value_start: usize = 0;
+    var quote: u8 = 0;
+    scan: for (tag_src, 0..) |c, i| {
+        switch (state) {
+            .tag_name => if (isSpace(c) or c == '/') {
+                state = .between;
+            },
+            .between => if (isNameChar(c)) {
+                name_start = i;
+                state = .name;
+            } else if (!isSpace(c) and c != '/') break :scan,
+            .name => if (!isNameChar(c)) {
+                name_end = i;
+                if (isSpace(c)) {
+                    state = .after_name;
+                } else if (c == '=') {
+                    state = .after_equals;
+                } else {
+                    // An attribute with no value, then `/` or the end.
+                    addAttr(&attrs, items, tag_src[name_start..name_end], "");
+                    if (c != '/') break :scan;
+                    state = .between;
+                }
+            },
+            .after_name => if (c == '=') {
+                state = .after_equals;
+            } else if (!isSpace(c)) {
+                addAttr(&attrs, items, tag_src[name_start..name_end], "");
+                if (isNameChar(c)) {
+                    name_start = i;
+                    state = .name;
+                } else if (c == '/') {
+                    state = .between;
+                } else break :scan;
+            },
+            .after_equals => if (c == '"' or c == '\'') {
+                quote = c;
+                value_start = i + 1;
+                state = .quoted;
+            } else if (c == '/') {
+                addAttr(&attrs, items, tag_src[name_start..name_end], "");
+                state = .between;
+            } else if (!isSpace(c)) {
+                value_start = i;
+                state = .unquoted;
+            },
+            .quoted => if (c == quote) {
+                addAttr(&attrs, items, tag_src[name_start..name_end], tag_src[value_start..i]);
+                state = .between;
+            },
+            .unquoted => if (isSpace(c) or c == '/') {
+                addAttr(&attrs, items, tag_src[name_start..name_end], tag_src[value_start..i]);
+                state = .between;
+            },
         }
-        if (eqlIgnoreCase(name, "id")) attrs.id = value;
-        if (eqlIgnoreCase(name, "class")) attrs.class = value;
-        if (eqlIgnoreCase(name, "style")) attrs.style = value;
-        if (attrs.count >= MAX_ELEMENT_ATTRS) @trap();
-        items[attrs.count] = .{ .name = name, .value = value };
-        attrs.count += 1;
+    } else switch (state) {
+        .tag_name, .between => {},
+        .name => addAttr(&attrs, items, tag_src[name_start..], ""),
+        .after_name, .after_equals => addAttr(&attrs, items, tag_src[name_start..name_end], ""),
+        .quoted, .unquoted => addAttr(&attrs, items, tag_src[name_start..name_end], tag_src[value_start..]),
     }
     return attrs;
 }
@@ -961,36 +1069,43 @@ noinline fn parseOpenElement(tag_src: []const u8, parent: *const Element, ancest
 const void_elements = [_][]const u8{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
 
 fn isVoidElement(tag: []const u8) bool {
-    for (void_elements) |name| {
-        if (eqlIgnoreCase(tag, name)) return true;
-    }
-    return false;
+    return indexOfIgnoreCase(&void_elements, tag) != null;
 }
 
-fn closingTagOffset(input: []const u8, start: usize, name: []const u8) ?usize {
+const StyleElementEnd = struct {
+    /// Where the `</style>` starts, which is where the content ends.
+    content_end: usize,
+    /// Just past the `</style>`.
+    end: usize,
+};
+
+/// Finds the `</style>` that closes a style element whose content starts at
+/// `start`. Traps if it isn't closed. Out of line so its scan keeps its own
+/// cursor; the callers' loops are bounded by fuel.
+noinline fn styleElementEnd(input: []const u8, start: usize) StyleElementEnd {
+    const name = "style";
     var i = start;
-    while (i + name.len + 3 <= input.len) : (i += 1) {
+    while (i < input.len) : (i += 1) {
+        // Too little input left for `</style>`: unclosed.
+        if (input.len - i < name.len + 3) @trap();
         if (input[i] != '<' or input[i + 1] != '/') continue;
         if (!eqlIgnoreCase(input[i + 2 .. i + 2 + name.len], name)) continue;
         const p = skipSpaces(input, i + 2 + name.len);
-        if (p < input.len and input[p] == '>') return i;
-    }
-    return null;
-}
-
-/// Returns the index just past the `</style>` that closes a style element
-/// whose content starts at `start`, after passing the content to `css_out`.
-fn skipStyleElement(input: []const u8, start: usize, css_out: *[]const u8) usize {
-    const close = closingTagOffset(input, start, "style") orelse @trap();
-    css_out.* = input[start..close];
-    const close_end = findTagEnd(input, close + 2);
+        if (p < input.len and input[p] == '>') break;
+    } else @trap();
+    const content_end = i;
+    const close_end = findTagEnd(input, i + 2);
     if (close_end >= input.len) @trap();
-    return close_end + 1;
+    return .{ .content_end = content_end, .end = close_end + 1 };
 }
 
 noinline fn collectStylesheets(input: []const u8, rules: []Rule, count: *usize) void {
     var i: usize = 0;
-    while (i < input.len) {
+    // As in validateContrast: each pass advances `i`, so `fuel` is only a
+    // bound the checker can see.
+    var fuel = input.len;
+    defer if (fuel == 0 and i < input.len) @trap();
+    while (i < input.len and fuel > 0) : (fuel -= 1) {
         if (input[i] != '<') {
             i += 1;
             continue;
@@ -1003,10 +1118,37 @@ noinline fn collectStylesheets(input: []const u8, rules: []Rule, count: *usize) 
         var name_end: usize = 0;
         while (name_end < tag_src.len and isNameChar(tag_src[name_end]) and name_end < MAX_NAME) name_end += 1;
         if (!eqlIgnoreCase(tag_src[0..name_end], "style")) continue;
-        var css: []const u8 = "";
-        i = skipStyleElement(input, i, &css);
-        parseStylesheet(css, rules, count);
+        const style_end = styleElementEnd(input, i);
+        parseStylesheet(input[i..style_end.content_end], rules, count);
+        i = style_end.end;
     }
+}
+
+/// Returns the stack depth after the closing tag `close_src`: the depth of the
+/// nearest open element with that name, or the current depth if none.
+/// Out of line so its loops get their own locals and leave by returning.
+noinline fn closeElement(stack: []const Element, close_src: []const u8) usize {
+    const close_name = close_src[0..closingNameLen(close_src)];
+    var search = stack.len;
+    while (search > 1) {
+        search -= 1;
+        if (eqlIgnoreCase(stack[search].tag, close_name)) return search;
+    }
+    return stack.len;
+}
+
+/// Length of the tag name at the start of a closing tag. Separate from
+/// closeElement so LLVM can't share locals between the two loops.
+noinline fn closingNameLen(close_src: []const u8) usize {
+    var close_len: usize = 0;
+    // Closing tag names trap once they weigh more than MAX_NAME * 2,
+    // counting odd bytes twice.
+    var close_steps: usize = 0;
+    while (close_len < close_src.len and isNameChar(close_src[close_len])) : (close_len += 1) {
+        if (close_steps >= MAX_NAME * 2) @trap();
+        close_steps += 1 + (close_src[close_len] & 1);
+    }
+    return close_len;
 }
 
 noinline fn validateContrast(input: []const u8, rules: []Rule) void {
@@ -1017,19 +1159,26 @@ noinline fn validateContrast(input: []const u8, rules: []Rule) void {
     stack[0] = .{};
 
     var i: usize = 0;
-    while (i < input.len) {
+    // Every pass moves `i` forward at least one byte, so `fuel` never runs out
+    // first. It gives wasm-bounded-loops a counter that only counts down: `i`
+    // itself moves in steps the checker can't follow once the inner scans are
+    // inlined.
+    var fuel = input.len;
+    defer if (fuel == 0 and i < input.len) @trap();
+    while (i < input.len and fuel > 0) : (fuel -= 1) {
         if (input[i] != '<') {
             const start = i;
-            i = indexOfByte(input[i..], '<') orelse input.len - i;
-            i += start;
+            while (i < input.len and input[i] != '<') i += 1;
             const current = &stack[depth - 1];
             if (!current.suppress_text and hasVisibleText(input[start..i]) and !passesAA(current.color, current.background, current.font_size_px, current.bold)) @trap();
             continue;
         }
 
         if (std.mem.startsWith(u8, input[i..], "<!--")) {
-            const off = indexOfCommentEnd(input[i + 4 ..]) orelse break;
-            i += 4 + off + 3;
+            i += 4;
+            while (i + 3 <= input.len and !(input[i] == '-' and input[i + 1] == '-' and input[i + 2] == '>')) i += 1;
+            if (i + 3 > input.len) break;
+            i += 3;
             continue;
         }
 
@@ -1040,31 +1189,14 @@ noinline fn validateContrast(input: []const u8, rules: []Rule) void {
         if (tag_src.len == 0 or tag_src[0] == '!' or tag_src[0] == '?') continue;
 
         if (tag_src[0] == '/') {
-            const close_src = trim(tag_src[1..]);
-            var close_len: usize = 0;
-            // Closing tag names trap once they weigh more than MAX_NAME * 2,
-            // counting odd bytes twice.
-            var close_steps: usize = 0;
-            while (close_len < close_src.len and isNameChar(close_src[close_len])) : (close_len += 1) {
-                if (close_steps >= MAX_NAME * 2) @trap();
-                close_steps += 1 + (close_src[close_len] & 1);
-            }
-            var search = depth;
-            while (search > 1) {
-                search -= 1;
-                if (eqlIgnoreCase(stack[search].tag, close_src[0..close_len])) {
-                    depth = search;
-                    break;
-                }
-            }
+            depth = closeElement(stack[0..depth], trim(tag_src[1..]));
             continue;
         }
 
         const el = parseOpenElement(tag_src, &stack[depth - 1], stack[0..depth], rules[0..rule_count]);
 
         if (eqlIgnoreCase(el.tag, "style")) {
-            var css: []const u8 = "";
-            i = skipStyleElement(input, i, &css);
+            i = styleElementEnd(input, i).end;
             continue;
         }
 
