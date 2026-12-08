@@ -1,4 +1,4 @@
-.PHONY: fuzz-zlib compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-static-node render-yaml site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
+.PHONY: fuzz-zlib test-straight-line-oracles compliance components recipes components-wat-wasm components-wgsl-wasm components-c-wasm components-zig-wasm components-rust-wasm qipx-rust test-qipx-parity test test-go test-node test-deno test-comply test-wasm-core-1-spec test-wasm-core-2-spec test-svg-rasterizers test-wasm-bounded-output test-wasm-memory-resumable test-markdown-pathological test-warc-libs test-qip-component-to-c test-qip-component-to-zig test-qip-component-to-odin test-qip-component-to-swift test-qip-component-to-swift-complex test-qip-router-help site-static site-static-node render-yaml site-checks install score wasm-safety-report strict-profile-report benchmark-site-warc-recipes
 
 default: qip compliance components recipes
 
@@ -585,6 +585,10 @@ gui/openai-anthropic-arr.wasm: gui/assets/inter_display_chart_ascii.zig
 
 application/wasm/wasm-strict-profile.wasm: ZIG_WASM_MAX_MEMORY = 20971520
 application/wasm/wasm-strict-profile.wasm: application/wasm/wasm-strict-profile.zig application/wasm/lib/wasm-reader.zig
+	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
+
+application/wasm/wasm-straight-line-oracles.wasm: ZIG_WASM_MAX_MEMORY = 16777216
+application/wasm/wasm-straight-line-oracles.wasm: application/wasm/wasm-straight-line-oracles.zig application/wasm/lib/wasm-reader.zig
 	$(ZIG_ENV) zig build-exe $< $(ZIG_WASM_FLAGS) --max-memory=$(ZIG_WASM_MAX_MEMORY) -femit-bin=$@
 
 application/wasm/wasm-read-input-content-type.wasm: ZIG_WASM_MAX_MEMORY = 16777216
@@ -1778,54 +1782,100 @@ test-deno: qip components
 	deno run --allow-read test/qip-runner-smoke.mjs
 	deno test --allow-read --allow-write --allow-run --allow-sys --allow-env test/qip-play-debug-stats.mjs test/qip-edit-stats.mjs test/sudoku-ui.mjs test/html-id-validator.mjs test/html-adjacent.mjs test/html-to-accessibility-tree.mjs test/luhn.mjs test/trace-with.mjs test/wasm-trap-instance-continues.mjs
 
-test-comply: qip components compliance application/wasm/qip-router-get-body.wasm
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-tsx.wasm --suite compliance/syntax-highlight-javascript.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/javascript/js-syntax-highlight-html.wasm --suite compliance/syntax-highlight-javascript-semantic.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-html.wasm --suite compliance/syntax-highlight-html.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-css.wasm --suite compliance/syntax-highlight-css.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply recipes/text/markdown/25-html-code-syntax-highlight-python.wasm --suite compliance/syntax-highlight-python.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply recipes/text/markdown/26-html-code-syntax-highlight-java.wasm --suite compliance/syntax-highlight-java.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply recipes/text/markdown/27-html-code-syntax-highlight-csharp.wasm --suite compliance/syntax-highlight-csharp.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-swift.wasm --suite compliance/syntax-highlight-swift.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-ruby.wasm --suite compliance/syntax-highlight-ruby.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-go.wasm --suite compliance/syntax-highlight-go.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-rust.wasm --suite compliance/syntax-highlight-rust.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-wgsl.wasm --suite compliance/syntax-highlight-wgsl.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-c.wasm --suite compliance/syntax-highlight-c.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-bash.wasm --suite compliance/syntax-highlight-bash.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-wasm.wasm --suite compliance/syntax-highlight-wasm.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-zig.wasm --suite compliance/syntax-highlight-zig.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-odin.wasm --suite compliance/syntax-highlight-odin.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-code-syntax-highlight-sql.wasm --suite compliance/syntax-highlight-sql.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/vnd.mermaid/mermaid-to-unicode-html.wasm --suite compliance/mermaid-to-unicode-html.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/markdown/commonmark.0.31.2.wasm --suite compliance/commonmark-spec-0.31.2.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/markdown/gfm-commonmark.0.31.2.wasm --suite compliance/commonmark-0.31.2-gfm.wasm --straight-line-oracles
+# Oracles that must declare every case as an unconditional call. The check is
+# a component, so any host can run it; see docs/comply.md#straight-line-oracles.
+STRAIGHT_LINE_ORACLES := \
+	compliance/syntax-highlight-javascript.comply.wasm \
+	compliance/syntax-highlight-javascript-semantic.comply.wasm \
+	compliance/syntax-highlight-html.comply.wasm \
+	compliance/syntax-highlight-css.comply.wasm \
+	compliance/syntax-highlight-python.comply.wasm \
+	compliance/syntax-highlight-java.comply.wasm \
+	compliance/syntax-highlight-csharp.comply.wasm \
+	compliance/syntax-highlight-swift.comply.wasm \
+	compliance/syntax-highlight-ruby.comply.wasm \
+	compliance/syntax-highlight-go.comply.wasm \
+	compliance/syntax-highlight-rust.comply.wasm \
+	compliance/syntax-highlight-wgsl.comply.wasm \
+	compliance/syntax-highlight-c.comply.wasm \
+	compliance/syntax-highlight-bash.comply.wasm \
+	compliance/syntax-highlight-wasm.comply.wasm \
+	compliance/syntax-highlight-zig.comply.wasm \
+	compliance/syntax-highlight-odin.comply.wasm \
+	compliance/syntax-highlight-sql.comply.wasm \
+	compliance/mermaid-to-unicode-html.comply.wasm \
+	compliance/commonmark-spec-0.31.2.wasm \
+	compliance/commonmark-0.31.2-gfm.wasm \
+	compliance/cve-extract-as-cve-org-uris.comply.wasm \
+	compliance/cve-extract-as-nvd-nist-uris.comply.wasm \
+	compliance/xml-must-be-well-formed.comply.wasm \
+	compliance/base64-decode.comply.wasm \
+	compliance/css-class-validator.comply.wasm \
+	compliance/html-id-validator.comply.wasm \
+	compliance/html-input-name-validator.comply.wasm \
+	compliance/html-tag-validator.comply.wasm \
+	compliance/crc32-hex.comply.wasm \
+	compliance/youtube-id-extractor.comply.wasm \
+	compliance/shortcode-to-emoji.comply.wasm \
+	compliance/html-escape.comply.wasm \
+	compliance/autolink-https.comply.wasm \
+	compliance/html-link-extractor.comply.wasm \
+	compliance/jpeg-to-bmp-b8g8r8a8-srgb.comply.wasm \
+	compliance/bmp-b8g8r8a8-icc-to-srgb.comply.wasm
+
+test-straight-line-oracles: compliance application/wasm/wasm-straight-line-oracles.wasm
+	@for o in $(STRAIGHT_LINE_ORACLES); do \
+		$(QIP_DO_NODE) -i "$$o" -- application/wasm/wasm-straight-line-oracles.wasm >/dev/null || { echo "$$o is not a straight-line oracle" >&2; exit 1; }; \
+	done
+
+test-comply: qip components compliance application/wasm/qip-router-get-body.wasm test-straight-line-oracles
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-tsx.wasm --suite compliance/syntax-highlight-javascript.comply.wasm
+	$(QIP_BIN) comply text/javascript/js-syntax-highlight-html.wasm --suite compliance/syntax-highlight-javascript-semantic.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-html.wasm --suite compliance/syntax-highlight-html.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-css.wasm --suite compliance/syntax-highlight-css.comply.wasm
+	$(QIP_BIN) comply recipes/text/markdown/25-html-code-syntax-highlight-python.wasm --suite compliance/syntax-highlight-python.comply.wasm
+	$(QIP_BIN) comply recipes/text/markdown/26-html-code-syntax-highlight-java.wasm --suite compliance/syntax-highlight-java.comply.wasm
+	$(QIP_BIN) comply recipes/text/markdown/27-html-code-syntax-highlight-csharp.wasm --suite compliance/syntax-highlight-csharp.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-swift.wasm --suite compliance/syntax-highlight-swift.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-ruby.wasm --suite compliance/syntax-highlight-ruby.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-go.wasm --suite compliance/syntax-highlight-go.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-rust.wasm --suite compliance/syntax-highlight-rust.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-wgsl.wasm --suite compliance/syntax-highlight-wgsl.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-c.wasm --suite compliance/syntax-highlight-c.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-bash.wasm --suite compliance/syntax-highlight-bash.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-wasm.wasm --suite compliance/syntax-highlight-wasm.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-zig.wasm --suite compliance/syntax-highlight-zig.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-odin.wasm --suite compliance/syntax-highlight-odin.comply.wasm
+	$(QIP_BIN) comply text/html/html-code-syntax-highlight-sql.wasm --suite compliance/syntax-highlight-sql.comply.wasm
+	$(QIP_BIN) comply text/vnd.mermaid/mermaid-to-unicode-html.wasm --suite compliance/mermaid-to-unicode-html.comply.wasm
+	$(QIP_BIN) comply text/markdown/commonmark.0.31.2.wasm --suite compliance/commonmark-spec-0.31.2.wasm
+	$(QIP_BIN) comply text/markdown/gfm-commonmark.0.31.2.wasm --suite compliance/commonmark-0.31.2-gfm.wasm
 	$(QIP_BIN) comply text/markdown/commonmark.0.31.2.wasm --suite compliance/html5-entities.comply.wasm --suite compliance/unicode-17-casefold-labels.comply.wasm --suite compliance/commonmark-differential-corpus.comply.wasm
 	$(QIP_BIN) comply text/markdown/gfm-commonmark.0.31.2.wasm --suite compliance/html5-entities.comply.wasm --suite compliance/unicode-17-casefold-labels.comply.wasm --suite compliance/commonmark-differential-corpus.comply.wasm
 	$(QIP_BIN) comply text/luhn.wasm --suite compliance/luhn.comply.wasm
 	$(QIP_BIN) comply text/cve.wasm --suite compliance/cve.comply.wasm
-	$(QIP_BIN) comply text/cve-extract-as-cve-org-uris.wasm --suite compliance/cve-extract-as-cve-org-uris.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/cve-extract-as-nvd-nist-uris.wasm --suite compliance/cve-extract-as-nvd-nist-uris.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply application/xml/xml-must-be-well-formed.wasm --suite compliance/xml-must-be-well-formed.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply text/cve-extract-as-cve-org-uris.wasm --suite compliance/cve-extract-as-cve-org-uris.comply.wasm
+	$(QIP_BIN) comply text/cve-extract-as-nvd-nist-uris.wasm --suite compliance/cve-extract-as-nvd-nist-uris.comply.wasm
+	$(QIP_BIN) comply application/xml/xml-must-be-well-formed.wasm --suite compliance/xml-must-be-well-formed.comply.wasm
 	$(QIP_BIN) comply text/rgb-to-hex.wasm --suite compliance/rgb-to-hex.comply.wasm
-	$(QIP_BIN) comply text/base64-decode.wasm --suite compliance/base64-decode.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/css/css-class-validator.wasm --suite compliance/css-class-validator.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-id-validator.wasm --suite compliance/html-id-validator.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-input-name-validator.wasm --suite compliance/html-input-name-validator.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-tag-validator.wasm --suite compliance/html-tag-validator.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply text/base64-decode.wasm --suite compliance/base64-decode.comply.wasm
+	$(QIP_BIN) comply text/css/css-class-validator.wasm --suite compliance/css-class-validator.comply.wasm
+	$(QIP_BIN) comply text/html/html-id-validator.wasm --suite compliance/html-id-validator.comply.wasm
+	$(QIP_BIN) comply text/html/html-input-name-validator.wasm --suite compliance/html-input-name-validator.comply.wasm
+	$(QIP_BIN) comply text/html/html-tag-validator.wasm --suite compliance/html-tag-validator.comply.wasm
 	$(QIP_BIN) comply text/e164.wasm --suite compliance/e164.comply.wasm
 	$(QIP_BIN) comply bytes/base64-encode.wasm --suite compliance/base64-encode.comply.wasm
-	$(QIP_BIN) comply bytes/crc32-hex.wasm --suite compliance/crc32-hex.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply bytes/crc32-hex.wasm --suite compliance/crc32-hex.comply.wasm
 	$(QIP_BIN) comply text/trim.wasm --suite compliance/trim.comply.wasm
 	$(QIP_BIN) comply text/markdown/extract-title-text.wasm --suite compliance/extract-title-text.comply.wasm
-	$(QIP_BIN) comply text/youtube-id-extractor.wasm --suite compliance/youtube-id-extractor.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/shortcode-to-emoji.wasm --suite compliance/shortcode-to-emoji.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-escape.wasm --suite compliance/html-escape.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply text/youtube-id-extractor.wasm --suite compliance/youtube-id-extractor.comply.wasm
+	$(QIP_BIN) comply text/shortcode-to-emoji.wasm --suite compliance/shortcode-to-emoji.comply.wasm
+	$(QIP_BIN) comply text/html/html-escape.wasm --suite compliance/html-escape.comply.wasm
 	node tools/gen-json-schema-2020-12-fixtures.mjs --check
 	$(QIP_BIN) comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12.comply.wasm
 	$(QIP_BIN) comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12-interoperable-regex.comply.wasm
-	$(QIP_BIN) comply text/html/autolink-https.wasm --suite compliance/autolink-https.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply text/html/html-link-extractor.wasm --suite compliance/html-link-extractor.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply text/html/autolink-https.wasm --suite compliance/autolink-https.comply.wasm
+	$(QIP_BIN) comply text/html/html-link-extractor.wasm --suite compliance/html-link-extractor.comply.wasm
 	$(QIP_BIN) comply text/utf8-must-be-valid.wasm --suite compliance/reject-invalid-utf8.wasm --suite compliance/preserve-ascii.wasm --suite compliance/preserve-empty.wasm --suite compliance/preserve-whitespace.wasm
 	$(QIP_BIN) comply text/utf8-must-be-ascii.wasm --suite compliance/reject-non-ascii.wasm --suite compliance/preserve-ascii.wasm --suite compliance/preserve-empty.wasm --suite compliance/preserve-whitespace.wasm
 	$(QIP_BIN) comply text/unicode-17-lowercase.wasm --suite compliance/unicode-17-lowercase.comply.wasm
@@ -1843,8 +1893,8 @@ test-comply: qip components compliance application/wasm/qip-router-get-body.wasm
 	$(QIP_BIN) comply text/currency-format-zh-cn.wasm --suite compliance/currency-format-zh-cn.comply.wasm
 	$(QIP_BIN) comply text/iso-4217-alpha-to-numeric.wasm --suite compliance/iso-4217-alpha-to-numeric.comply.wasm
 	$(QIP_BIN) comply image/svg+xml/svg-to-data-uri.wasm --suite compliance/svg-to-data-uri.comply.wasm
-	$(QIP_BIN) comply image/jpeg/jpeg-to-bmp-b8g8r8a8-srgb.wasm --suite compliance/jpeg-to-bmp-b8g8r8a8-srgb.comply.wasm --straight-line-oracles
-	$(QIP_BIN) comply image/bmp/bmp-b8g8r8a8-icc-to-srgb.wasm --suite compliance/bmp-b8g8r8a8-icc-to-srgb.comply.wasm --straight-line-oracles
+	$(QIP_BIN) comply image/jpeg/jpeg-to-bmp-b8g8r8a8-srgb.wasm --suite compliance/jpeg-to-bmp-b8g8r8a8-srgb.comply.wasm
+	$(QIP_BIN) comply image/bmp/bmp-b8g8r8a8-icc-to-srgb.wasm --suite compliance/bmp-b8g8r8a8-icc-to-srgb.comply.wasm
 	$(QIP_BIN) comply text/uri-list/data-uri-to-css-url.wasm --suite compliance/data-uri-to-css-url.comply.wasm
 	$(QIP_BIN) comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 

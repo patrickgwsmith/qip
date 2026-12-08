@@ -36,7 +36,7 @@ use valid Wasm features that the strict tier rejects.
 | Prove loop bounds | Only with `wasm-bounded-loops.wasm` in the pipeline | No |
 | Prove render output size | Only with `wasm-bounded-output.wasm` in the pipeline | No |
 | Prove all state is in exported memory | Only with `wasm-memory-resumable.wasm` in the pipeline | No |
-| Require straight-line Compliance oracles | No | Only with `--straight-line-oracles` |
+| Require straight-line Compliance oracles | Only with `wasm-straight-line-oracles.wasm` in the pipeline, run on the oracle | Only with `--straight-line-oracles` |
 
 `qip dry run` prepares and validates a pipeline, but it does not read input or
 call `render`. A checker in that pipeline is checked as a component. Dry run

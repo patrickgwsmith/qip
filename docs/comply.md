@@ -291,14 +291,24 @@ implementation to choose suitable buffer sizes.
 
 ### Straight-Line Oracles
 
-Use `--straight-line-oracles` when an oracle should declare cases without making
-runtime decisions. Only the Go `qip comply` has this option so far; `qipok` and
-`qipx comply` do not. It requires one `comply` function containing only constants,
-direct oracle calls, drops, and its final `end`:
+Check an oracle with `wasm-straight-line-oracles.wasm` when it should declare
+cases without making runtime decisions. It requires one `comply` function
+containing only constants, direct oracle calls, drops, and its final `end`. It
+is a component that takes the oracle as `application/wasm` input, so any host
+can run it before running the suite:
 
 ```bash
-qip comply impl.wasm --suite oracle.wasm --straight-line-oracles
+qipdo -i oracle.wasm -- application/wasm/wasm-straight-line-oracles.wasm > /dev/null
+npx qipok impl.wasm --suite oracle.wasm
 ```
+
+On success it outputs the oracle unchanged. On rejection it reports the byte
+offset of the first problem and a mode: `0` malformed module, `1` disallowed
+instruction, `2` call to a defined function, `3` not exactly one defined
+function, `4` not exactly one memory, `5` exports other than `memory` and
+`comply`, `6` start function, `7` imported global. `wasm-objdump -d` shows the
+instruction at that offset. The Go CLI's `qip comply --straight-line-oracles`
+applies the same rule.
 
 The validation inspects the final Wasm, not the source language. It permits one
 defined `comply` function containing only integer constants, direct calls to
@@ -308,7 +318,7 @@ memory instructions, and other executable operations. The oracle may export
 only `memory` and `comply`.
 
 This is intentionally narrower than ordinary Content Compliance. Generated or
-property-based oracles need control flow and should not use this option. A
+property-based oracles need control flow and should not use this check. A
 straight-line fixture oracle instead declares every case as an unconditional
 oracle call. The host records failures and verifies that the constant returned
 by `comply()` matches the number of cases it observed.
