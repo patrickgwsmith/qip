@@ -2,7 +2,7 @@
 
 A Compliance oracle is like a portable test suite packaged as Wasm, but with a narrower job than a normal unit-test framework. It is an executable specification for a Content component. It owns its memory, imports a small `qip` oracle bridge, and declares cases such as "this input must produce these bytes" or "this input must trap". The host runs those cases against the implementation and owns failure reporting.
 
-Run oracles with `qip comply` (or `npx qipok`). It checks that a Content component satisfies QIP's Content Component ABI and strict wasm profile, then runs any Compliance oracles you pass against it.
+Run oracles with `npx qipok`. It checks that a Content component satisfies QIP's Content Component ABI and strict wasm profile, then runs any Compliance oracles you pass against it.
 
 Use Compliance oracles for behavior that should be reusable across implementations: preserve empty input, reject invalid UTF-8, normalize phone numbers, or accept exactly the Luhn-valid account numbers. Do not use them as a wrapper around `qipdo` or as a replacement for local unit tests that are easier to read in the implementation's source language.
 
@@ -12,7 +12,7 @@ Small oracles are often easiest to audit in WebAssembly text (`.wat`) because th
 
 ## Why A Separate Oracle
 
-Think of `qip comply` as double-entry accounting for component behavior. The
+Think of `qipok` as double-entry accounting for component behavior. The
 implementation and the Compliance oracle are written separately, then you check
 that the two agree.
 
@@ -48,16 +48,16 @@ same bug.
 ## Command
 
 ```bash
-qip comply [options] <file-or-dir> [...]
+npx qipok [host ...] [options] <file-or-dir> [...]
 
 Options:
-  --suite <suite.wasm>            Run a Compliance suite (repeatable)
-  --with <suite.wasm>             Alias for --suite
-  --seed <n>                      Call uniform_set_seed(u32) on each oracle
-  --max-memory <bytes>            Reject implementation memory above bytes
-  --straight-line-oracles         Require each --suite oracle to use straight-line oracle calls
-  -v, --verbose                   Print detailed validation logs
+  --suite <suite.wasm>        Also run a Compliance suite on each component (repeatable)
+  --seed <n>                  Seed suites that export uniform_set_seed (u32)
+  --max-memory <bytes>        Reject components whose declared memory exceeds bytes
 ```
+
+Directories are searched for `.wasm` files. See [`qipok`](/docs/cli#qipok) for
+hosts. `qipx comply` takes the same options.
 
 Without `--seed`, oracles that export `uniform_set_seed` get a random seed,
 printed in the summary (`pass=2 fail=0 total=2 seed=4217`) so the run can be
@@ -67,31 +67,31 @@ repeated with `--seed 4217`.
 
 ```bash
 # Expects that text/e164.wasm produces normalized phone numbers, and preserves empty input.
-qip comply text/e164.wasm --suite compliance/e164.comply.wasm
+npx qipok text/e164.wasm --suite compliance/e164.comply.wasm
 
 # Expects rejection for invalid UTF-8 and accepts whitespace or empty strings unchanged.
-qip comply text/utf8-must-be-valid.wasm --suite compliance/reject-invalid-utf8.wasm --suite compliance/preserve-empty.wasm --suite compliance/preserve-whitespace.wasm
+npx qipok text/utf8-must-be-valid.wasm --suite compliance/reject-invalid-utf8.wasm --suite compliance/preserve-empty.wasm --suite compliance/preserve-whitespace.wasm
 
 # Expects that text/luhn.wasm accepts normalized Luhn-valid input and rejects invalid input.
-qip comply text/luhn.wasm --suite compliance/luhn.comply.wasm
+npx qipok text/luhn.wasm --suite compliance/luhn.comply.wasm
 
 # Expects that text/cve.wasm accepts CVE IDs in canonical uppercase and rejects malformed or pre-1999 IDs.
-qip comply text/cve.wasm --suite compliance/cve.comply.wasm
+npx qipok text/cve.wasm --suite compliance/cve.comply.wasm
 
 # Expects decimal RGB and rgb(...) forms to render as lowercase hexadecimal colors.
-qip comply text/rgb-to-hex.wasm --suite compliance/rgb-to-hex.comply.wasm
+npx qipok text/rgb-to-hex.wasm --suite compliance/rgb-to-hex.comply.wasm
 
 # Expects canonical RFC 4648 output for valid quartets and rejection for malformed Base64.
-qip comply text/base64-decode.wasm --suite compliance/base64-decode.comply.wasm
+npx qipok text/base64-decode.wasm --suite compliance/base64-decode.comply.wasm
 
 # Runs the 1,298 JSON-Schema-Test-Suite draft 2020-12 core tests: valid instances echo, invalid ones reject.
-qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12.comply.wasm
+npx qipok application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12.comply.wasm
 
 # Runs the 1,292 of those whose regexes stay within the interoperable subset of core section 6.4 (plus "." and \-escaped syntax characters).
-qip comply application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12-interoperable-regex.comply.wasm
+npx qipok application/json/json-schema-2020-12-must-be-valid.wasm --suite compliance/json-schema-2020-12-interoperable-regex.comply.wasm
 
 # Runs 98 whole router requests that check how <?start ...?> blocks are found, rendered and rejected.
-qip comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
+npx qipok application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 ```
 
 ## Browse Oracle Cases
@@ -292,7 +292,8 @@ implementation to choose suitable buffer sizes.
 ### Straight-Line Oracles
 
 Use `--straight-line-oracles` when an oracle should declare cases without making
-runtime decisions. It requires one `comply` function containing only constants,
+runtime decisions. Only the Go `qip comply` has this option so far; `qipok` and
+`qipx comply` do not. It requires one `comply` function containing only constants,
 direct oracle calls, drops, and its final `end`:
 
 ```bash
@@ -476,13 +477,13 @@ identify the source case.
 3. Keep input, expected output, and must_render_into buffers in oracle-owned memory.
 4. Give each oracle call its next sequential ordinal.
 5. Build the implementation and compliance module.
-6. Run `qip comply impl.wasm --suite compliance.wasm`.
+6. Run `npx qipok impl.wasm --suite compliance.wasm`.
 7. Add the command to `make -j test` coverage when the contract should protect
    the repo permanently.
 
 ## When Not To Use It
 
-Do not reach for `qip comply` when a plain snapshot or unit test would explain
+Do not reach for `qipok` when a plain snapshot or unit test would explain
 the behavior better. Compliance modules are best when the contract should be
 portable across implementations, when a component must reject invalid input in a
 specific way, or when the oracle itself can be a useful executable spec.

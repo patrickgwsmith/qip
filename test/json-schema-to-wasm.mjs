@@ -137,7 +137,7 @@ test("count keywords round the way exact comparison does", () => {
 });
 
 test("the JSON-Schema-Test-Suite passes through compiled modules", () => {
-  // The same oracle `qip comply` runs, bridged to compile-then-validate: each
+  // The same oracle `qipok` runs, bridged to compile-then-validate: each
   // case's envelope is split into its schema and its instance.
   const cache = new Map();
   let oracleMemory = null;

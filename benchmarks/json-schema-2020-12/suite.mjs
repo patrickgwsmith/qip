@@ -1,5 +1,5 @@
 // Runs the JSON-Schema-Test-Suite (draft 2020-12, core) against every
-// validator through the same Compliance oracle that `qip comply` uses.
+// validator through the same Compliance oracle that `qipok` uses.
 //
 //   node suite.mjs            summary and failures per validator
 //   node suite.mjs --json     machine-readable results

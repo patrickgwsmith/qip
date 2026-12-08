@@ -42,10 +42,13 @@ use valid Wasm features that the strict tier rejects.
 call `render`. A checker in that pipeline is checked as a component. Dry run
 does not inspect the Wasm file that the checker would process at run time.
 
-`qip comply` always checks the base Content ABI. It also checks static QIP
-getter functions when those exports exist. Its `--max-memory` option checks
-only the implementation memory declaration. It does not reject `memory.grow`,
-run the strict profile, or prove loop bounds for the implementation.
+`qipok` always checks the base Content ABI and the Strict Wasm Profile. It
+rejects imports, a start function, shared memory, memory without a maximum and
+`memory.grow`. It also checks static QIP getter functions when those exports
+exist. Its `--max-memory` option checks only the implementation memory
+declaration. It does not prove loop bounds for the implementation. The Go
+`qip comply` is weaker: it does not reject `memory.grow` or run the strict
+profile.
 
 `qip score` is deprecated. It reports heuristic metrics that do not form a
 policy decision. Use the Wasm checker components below. They accept Wasm bytes

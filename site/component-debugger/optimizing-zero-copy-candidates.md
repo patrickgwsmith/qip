@@ -104,11 +104,11 @@ make -j \
   text/uri-list/data-uri-to-css-url.wasm \
   compliance/data-uri-to-css-url.comply.wasm
 
-./qip comply \
+npx qipok \
   text/unicode-17-normalize-nfc.wasm \
   --suite compliance/unicode-17-normalize-nfc.comply.wasm
 
-./qip comply \
+npx qipok \
   text/uri-list/data-uri-to-css-url.wasm \
   --suite compliance/data-uri-to-css-url.comply.wasm
 ```

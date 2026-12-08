@@ -48,7 +48,7 @@ An assertion may use the input region as its output region when no rewrite is
 needed. Otherwise, copy the input to a separate output buffer. In either case,
 downstream components must receive exactly the bytes that were checked.
 
-Use [`qip comply`](/docs/comply) when the assertion has reusable pass, equality,
+Use [Compliance oracles](/docs/comply) when the assertion has reusable pass, equality,
 and rejection cases.
 
 ## Transformer

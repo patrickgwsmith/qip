@@ -236,7 +236,7 @@ Subsequent builds in the same checkout reuse it.
 Inspect the artifact and exercise its runtime policy:
 
 ```sh
-./qip comply image/bmp/bmp-b8g8r8a8-srgb-to-webp-lossy.wasm
+npx qipok image/bmp/bmp-b8g8r8a8-srgb-to-webp-lossy.wasm
 wasm-objdump -x image/bmp/bmp-b8g8r8a8-srgb-to-webp-lossy.wasm
 node --test test/bmp-b8g8r8a8-srgb-webp-lossy.mjs test/qip-wasm-policy.mjs
 ```
@@ -245,7 +245,7 @@ For the OpenJPEG decoder:
 
 ```sh
 make -j image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
-./qip comply image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
+npx qipok image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
 wasm-objdump -x image/jp2/jp2-to-bmp-b8g8r8a8-srgb.wasm
 node --test test/jp2-bmp.mjs
 ```
@@ -258,7 +258,7 @@ Emscripten filesystem stream.
 
 ```sh
 make -j image/bmp/bmp-b8g8r8a8-srgb-to-jpeg-lossy.wasm
-./qip comply image/bmp/bmp-b8g8r8a8-srgb-to-jpeg-lossy.wasm
+npx qipok image/bmp/bmp-b8g8r8a8-srgb-to-jpeg-lossy.wasm
 node --test test/bmp-b8g8r8a8-srgb-jpeg-lossy.mjs test/qip-wasm-policy.mjs
 ```
 

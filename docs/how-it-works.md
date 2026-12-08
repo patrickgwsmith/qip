@@ -198,7 +198,7 @@ decoders, so any faster or smaller build can replace an earlier one once every
 case passes:
 
 ```bash
-qip comply \
+npx qipok \
   text/base64-decode-simd.wasm \
   text/base64-decode-c-simd.wasm \
   text/base64-decode-odin-simd.wasm \
@@ -207,7 +207,7 @@ qip comply \
 ```
 
 Read [Hard Limits](/docs/hard-limits) for the static checkers and execution
-policy, and [`qip comply`](/docs/comply) for building and running Compliance
+policy, and [Compliance oracles](/docs/comply) for building and running Compliance
 oracles.
 
 ## Follow a site build

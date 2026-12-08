@@ -232,7 +232,7 @@ router does not implement `<?start ...?>` blocks yet.
 `qip-router-get-body.wasm` passes them all:
 
 ```sh
-qip comply application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
+npx qipok application/wasm/qip-router-get-body.wasm --suite compliance/qip-router-partial-blocks.comply.wasm
 ```
 
 Each case is a whole request for that component: a small multipart site and

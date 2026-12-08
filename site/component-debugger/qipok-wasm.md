@@ -1,6 +1,6 @@
 # Checking Compliance In The QIP Interpreter
 
-`qipok.wasm` runs [`qip comply`](/docs/comply) checks inside a QIP Content
+`qipok.wasm` runs [`qipok`](/docs/comply) checks inside a QIP Content
 component. It accepts an implementation and one or more Compliance oracles as
 multipart form data. It runs each oracle and the implementation in the bounded
 Zig interpreter that qipdb uses, and returns a plain-text report in the
@@ -30,7 +30,7 @@ The request supports these multipart fields:
 
 The report labels each module with its form file name. A failing suite lists up
 to five cases, with UTF-8 and hex previews of the input, expected output, and
-actual output, as `qip comply` does.
+actual output, as `qipok` does.
 
 ## Uniforms
 

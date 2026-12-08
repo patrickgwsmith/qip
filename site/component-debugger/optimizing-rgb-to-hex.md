@@ -77,7 +77,7 @@ make -j \
   text/rgb-to-hex.wasm \
   compliance/rgb-to-hex.comply.wasm
 
-./qip comply \
+npx qipok \
   text/rgb-to-hex.wasm \
   --suite compliance/rgb-to-hex.comply.wasm
 ```

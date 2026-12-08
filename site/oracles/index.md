@@ -7,7 +7,7 @@ its memory, imports the small `qip` oracle bridge, and declares ordered cases:
 this input must render exactly these bytes, this input must trap, or this output
 must satisfy a procedural check.
 
-You can use these oracles with `qip comply` against QIP Content components, or
+You can use these oracles with `qipok` against QIP Content components, or
 instantiate the same `.wasm` from JavaScript, Go, Rust, Python, or another host
 and route the oracle calls to a non-QIP implementation. The implementation does
 not need to be Wasm. It only needs an adapter that accepts input bytes and either
@@ -15,11 +15,11 @@ returns output bytes or reports a trap-like failure.
 
 ```bash
 curl -O https://qip.dev/oracles/rgb-to-hex.comply.wasm
-qip comply text/rgb-to-hex.wasm --suite rgb-to-hex.comply.wasm
+npx qipok text/rgb-to-hex.wasm --suite rgb-to-hex.comply.wasm
 npx @qip.dev/qipx comply text/rgb-to-hex.wasm --suite rgb-to-hex.comply.wasm
 ```
 
-For the bridge ABI and authoring rules, see [`qip comply`](/docs/comply).
+For the bridge ABI and authoring rules, see [Compliance oracles](/docs/comply).
 
 ## General UTF-8 And Text Oracles
 

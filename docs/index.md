@@ -64,7 +64,7 @@ If you want to send someone the current QIP spec, send them these pages:
 - [Time and Events](/docs/time-and-events): retained state, update transactions, event ordering, wake deadlines, and separate presentation.
 - [GUI Components](/docs/gui-components): the composed KTX2 output and browser-host contract.
 - [TUI Components](/docs/tui-components): the composed UTF-8, ANSI SGR, keyboard-input, and terminal-host contract.
-- [`qip comply`](/docs/comply): the Compliance oracle bridge, ordered oracle calls, memory ownership, and executable conformance checks.
+- [Compliance oracles](/docs/comply): the Compliance oracle bridge, ordered oracle calls, memory ownership, and executable conformance checks.
 - [Uniforms](/docs/uniforms): optional numeric component configuration and host application rules.
 - [Hard Limits](/docs/hard-limits): the constrained WebAssembly subset QIP components should stay inside.
 - [Formats and Encodings](/docs/formats): the MIME type and byte-format conventions that let components compose cleanly.
@@ -80,7 +80,7 @@ The current Tile and Form interfaces are evolving:
 
 Core WebAssembly gives QIP a compact, stable execution target with wide runtime support in browsers, servers, mobile apps, and native binaries.
 
-A normal execution component is a Core WebAssembly binary with explicit exports and zero imports. By default, QIP gives it no filesystem, network, environment, clock, or secrets. The host writes input bytes into component memory, calls a known synchronous export such as `render(input_size)`, then reads output bytes back. Compliance oracles use only the narrow `qip` oracle bridge documented in [`qip comply`](/docs/comply); that bridge does not expose general host capabilities.
+A normal execution component is a Core WebAssembly binary with explicit exports and zero imports. By default, QIP gives it no filesystem, network, environment, clock, or secrets. The host writes input bytes into component memory, calls a known synchronous export such as `render(input_size)`, then reads output bytes back. Compliance oracles use only the narrow `qip` oracle bridge documented in [Compliance oracles](/docs/comply); that bridge does not expose general host capabilities.
 
 That shape gives the host a deterministic execution boundary: the same component bytes and input bytes produce the same output bytes. Components stay small enough to verify statically, test against independent oracles, benchmark, and replace when better code appears.
 

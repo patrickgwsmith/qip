@@ -89,7 +89,7 @@ Each case builds an input in Lean, runs both modules, and checks both against `d
 
 To add your own component, decode it with `Decode.decodeFile`, set it up with `Content.init`, and follow the BMP section of `TestRunner.lean`. Cases run under `lake test`.
 
-This overlaps with [`qip comply`](comply.md), which is the right tool for conformance cases. Use the Lean runner when you want the reference written as a pure function you may later prove things about, or when you want a runtime that shares no code with the production hosts.
+This overlaps with [`qipok` and Compliance oracles](comply.md), which are the right tool for conformance cases. Use the Lean runner when you want the reference written as a pure function you may later prove things about, or when you want a runtime that shares no code with the production hosts.
 
 ## Translate a component to Lean
 

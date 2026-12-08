@@ -261,7 +261,7 @@ export function allValidators() {
 
 // ---------------------------------------------------------------------------
 // Compliance oracle bridge: runs compliance/json-schema-2020-12.comply.wasm
-// against any `run(input)` adapter, the way `qip comply` does.
+// against any `run(input)` adapter, the way `qipok` does.
 
 export function runOracle(validator) {
   let oracleMemory = null;

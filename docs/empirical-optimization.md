@@ -19,7 +19,7 @@ No single measurement describes component performance.
 
 | Question | Tool | Evidence | Limit |
 | --- | --- | --- | --- |
-| Does the component satisfy its contract? | `qip comply`, unit tests, property tests, and fuzzing | Accepted inputs, exact outputs, rejection, and invariants | A test can only check behavior that its oracle or generator defines. |
+| Does the component satisfy its contract? | `qipok`, unit tests, property tests, and fuzzing | Accepted inputs, exact outputs, rejection, and invariants | A test can only check behavior that its oracle or generator defines. |
 | Is the component faster? | `qipx bench` | Elapsed time in a warmed JavaScript runtime | The result applies to the selected inputs, runtime, and lifecycle. |
 | What work ran for this input? | qipdb | Executed instructions, calls, branches, loop iterations, memory reads, and memory writes | qipdb is an interpreter. Its execution time is not production execution time. |
 | What does the compiled module contain? | [`wasm-counts.wasm`](/wasm-inspector/wasm-counts) | Static code, control-flow, memory, data, and instruction counts | Static counts do not identify hot code or predict elapsed time. |
@@ -146,7 +146,7 @@ printf 'rgb(101, 79, 240)' > /tmp/rgb-input.txt
 # Change the source, then rebuild the production artifact.
 make -j text/rgb-to-hex.wasm
 
-./qip comply \
+npx qipok \
   text/rgb-to-hex.wasm \
   --suite compliance/rgb-to-hex.comply.wasm
 

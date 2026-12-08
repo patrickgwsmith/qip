@@ -309,7 +309,7 @@ in three ways:
 
 1. **One source of cases for every implementation.** The oracle is a Wasm
    module that declares cases through `must_render_exactly` and
-   `must_reject`. `qip comply` binds those to a QIP component, and
+   `must_reject`. `qipok` binds those to a QIP component, and
    `lib.mjs` binds the same imports to the two JS libraries in about 30
    lines. No library needed its own copy of the suite.
 2. **Reject versus trap is checked.** `must_reject` only passes on a clean

@@ -244,7 +244,7 @@ code points as `⟨U+XXXX⟩`. Bytes that are not UTF-8 show as hex. Use Up and
 Down to select a case, Shift-Up and Shift-Down or `K` and `J` to scroll its
 details, `x` to switch between text and hex, and `+` or `-` to change the seed.
 Set a starting seed with `-u seed=N`. See
-[`qip comply`](/docs/comply#browse-oracle-cases) for the cases it skips.
+[Compliance oracles](/docs/comply#browse-oracle-cases) for the cases it skips.
 
 `qiptui` accepts one TUI component. A `.wasm` file supplied through `-F` is
 input data for that component, not a second stage that transforms its frames.
