@@ -2291,18 +2291,15 @@ function benchmarkSample(candidate, input, expected, targetNanoseconds) {
   return { elapsed, renders, mean: elapsed / renders };
 }
 
-// Time and Events components initialize once per instance, so a second
-// render(input_size) on the same instance is a contract violation. Give each
-// render after the first a fresh instance, and include that in the timing.
+// A Time and Events component initializes on its first render(input_size) and
+// traps on another non-zero render. Once ready it can render its committed
+// state any number of times with render(0), so later renders reuse the
+// instance and pass no input.
+const emptyBenchmarkInput = new Uint8Array(0);
 function renderBenchmarkCandidate(candidate, input) {
-  if (candidate.freshPerRender && candidate.rendered) {
-    const instance = new WebAssembly.Instance(candidate.module);
-    const component = newComponent(candidate.wasm, instance, candidate.contract);
-    candidate.component = component;
-    candidate.recipe = createRecipe([{ component, label: candidate.label, uniforms: candidate.uniforms }]);
-  }
+  const renderInput = candidate.timed && candidate.rendered ? emptyBenchmarkInput : input;
   candidate.rendered = true;
-  return render(candidate.recipe, input);
+  return render(candidate.recipe, renderInput);
 }
 
 async function loadBenchmarkCandidate(spec, options, hosts) {
@@ -2324,10 +2321,7 @@ async function loadBenchmarkCandidate(spec, options, hosts) {
   return {
     label: spec.label,
     wasm,
-    module,
-    contract,
-    uniforms: spec.uniforms,
-    freshPerRender: typeof instance.exports.begin_update_at === "function",
+    timed: typeof instance.exports.begin_update_at === "function",
     rendered: false,
     component,
     recipe,
@@ -2406,11 +2400,11 @@ function printBenchmarkReport(candidates, input, inputLabel, expected, options, 
   console.log(`  Architecture: ${environment.architecture}`);
   console.log(`  CPU: ${displayText(environment.cpu)}`);
   console.log(`  Runtime: ${environment.runtime}`);
-  if (candidates.some((candidate) => !candidate.freshPerRender)) {
+  if (candidates.some((candidate) => !candidate.timed)) {
     console.log("Boundary: uniforms, input/output copies, and render on one reused instance");
   }
-  if (candidates.some((candidate) => candidate.freshPerRender)) {
-    console.log("Boundary: instantiation, uniforms, input/output copies, and render on a fresh instance per render (Time and Events)");
+  if (candidates.some((candidate) => candidate.timed)) {
+    console.log("Boundary: uniforms, output copy, and render(0) of the initialized state on one reused instance (Time and Events)");
   }
   console.log("");
 

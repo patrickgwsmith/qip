@@ -468,12 +468,13 @@ test("qipx hosts benchmark a verified Content result", () => {
   });
 });
 
-test("qipx hosts benchmark a Time and Events component on fresh instances", () => {
-  // qipdb initializes once per instance and traps on a second render(input_size).
+test("qipx hosts benchmark a Time and Events component with render(0)", () => {
+  // qipdb initializes on its first render(input_size), traps on a second
+  // non-zero render, and can redraw its state with render(0) any number of times.
   for (const implementation of supporting(["bench"])) {
     const result = run(implementation, ["bench", "-F", "component=@text/hello.wasm", "--runs", "3", "--warmup", "1", "tui/qipdb.wasm"]);
     assert.equal(result.status, 0, `${implementation.name}: ${result.stderr}`);
-    assert.match(result.stdout.toString(), /Boundary: instantiation, uniforms, input\/output copies,? and render on a fresh instance per render/, implementation.name);
+    assert.match(result.stdout.toString(), /Boundary: uniforms, output copy,? and render\(0\) of the initialized state on one reused instance/, implementation.name);
   }
 });
 

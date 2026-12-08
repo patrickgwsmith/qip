@@ -934,13 +934,13 @@ fn vendor_download(path: &str, bytes: &[u8]) -> Result<(), String> {
 
 struct BenchCandidate {
     label: String,
-    module: Module,
     uniforms: Vec<(String, String)>,
-    // Time and Events components initialize once per instance. Benchmarks
-    // set fresh_per_render for them so each render after the first gets a
-    // fresh instance; run, tui and comply keep one instance.
+    // A Time and Events component initializes on its first render(input_size)
+    // and traps on another non-zero render. Benchmarks set rerender_empty for
+    // them so each later render reapplies the uniforms and calls render(0) on
+    // the same instance; run, tui and comply leave it off.
     timed: bool,
-    fresh_per_render: bool,
+    rerender_empty: bool,
     rendered: bool,
     store: Store<()>,
     instance: Instance,
@@ -1018,10 +1018,9 @@ impl BenchCandidate {
         let timed = instance.get_func(&mut store, "begin_update_at").is_some();
         Ok(Self {
             label: path.to_owned(),
-            module,
             uniforms: Vec::new(),
             timed,
-            fresh_per_render: false,
+            rerender_empty: false,
             rendered: false,
             store,
             instance,
@@ -1036,27 +1035,16 @@ impl BenchCandidate {
         })
     }
 
-    fn reinstantiate(&mut self) -> Result<(), String> {
-        let path = self.label.as_str();
-        let mut store = Store::new(self.module.engine(), ());
-        let instance =
-            Instance::new(&mut store, &self.module, &[]).map_err(|e| format!("{path}: {e}"))?;
-        let memory = instance
-            .get_memory(&mut store, "memory")
-            .ok_or_else(|| format!("{path} does not export memory"))?;
-        for (name, value) in &self.uniforms {
-            apply_uniform(&instance, &mut store, path, name, value)?;
-        }
-        self.store = store;
-        self.instance = instance;
-        self.memory = memory;
-        Ok(())
-    }
-
     fn render(&mut self, input: &[u8]) -> Result<Vec<u8>, String> {
-        if self.fresh_per_render && self.rendered {
-            self.reinstantiate()?;
-        }
+        let input = if self.rerender_empty && self.rendered {
+            // render restores presentation uniforms to their defaults.
+            for (name, value) in &self.uniforms {
+                apply_uniform(&self.instance, &mut self.store, &self.label, name, value)?;
+            }
+            &[][..]
+        } else {
+            input
+        };
         self.rendered = true;
         let path = self.label.as_str();
         if self.input_ptr.is_none() && !input.is_empty() {
@@ -1497,7 +1485,7 @@ fn bench(args: &[String], hosts: &[String]) -> Result<(), String> {
         .collect::<Result<Vec<_>, _>>()?;
     for (candidate, spec) in candidates.iter_mut().zip(&paths) {
         candidate.uniforms = spec.uniforms.clone();
-        candidate.fresh_per_render = candidate.timed;
+        candidate.rerender_empty = candidate.timed;
         for (name, value) in &spec.uniforms {
             apply_uniform(
                 &candidate.instance,
@@ -1593,12 +1581,12 @@ fn bench(args: &[String], hosts: &[String]) -> Result<(), String> {
     println!("  Architecture: {}", node_arch_name());
     println!("  CPU: {}", cpu_description().display_text());
     println!("  Runtime: {}", runtime_description());
-    if candidates.iter().any(|candidate| !candidate.fresh_per_render) {
+    if candidates.iter().any(|candidate| !candidate.rerender_empty) {
         println!("Boundary: input/output copies and render on one reused instance");
     }
-    if candidates.iter().any(|candidate| candidate.fresh_per_render) {
+    if candidates.iter().any(|candidate| candidate.rerender_empty) {
         println!(
-            "Boundary: instantiation, uniforms, input/output copies and render on a fresh instance per render (Time and Events)"
+            "Boundary: uniforms, output copy and render(0) of the initialized state on one reused instance (Time and Events)"
         );
     }
     for (candidate, mean) in candidates.iter().zip(means) {
