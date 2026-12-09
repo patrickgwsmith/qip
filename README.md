@@ -57,7 +57,7 @@ npx @qip.dev/qipx qip.dev comply \
 Then open the same component in the interactive qipdb debugger:
 
 ```sh
-npx @qip.dev/qipx qip.dev tui \
+npx qiptui qip.dev \
   -F component=@text/rgb-to-hex.wasm \
   -F 'input=rgb(101, 79, 240)' \
   tui/qipdb.wasm
@@ -91,7 +91,7 @@ loops, and live counters.
 Start with the small `rgb-to-hex` component:
 
 ```sh
-npx @qip.dev/qipx qip.dev tui \
+npx qiptui qip.dev \
   -F component=@text/rgb-to-hex.wasm \
   -F 'input=rgb(101, 79, 240)' \
   tui/qipdb.wasm
@@ -100,7 +100,7 @@ npx @qip.dev/qipx qip.dev tui \
 Inspect a larger Commonmark Markdown component with tables and indirect calls:
 
 ```sh
-npx @qip.dev/qipx qip.dev tui \
+npx qiptui qip.dev \
   -F component=@text/markdown/commonmark.0.31.2.wasm \
   -F 'input=# Hello from qipdb' \
   tui/qipdb.wasm
@@ -109,7 +109,7 @@ npx @qip.dev/qipx qip.dev tui \
 Debug a PNG decodee with SIMD acceleration passing a image file as input:
 
 ```sh
-npx @qip.dev/qipx qip.dev tui \
+npx qiptui qip.dev \
   -F component=@image/png/png-to-bmp-b8g8r8a8-srgb-simd.wasm \
   -F input=@qip-logo.png \
   tui/qipdb.wasm
