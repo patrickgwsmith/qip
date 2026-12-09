@@ -150,8 +150,6 @@ printf '# Hello\n' \
 `qipdo` uses local components when available. Otherwise, it downloads them over HTTPS and saves them at the same local file path for later runs. There's no special protocol or discovery mechanism: it’s just a GET.
 
 ```bash
-npm install --global qipdo
-
 # Convert purple from rgb to hex
 echo "rgb(101, 79, 240)" | npx qipdo qip.dev text/rgb-to-hex.wasm
 # #654ff0
