@@ -54,7 +54,9 @@ profile.
 policy decision. Use the Wasm checker components below. They accept Wasm bytes
 as input, pass the bytes through on success, and reject them when their rule
 fails. Use `wasm-counts.wasm` when you need factual CSV metrics rather than a
-pass/fail check.
+pass/fail check. `make score` runs it over every component and prints one
+`module,metric,value` CSV, and `make wasm-safety-report` runs the strict
+profile and bounded-loop checks over every component.
 
 ## Run With A Memory Policy
 

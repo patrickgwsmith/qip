@@ -2106,14 +2106,19 @@ site/favicon.ico: qip-logo.svg
 install:
 	go install github.com/royalicing/qip@latest
 
-score: qip
-	@echo "make score is deprecated; use wasm-safety-report for strict policy checks or wasm-counts.wasm for factual metrics."
+# Static counts for every component as long-form CSV (module,metric,value).
+# The pass/fail checks `qip score` used to mix in are in wasm-safety-report.
+score: application/wasm/wasm-counts.wasm
 	@files="$$(find $(COMPONENT_DIRS) -type f -name '*.wasm' | LC_ALL=C sort)"; \
 	if [ -z "$$files" ]; then \
-		echo "No component .wasm files found"; \
+		echo "No component .wasm files found" >&2; \
 		exit 1; \
 	fi; \
-	$(QIP_BIN) score $$files
+	echo "module,metric,value"; \
+	for f in $$files; do \
+		out="$$($(QIP_DO_NODE) -i "$$f" -- application/wasm/wasm-counts.wasm)" || { echo "wasm-counts failed on $$f" >&2; exit 1; }; \
+		printf '%s\n' "$$out" | tail -n +2 | sed "s|^|$$f,|"; \
+	done
 
 strict-profile-report: components
 	@for dir in $(COMPONENT_DIRS); do node tools/report-strict-profile.mjs "$$dir" || exit; done
@@ -2121,7 +2126,7 @@ strict-profile-report: components
 benchmark-site-warc-recipes: qip
 	node tools/benchmark-site-warc-recipes.mjs
 
-wasm-safety-report: qip components
+wasm-safety-report: components
 	@pass=0; \
 	fail=0; \
 	files="$$(find $(COMPONENT_DIRS) -type f -name '*.wasm' | LC_ALL=C sort)"; \
@@ -2130,7 +2135,7 @@ wasm-safety-report: qip components
 		exit 1; \
 	fi; \
 	for f in $$files; do \
-		if $(QIP_BIN) run -i "$$f" -- application/wasm/wasm-strict-profile.wasm application/wasm/wasm-bounded-loops.wasm >/dev/null 2>&1; then \
+		if $(QIP_DO_NODE) -i "$$f" -- application/wasm/wasm-strict-profile.wasm application/wasm/wasm-bounded-loops.wasm >/dev/null 2>&1; then \
 			printf "PASS %s\n" "$$f"; \
 			pass=$$((pass + 1)); \
 		else \
