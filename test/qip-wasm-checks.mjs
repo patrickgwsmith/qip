@@ -151,11 +151,11 @@ test("wasm-counts emits stable long-form integer CSV", async (t) => {
   assert.equal(result.code, 0, result.stderr.toString("utf8"));
 
   const rows = parseCountRows(result.stdout);
-  assert.equal(rows.get("exports"), 5);
-  assert.equal(rows.get("functions_exported"), 4);
+  assert.equal(rows.get("exports"), 6);
+  assert.equal(rows.get("functions_exported"), 5);
   assert.equal(rows.get("memories_exported"), 1);
-  assert.equal(rows.get("functions_defined"), 4);
-  assert.equal(rows.get("function_instructions"), 73);
+  assert.equal(rows.get("functions_defined"), 5);
+  assert.equal(rows.get("function_instructions"), 235);
   assert.equal(rows.get("loops"), 1);
   assert.equal(rows.get("simd_instructions"), 0);
   assert.equal(rows.get("memory_loads"), 1);

@@ -1,6 +1,8 @@
 (module
   (import "qip" "must_render_exactly"
     (func $must_render_exactly (param i64 i32 i32 i32 i32) (result i32)))
+  (import "qip" "must_reject"
+    (func $must_reject (param i64 i32 i32) (result i32)))
 
   (memory (export "memory") 1)
 
@@ -16,29 +18,38 @@
   (data (i32.const 288) "+00442079460958")
   (data (i32.const 320) "1-2-3")
   (data (i32.const 352) "+123")
-
-  (func $expect
-    (param $ordinal i64)
-    (param $input_ptr i32)
-    (param $input_size i32)
-    (param $expected_ptr i32)
-    (param $expected_size i32)
-    (drop
-      (call $must_render_exactly
-        (local.get $ordinal)
-        (local.get $input_ptr)
-        (local.get $input_size)
-        (local.get $expected_ptr)
-        (local.get $expected_size))))
+  (data (i32.const 384) "+123456789012345")
+  (data (i32.const 416) "+1 (212) 555-0100\0a")
+  (data (i32.const 448) "   ")
+  (data (i32.const 480) "123abc")
+  (data (i32.const 512) "++123")
+  (data (i32.const 544) "1+23")
+  (data (i32.const 576) "1234567890123456")
+  (data (i32.const 608) "(415 555-2671")
+  (data (i32.const 640) "415) 555-2671")
+  (data (i32.const 672) "123\0a456")
 
   (func (export "comply") (result i32)
-    (call $expect (i64.const 0) (i32.const 0) (i32.const 17) (i32.const 32) (i32.const 12))
-    (call $expect (i64.const 1) (i32.const 64) (i32.const 17) (i32.const 96) (i32.const 12))
-    (call $expect (i64.const 2) (i32.const 128) (i32.const 7) (i32.const 160) (i32.const 8))
-    (call $expect (i64.const 3) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
-    (call $expect (i64.const 4) (i32.const 192) (i32.const 3) (i32.const 0) (i32.const 0))
-    (call $expect (i64.const 5) (i32.const 224) (i32.const 1) (i32.const 0) (i32.const 0))
-    (call $expect (i64.const 6) (i32.const 256) (i32.const 17) (i32.const 288) (i32.const 15))
-    (call $expect (i64.const 7) (i32.const 320) (i32.const 5) (i32.const 352) (i32.const 4))
-    (i32.const 8))
+    ;; Valid numbers normalize to E.164-style form.
+    (drop (call $must_render_exactly (i64.const 0) (i32.const 0) (i32.const 17) (i32.const 32) (i32.const 12)))
+    (drop (call $must_render_exactly (i64.const 1) (i32.const 64) (i32.const 17) (i32.const 96) (i32.const 12)))
+    (drop (call $must_render_exactly (i64.const 2) (i32.const 128) (i32.const 7) (i32.const 160) (i32.const 8)))
+    (drop (call $must_render_exactly (i64.const 3) (i32.const 256) (i32.const 17) (i32.const 288) (i32.const 15)))
+    (drop (call $must_render_exactly (i64.const 4) (i32.const 320) (i32.const 5) (i32.const 352) (i32.const 4)))
+    (drop (call $must_render_exactly (i64.const 5) (i32.const 384) (i32.const 16) (i32.const 384) (i32.const 16)))
+    (drop (call $must_render_exactly (i64.const 6) (i32.const 416) (i32.const 18) (i32.const 96) (i32.const 12)))
+
+    ;; Invalid inputs must be rejected.
+    (drop (call $must_reject (i64.const 7) (i32.const 0) (i32.const 0)))
+    (drop (call $must_reject (i64.const 8) (i32.const 192) (i32.const 3)))
+    (drop (call $must_reject (i64.const 9) (i32.const 224) (i32.const 1)))
+    (drop (call $must_reject (i64.const 10) (i32.const 448) (i32.const 3)))
+    (drop (call $must_reject (i64.const 11) (i32.const 480) (i32.const 6)))
+    (drop (call $must_reject (i64.const 12) (i32.const 512) (i32.const 5)))
+    (drop (call $must_reject (i64.const 13) (i32.const 544) (i32.const 4)))
+    (drop (call $must_reject (i64.const 14) (i32.const 576) (i32.const 16)))
+    (drop (call $must_reject (i64.const 15) (i32.const 608) (i32.const 13)))
+    (drop (call $must_reject (i64.const 16) (i32.const 640) (i32.const 13)))
+    (drop (call $must_reject (i64.const 17) (i32.const 672) (i32.const 7)))
+    (i32.const 18))
 )

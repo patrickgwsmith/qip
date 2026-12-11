@@ -66,7 +66,7 @@ repeated with `--seed 4217`.
 ## Examples In This Repo
 
 ```bash
-# Expects that text/e164.wasm produces normalized phone numbers, and preserves empty input.
+# Expects that text/e164.wasm produces normalized phone numbers and rejects invalid input.
 npx qipok text/e164.wasm --suite compliance/e164.comply.wasm
 
 # Expects rejection for invalid UTF-8 and accepts whitespace or empty strings unchanged.

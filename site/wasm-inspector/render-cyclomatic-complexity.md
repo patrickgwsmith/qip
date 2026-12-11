@@ -16,7 +16,7 @@ cat complexity.txt
 ```
 
 ```text
-4
+21
 ```
 
 The caller decides what value is acceptable. For example, a policy that

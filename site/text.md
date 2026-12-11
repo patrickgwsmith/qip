@@ -92,7 +92,7 @@ Related tools: [CSS minifier](/css-minifier) and [CSS expression calculator](/cs
 - [`trim.wasm`](/text/trim.wasm) removes whitespace from the start and end of UTF-8 text.
 - [`base64-decode.wasm`](/text/base64-decode.wasm) decodes canonical RFC 4648 Base64 text as bytes.
 - [`shortcode-to-emoji.wasm`](/text/shortcode-to-emoji.wasm) replaces supported emoji shortcodes in text. [`shortcode-to-emoji-odin.wasm`](/text/shortcode-to-emoji-odin.wasm) is the Odin implementation.
-- [`e164.wasm`](/text/e164.wasm) removes phone-number punctuation and emits an E.164-style number.
+- [`e164.wasm`](/text/e164.wasm) removes phone-number punctuation, emits an E.164-style number, and rejects invalid input.
 - [`hex-to-rgb.wasm`](/text/hex-to-rgb.wasm) converts a hexadecimal color to RGB text.
 - [`rgb-to-hex.wasm`](/text/rgb-to-hex.wasm) converts RGB text to a hexadecimal color.
 - [`youtube-id-extractor.wasm`](/text/youtube-id-extractor.wasm) extracts YouTube video IDs from text.

@@ -38,7 +38,7 @@ For the bridge ABI and authoring rules, see [Compliance oracles](/docs/comply).
 | Oracle | Checks | Download | Source |
 | --- | --- | --- | --- |
 | Luhn | Normalized Luhn-valid values pass; invalid values reject. | [wasm](/oracles/luhn.comply.wasm) | [wat](/oracles/luhn.comply.wat) |
-| E.164 phone numbers | Phone numbers normalize to E.164 form. | [wasm](/oracles/e164.comply.wasm) | [wat](/oracles/e164.comply.wat) |
+| E.164 phone numbers | Phone numbers normalize to E.164 form and invalid inputs are rejected. | [wasm](/oracles/e164.comply.wasm) | [wat](/oracles/e164.comply.wat) |
 | RGB to hexadecimal color | Decimal RGB and `rgb(...)` forms render as lowercase hexadecimal colors; malformed and out-of-range forms render empty. | [wasm](/oracles/rgb-to-hex.comply.wasm) | [zig](/oracles/rgb-to-hex.comply.zig) |
 | ISO 4217 alpha to numeric | Currency alphabetic codes map to numeric codes. | [wasm](/oracles/iso-4217-alpha-to-numeric.comply.wasm) | [zig](/oracles/iso-4217-alpha-to-numeric.comply.zig) |
 | en-US currency | Locale-specific currency formatting. | [wasm](/oracles/currency-format-en-us.comply.wasm) | [zig](/oracles/currency-format-en-us.comply.zig) |
