@@ -2,6 +2,380 @@
 
 A QIP component is a self-contained **Core WebAssembly** module with zero host imports and a strict byte contract. Your host application writes bounded input bytes (plus optional numeric uniforms, or explicit time and input events for interactive views) into linear memory, calls a synchronous export such as `render(input_size)`, and reads back the output bytes and MIME type.
 
+<style>
+.qip-boundary-figure {
+    margin: 1.25rlh 0;
+    --diagram-surface: color-mix(in srgb, var(--text) 4%, var(--bg));
+    --diagram-accent-bg: color-mix(in srgb, var(--link) 10%, var(--bg));
+    --diagram-block: color-mix(in srgb, var(--link) 30%, #d94b4b);
+    --diagram-wall: #b3261e;
+}
+
+.qip-boundary-figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0 auto;
+    font-family: ui-monospace, monospace;
+}
+
+.qip-boundary-figure .qip-diagram-tall {
+    display: none;
+}
+
+@media (max-width: 40em) {
+    .qip-boundary-figure .qip-diagram-wide {
+        display: none;
+    }
+
+    .qip-boundary-figure .qip-diagram-tall {
+        display: block;
+        max-width: 420px;
+    }
+}
+
+.qip-boundary-figure .d-host-box {
+    fill: var(--diagram-surface);
+    stroke: var(--line);
+    stroke-width: 1.5;
+}
+
+.qip-boundary-figure .d-sys-box {
+    fill: var(--diagram-surface);
+    stroke: var(--line);
+    stroke-width: 1.25;
+    stroke-dasharray: 4 3;
+}
+
+.qip-boundary-figure .d-wasm-box {
+    fill: var(--diagram-surface);
+    stroke: var(--link);
+    stroke-width: 2;
+}
+
+.qip-boundary-figure .d-mem-box {
+    fill: var(--bg);
+    stroke: var(--line);
+    stroke-width: 1.25;
+    stroke-dasharray: 4 3;
+}
+
+.qip-boundary-figure .d-buf-box {
+    fill: var(--diagram-surface);
+    stroke: var(--line);
+    stroke-width: 1.25;
+}
+
+.qip-boundary-figure .d-render-box {
+    fill: var(--diagram-accent-bg);
+    stroke: var(--link);
+    stroke-width: 1.5;
+}
+
+.qip-boundary-figure .d-io-box {
+    fill: var(--diagram-surface);
+    stroke: var(--link);
+    stroke-width: 1.5;
+}
+
+.qip-boundary-figure .d-opt-box {
+    fill: var(--bg);
+    stroke: var(--line);
+    stroke-width: 1.25;
+    stroke-dasharray: 4 3;
+}
+
+.qip-boundary-figure .d-wall-band {
+    fill: var(--diagram-wall);
+}
+
+.qip-boundary-figure .d-wall-x {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.qip-boundary-figure .d-wall-text {
+    fill: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+.qip-boundary-figure .d-flow {
+    fill: none;
+    stroke: var(--link);
+    stroke-width: 2;
+}
+
+.qip-boundary-figure .d-flow-opt {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+}
+
+.qip-boundary-figure .d-title {
+    fill: var(--text);
+    font-size: 13.5px;
+    font-weight: 700;
+}
+
+.qip-boundary-figure .d-label {
+    fill: var(--text);
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+.qip-boundary-figure .d-accent {
+    fill: var(--link);
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.qip-boundary-figure .d-muted {
+    fill: var(--muted);
+    font-size: 11.5px;
+}
+
+.qip-boundary-figure .d-small {
+    fill: var(--muted);
+    font-size: 10.5px;
+}
+
+.qip-boundary-figure .d-step {
+    fill: var(--link);
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.qip-boundary-figure .d-badge {
+    fill: var(--link);
+}
+
+.qip-boundary-figure .d-badge-num {
+    fill: var(--bg);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.qip-boundary-figure .d-footer {
+    fill: var(--muted);
+    font-size: 11.5px;
+}
+</style>
+
+<figure class="qip-boundary-figure" id="component-boundary">
+<svg class="qip-diagram-wide" viewBox="0 0 840 445" role="img" aria-labelledby="qip-boundary-title qip-boundary-desc">
+<title id="qip-boundary-title">How a QIP component boundary works</title>
+<desc id="qip-boundary-desc">System capabilities (files, network, clock, environment variables, secrets, and syscalls) are available to the host (browser, server, CLI, CI, or native app). The host runs component.wasm across a zero-import barrier. The host provides the input bytes and writes them into linear memory, optionally sets numeric uniforms, calls render(input_size), and reads the returned output slice or receives a recoverable rejection. The input and output MIME types, such as text/markdown and text/html, are constants declared by the component, not supplied by the host. Execution is deterministic with bounded memory and zero runtime dependencies.</desc>
+<defs>
+<marker id="qip-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
+</marker>
+<marker id="qip-arrow-muted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M0,1 L7,4 L0,7 Z" fill="var(--muted)" />
+</marker>
+</defs>
+<rect class="d-sys-box" x="200" y="4" width="440" height="40" rx="6" />
+<text class="d-label" x="420" y="19" text-anchor="middle">host can access</text>
+<text class="d-muted" x="420" y="35" text-anchor="middle">files, network, clock, env, secrets, syscalls</text>
+<rect class="d-host-box" x="12" y="50" width="816" height="46" rx="8" />
+<text class="d-label" x="420" y="69" text-anchor="middle">HOST</text>
+<text class="d-muted" x="420" y="87" text-anchor="middle">browser/server/native/CLI/CI</text>
+<rect class="d-wall-band" x="200" y="108" width="440" height="24" rx="6" />
+<path class="d-wall-x" d="M244,116 L252,124 M252,116 L244,124 M588,116 L596,124 M596,116 L588,124" />
+<text class="d-wall-text" x="420" y="124" text-anchor="middle">zero imports with zero host access</text>
+<rect class="d-io-box" x="12" y="189" width="144" height="76" rx="7" />
+<text class="d-label" x="84" y="231" text-anchor="middle">input bytes</text>
+<line class="d-flow" x1="84" y1="96" x2="84" y2="187" marker-end="url(#qip-arrow-accent)" />
+<text class="d-small" x="92" y="146">host writes</text>
+<rect class="d-opt-box" x="12" y="277" width="144" height="52" rx="7" />
+<text class="d-label" x="84" y="299" text-anchor="middle">uniforms</text>
+<text class="d-small" x="84" y="317" text-anchor="middle">optional settings</text>
+<rect class="d-wasm-box" x="200" y="144" width="440" height="261" rx="10" />
+<text class="d-title" x="216" y="166">component.wasm</text>
+<text class="d-small" x="624" y="166" text-anchor="end">isolated sandbox</text>
+<rect class="d-mem-box" x="216" y="178" width="408" height="86" rx="7" />
+<text class="d-small" x="228" y="195">linear memory</text>
+<text class="d-small" x="612" y="195" text-anchor="end">fixed byte cap</text>
+<rect class="d-buf-box" x="228" y="204" width="166" height="46" rx="5" />
+<text class="d-label" x="311" y="224" text-anchor="middle">input buffer</text>
+<text class="d-small" x="311" y="241" text-anchor="middle">input_ptr · cap</text>
+<rect class="d-buf-box" x="446" y="204" width="166" height="46" rx="5" />
+<text class="d-label" x="529" y="224" text-anchor="middle">output buffer</text>
+<text class="d-small" x="529" y="241" text-anchor="middle">ptr, size · cap</text>
+<rect class="d-render-box" x="266" y="277" width="308" height="52" rx="7" />
+<text class="d-label" x="420" y="299" text-anchor="middle">render(input_size)</text>
+<circle class="d-badge" cx="334" cy="295" r="7.5" /><text class="d-badge-num" x="334" y="298.5" text-anchor="middle">2</text>
+<text class="d-small" x="420" y="317" text-anchor="middle">pure code · loops · SIMD · scratch</text>
+<rect class="d-buf-box" x="216" y="337" width="408" height="56" rx="5" />
+<text class="d-small" x="228" y="353">constants</text>
+<text class="d-small" x="612" y="353" text-anchor="end">declared by the component</text>
+<text class="d-accent" x="228" y="370">input MIME type</text>
+<text class="d-accent" x="612" y="370" text-anchor="end">output MIME type</text>
+<text class="d-small" x="228" y="385">e.g. text/markdown</text>
+<text class="d-small" x="612" y="385" text-anchor="end">e.g. text/html</text>
+<line class="d-flow" x1="326" y1="250" x2="326" y2="275" marker-end="url(#qip-arrow-accent)" />
+<line class="d-flow" x1="514" y1="277" x2="514" y2="252" marker-end="url(#qip-arrow-accent)" />
+<line class="d-flow" x1="156" y1="227" x2="226" y2="227" marker-end="url(#qip-arrow-accent)" />
+<text class="d-step" x="178" y="219" text-anchor="middle">write</text>
+<circle class="d-badge" cx="178" cy="200" r="7.5" /><text class="d-badge-num" x="178" y="203.5" text-anchor="middle">1</text>
+<line class="d-flow-opt" x1="156" y1="303" x2="264" y2="303" marker-end="url(#qip-arrow-muted)" />
+<text class="d-small" x="178" y="295" text-anchor="middle">set</text>
+<line class="d-flow" x1="612" y1="227" x2="682" y2="227" marker-end="url(#qip-arrow-accent)" />
+<text class="d-step" x="662" y="219" text-anchor="middle">read</text>
+<circle class="d-badge" cx="662" cy="200" r="7.5" /><text class="d-badge-num" x="662" y="203.5" text-anchor="middle">4</text>
+<line class="d-flow-opt" x1="574" y1="303" x2="682" y2="303" marker-end="url(#qip-arrow-muted)" />
+<text class="d-small" x="662" y="295" text-anchor="middle">reject</text>
+<circle class="d-badge" cx="662" cy="276" r="7.5" /><text class="d-badge-num" x="662" y="279.5" text-anchor="middle">3</text>
+<rect class="d-io-box" x="684" y="189" width="144" height="76" rx="7" />
+<text class="d-label" x="756" y="231" text-anchor="middle">output bytes</text>
+<line class="d-flow" x1="756" y1="189" x2="756" y2="98" marker-end="url(#qip-arrow-accent)" />
+<text class="d-small" x="748" y="146" text-anchor="end">host reads</text>
+<rect class="d-opt-box" x="684" y="277" width="144" height="52" rx="7" />
+<text class="d-label" x="756" y="299" text-anchor="middle">or rejection</text>
+<text class="d-small" x="756" y="317" text-anchor="middle">invalid input</text>
+<text class="d-footer" x="420" y="431" text-anchor="middle">deterministic (same input → same output) · bounded memory · zero dependencies</text>
+</svg>
+<svg class="qip-diagram-tall" viewBox="-24 0 384 642" role="img" aria-labelledby="qip-boundary-title-m qip-boundary-desc-m">
+<title id="qip-boundary-title-m">How a QIP component boundary works</title>
+<desc id="qip-boundary-desc-m">System capabilities (files, network, clock, environment variables, secrets, and syscalls) are available to the host (browser, server, CLI, CI, or native app). The host runs component.wasm across a zero-import barrier. The host provides the input bytes and writes them into linear memory, optionally sets numeric uniforms, calls render(input_size), and reads the returned output slice or receives a recoverable rejection. The input and output MIME types, such as text/markdown and text/html, are constants declared by the component, not supplied by the host. Execution is deterministic with bounded memory and zero runtime dependencies.</desc>
+<defs>
+<marker id="qip-m-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
+</marker>
+<marker id="qip-m-arrow-muted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M0,1 L7,4 L0,7 Z" fill="var(--muted)" />
+</marker>
+</defs>
+<rect class="d-sys-box" x="0" y="4" width="336" height="40" rx="6" />
+<text class="d-label" x="168" y="19" text-anchor="middle">host can access</text>
+<text class="d-small" x="168" y="35" text-anchor="middle">files, network, clock, env, secrets, syscalls</text>
+<rect class="d-host-box" x="-18" y="50" width="372" height="44" rx="8" />
+<text class="d-label" x="168" y="68" text-anchor="middle">HOST</text>
+<text class="d-small" x="168" y="85" text-anchor="middle">browser/server/native/CLI/CI</text>
+<rect class="d-wall-band" x="50" y="100" width="300" height="24" rx="6" />
+<path class="d-wall-x" d="M58,108 L66,116 M66,108 L58,116 M334,108 L342,116 M342,108 L334,116" />
+<text class="d-wall-text" x="200" y="116" text-anchor="middle">zero imports with zero host access</text>
+<line class="d-flow" x1="28" y1="94" x2="28" y2="150" marker-end="url(#qip-m-arrow-accent)" />
+<text class="d-small" x="36" y="142">host writes</text>
+<path class="d-flow" d="M6,565 L-6,565 L-6,96" marker-end="url(#qip-m-arrow-accent)" />
+<text class="d-small" transform="translate(-12,330) rotate(-90)" text-anchor="middle">host reads</text>
+<g transform="translate(0,14)">
+<rect class="d-io-box" x="6" y="138" width="204" height="62" rx="7" />
+<text class="d-label" x="108" y="173" text-anchor="middle">input bytes</text>
+<rect class="d-opt-box" x="220" y="138" width="134" height="62" rx="7" />
+<text class="d-label" x="287" y="164" text-anchor="middle">uniforms</text>
+<text class="d-small" x="287" y="182" text-anchor="middle">optional settings</text>
+<rect class="d-wasm-box" x="6" y="226" width="348" height="268" rx="10" />
+<text class="d-title" x="188" y="246" text-anchor="middle">component.wasm</text>
+<text class="d-accent" x="188" y="263" text-anchor="middle">constant MIME types</text>
+<text class="d-small" x="188" y="278" text-anchor="middle">set by the component</text>
+<rect class="d-mem-box" x="18" y="290" width="166" height="192" rx="7" />
+<rect class="d-buf-box" x="28" y="302" width="146" height="54" rx="5" />
+<text class="d-label" x="101" y="325" text-anchor="middle">input buffer</text>
+<text class="d-small" x="101" y="342" text-anchor="middle">input_ptr · cap</text>
+<text class="d-small" x="101" y="382" text-anchor="middle">linear memory</text>
+<text class="d-small" x="101" y="398" text-anchor="middle">fixed byte cap</text>
+<rect class="d-buf-box" x="28" y="416" width="146" height="54" rx="5" />
+<text class="d-label" x="101" y="439" text-anchor="middle">output buffer</text>
+<text class="d-small" x="101" y="456" text-anchor="middle">ptr, size · cap</text>
+<rect class="d-render-box" x="208" y="320" width="134" height="134" rx="7" />
+<text class="d-label" x="275" y="368" text-anchor="middle">render()</text>
+<circle class="d-badge" cx="275" cy="343" r="7.5" /><text class="d-badge-num" x="275" y="346.5" text-anchor="middle">2</text>
+<text class="d-small" x="275" y="388" text-anchor="middle">pure code</text>
+<text class="d-small" x="275" y="404" text-anchor="middle">loops · SIMD</text>
+<text class="d-small" x="275" y="420" text-anchor="middle">scratch</text>
+<line class="d-flow" x1="101" y1="200" x2="101" y2="300" marker-end="url(#qip-m-arrow-accent)" />
+<circle class="d-badge" cx="117" cy="213" r="7.5" /><text class="d-badge-num" x="117" y="216.5" text-anchor="middle">1</text>
+<text class="d-step" x="129" y="217">write</text>
+<line class="d-flow-opt" x1="275" y1="200" x2="275" y2="318" marker-end="url(#qip-m-arrow-muted)" />
+<text class="d-small" x="283" y="217">set</text>
+<line class="d-flow" x1="174" y1="338" x2="206" y2="338" marker-end="url(#qip-m-arrow-accent)" />
+<line class="d-flow" x1="208" y1="436" x2="176" y2="436" marker-end="url(#qip-m-arrow-accent)" />
+<line class="d-flow" x1="101" y1="470" x2="101" y2="518" marker-end="url(#qip-m-arrow-accent)" />
+<circle class="d-badge" cx="117" cy="506" r="7.5" /><text class="d-badge-num" x="117" y="509.5" text-anchor="middle">4</text>
+<text class="d-step" x="129" y="510">read</text>
+<line class="d-flow-opt" x1="275" y1="454" x2="275" y2="518" marker-end="url(#qip-m-arrow-muted)" />
+<circle class="d-badge" cx="291" cy="506" r="7.5" /><text class="d-badge-num" x="291" y="509.5" text-anchor="middle">3</text>
+<text class="d-small" x="303" y="510">reject</text>
+<rect class="d-io-box" x="6" y="520" width="204" height="62" rx="7" />
+<text class="d-label" x="108" y="555" text-anchor="middle">output bytes</text>
+<rect class="d-opt-box" x="220" y="520" width="134" height="62" rx="7" />
+<text class="d-label" x="287" y="546" text-anchor="middle">or rejection</text>
+<text class="d-small" x="287" y="564" text-anchor="middle">invalid input</text>
+<text class="d-footer" x="180" y="604" text-anchor="middle">deterministic (same input → same output)</text>
+<text class="d-footer" x="180" y="620" text-anchor="middle">bounded memory · zero dependencies</text>
+</g>
+</svg>
+</figure>
+
+## A complete component in WebAssembly text
+
+Here is a whole QIP component, written by hand in the WebAssembly text format. It uppercases ASCII `text/plain` and rejects any other byte. The numbered comments match the steps in the diagram.
+
+```wat
+(module
+  ;; Fixed linear memory: one 64 KiB page that never grows
+  (memory (export "memory") 1 1)
+
+  ;; Constants declared by the component: input and output MIME types
+  (data (i32.const 0) "text/plain")
+  (func (export "input_content_type_ptr") (result i32) (i32.const 0))
+  (func (export "input_content_type_size") (result i32) (i32.const 10))
+  (func (export "output_content_type_ptr") (result i32) (i32.const 0))
+  (func (export "output_content_type_size") (result i32) (i32.const 10))
+
+  ;; ① write: the host writes input bytes here (input_ptr · cap)
+  (func (export "input_ptr") (result i32) (i32.const 1024))
+  (func (export "input_utf8_cap") (result i32) (i32.const 16384))
+
+  ;; ④ read: the output buffer lives here (ptr, size · cap)
+  (func (export "output_utf8_cap") (result i32) (i32.const 16384))
+
+  ;; ③ reject: no failure detail, just the rejection bit
+  (func (export "failure_modes_per_input_offset") (result i32) (i32.const 0))
+
+  ;; ② render(input_size): uppercase ASCII, reject anything else
+  (func (export "render") (param $size i32) (result i64)
+    (local $i i32)
+    (local $byte i32)
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $i) (local.get $size)))
+        (local.set $byte (i32.load8_u offset=1024 (local.get $i)))
+        ;; ③ reject: set the top bit when a byte isn't ASCII
+        (if (i32.ge_u (local.get $byte) (i32.const 0x80))
+          (then (return (i64.const 0x8000000000000000))))
+        ;; a–z becomes A–Z
+        (if (i32.lt_u (i32.sub (local.get $byte) (i32.const 0x61)) (i32.const 26))
+          (then (local.set $byte (i32.sub (local.get $byte) (i32.const 0x20)))))
+        (i32.store8 offset=17408 (local.get $i) (local.get $byte))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next)))
+    ;; ④ read: return output pointer (high 32 bits) and size (low 32 bits)
+    (i64.or
+      (i64.shl (i64.const 17408) (i64.const 32))
+      (i64.extend_i32_u (local.get $size))))
+)
+```
+
+That is all a component is: exported memory, a few constant getters, and `render`. It has no imports, so it cannot reach anything but the bytes the host writes into it. It compiles to a 406-byte `.wasm`, and any host runs it:
+
+```sh
+wat2wasm upper-ascii.wat -o upper-ascii.wasm
+printf 'hello, qip' | npx qipdo upper-ascii.wasm
+# HELLO, QIP
+printf 'héllo' | npx qipdo upper-ascii.wasm
+# qipdo: step 1 upper-ascii.wasm rejected input
+```
+
+The `é` isn't ASCII, so `render` sets the rejection bit and `qipdo` exits with status 1 without writing any output.
+
+The [Content Component Contract](/docs/content-component) defines each export and the result bits. [Writing QIP Components In Zig](/docs/zig-components) and [Building C Libraries As QIP Components](/docs/c-wasm-toolchains) produce the same exports from higher-level languages.
+
 QIP is designed to embed inside an existing application, not replace it. Your app keeps files, databases, network requests, auth, concurrency, and platform UI. QIP isolates the bounded transforms, validators, encoders, renderers, and self-contained interactive views so they run identically in browsers, servers, native apps, CLI tools, and CI—and keep working for years with zero runtime dependencies.
 
 ## Purpose and philosophy
