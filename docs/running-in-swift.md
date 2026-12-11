@@ -61,26 +61,23 @@ markdown-example/
 
 ## Render Markdown
 
-Create `Sources/MarkdownExample/main.swift` for a trusted GFM component that you built, tested, or admitted through a controlled artifact process. This example assumes its exports and behavior follow the QIP Content contract. The file must be named `main.swift`, because Swift only allows top-level code there. `markdownToHTML` returns a `String` on success and throws on failure; the caller uses `try`.
+Create `Sources/MarkdownExample/main.swift` for a trusted GFM component that you built, tested, or admitted through a controlled artifact process. This example assumes its exports and behavior follow the QIP Content contract. The file must be named `main.swift`, because Swift only allows top-level code there. `markdownToHTML` returns a `String` on success and throws when the Markdown is too large or the component rejects it; the caller uses `try`. A missing export or a result of the wrong type means the wrong `.wasm` was bundled, which is a developer error rather than bad input, so the example stops with `fatalError` instead of throwing.
 
 ```swift
 import Foundation
 import WasmKit
 
 enum MarkdownRendererError: Error {
-    case missingResource
-    case missingExport(String)
-    case invalidResult(String)
     case rejectedInput
     case inputTooLarge(actual: Int, capacity: Int)
 }
 
 func markdownToHTML(_ markdown: String, instance: Instance) throws -> String {
     guard let memory = instance.exports[memory: "memory"] else {
-        throw MarkdownRendererError.missingExport("memory")
+        fatalError("component does not export memory")
     }
     guard let render = instance.exports[function: "render"] else {
-        throw MarkdownRendererError.missingExport("render")
+        fatalError("component does not export render")
     }
     let source = Array(markdown.utf8)
     let capacity = try callI32(instance, "input_utf8_cap")
@@ -101,7 +98,7 @@ func markdownToHTML(_ markdown: String, instance: Instance) throws -> String {
 
     let results = try render([.i32(UInt32(source.count))])
     guard results.count == 1, case .i64(let packed) = results[0] else {
-        throw MarkdownRendererError.invalidResult("render")
+        fatalError("render must return one i64")
     }
     guard packed >> 63 == 0 else {
         throw MarkdownRendererError.rejectedInput
@@ -119,11 +116,11 @@ func markdownToHTML(_ markdown: String, instance: Instance) throws -> String {
 
 func callI32(_ instance: Instance, _ name: String) throws -> Int {
     guard let function = instance.exports[function: name] else {
-        throw MarkdownRendererError.missingExport(name)
+        fatalError("component does not export \(name)")
     }
     let results = try function([])
     guard results.count == 1, case .i32(let result) = results[0] else {
-        throw MarkdownRendererError.invalidResult(name)
+        fatalError("\(name) must return one i32")
     }
     return Int(result)
 }
@@ -132,7 +129,7 @@ guard let wasmURL = Bundle.module.url(
     forResource: "gfm-commonmark.0.31.2",
     withExtension: "wasm"
 ) else {
-    throw MarkdownRendererError.missingResource
+    fatalError("gfm-commonmark.0.31.2.wasm is missing from the bundle")
 }
 
 let bytes = Array(try Data(contentsOf: wasmURL))
@@ -222,10 +219,10 @@ returns the 32-byte SHA-256 digest of the input:
 ```swift
 func renderBytes(_ input: [UInt8], instance: Instance) throws -> [UInt8] {
     guard let memory = instance.exports[memory: "memory"] else {
-        throw MarkdownRendererError.missingExport("memory")
+        fatalError("component does not export memory")
     }
     guard let render = instance.exports[function: "render"] else {
-        throw MarkdownRendererError.missingExport("render")
+        fatalError("component does not export render")
     }
     let capacity = try callI32(instance, "input_bytes_cap")
     guard input.count <= capacity else {
@@ -242,7 +239,7 @@ func renderBytes(_ input: [UInt8], instance: Instance) throws -> [UInt8] {
 
     let results = try render([.i32(UInt32(input.count))])
     guard results.count == 1, case .i64(let packed) = results[0] else {
-        throw MarkdownRendererError.invalidResult("render")
+        fatalError("render must return one i64")
     }
     guard packed >> 63 == 0 else {
         throw MarkdownRendererError.rejectedInput
@@ -266,7 +263,7 @@ copying the input and calling `render`:
 
 ```swift
 guard let setCurrency = instance.exports[function: "uniform_set_currency"] else {
-    throw MarkdownRendererError.missingExport("uniform_set_currency")
+    fatalError("component does not export uniform_set_currency")
 }
 // ... copy "1234567.895" to input_ptr() ...
 _ = try setCurrency([.i32(840)]) // US dollars
