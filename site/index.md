@@ -287,9 +287,9 @@ qip-edit source { display: none }
 <h1 style="text-align: center"><em>Quick Isolated Portable:</em> deterministic components you can sprinkle everywhere.</h1>
 
 <figure class="qip-boundary-figure" id="component-overview">
-<svg class="qip-diagram-wide" viewBox="0 0 840 250" role="img" aria-labelledby="qip-overview-title qip-overview-desc">
+<svg class="qip-diagram-wide" viewBox="0 0 840 280" role="img" aria-labelledby="qip-overview-title qip-overview-desc">
 <title id="qip-overview-title">A QIP component at a glance</title>
-<desc id="qip-overview-desc">The host (browser, server, CLI, CI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. The host provides the input bytes, render() runs deterministically in fixed memory, and the output bytes are returned to the host. The component declares its input and output MIME types.</desc>
+<desc id="qip-overview-desc">The host (browser, server, CLI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. Inside the component box are two square boxes, input bytes and output bytes: the host writes the input bytes, calls render(), and reads the output bytes. The component has bounded memory and is fully deterministic.</desc>
 <defs>
 <marker id="qip-overview-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
 <path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
@@ -301,22 +301,26 @@ qip-edit source { display: none }
 <text class="d-muted d-on-white" x="420" y="73" text-anchor="middle">browser/server/native/cli in javascript/rust/swift/python/go</text>
 <rect class="d-wall-band" x="210" y="98" width="420" height="32" rx="6" />
 <text class="d-wall-text" x="420" y="120" text-anchor="middle">zero imports: no host access</text>
-<line class="d-flow" x1="78" y1="84" x2="78" y2="176" marker-end="url(#qip-overview-arrow)" />
-<text class="d-small" x="88" y="136">host writes</text>
-<text class="d-label" x="78" y="198" text-anchor="middle">input bytes</text>
-<line class="d-flow" x1="142" y1="193" x2="208" y2="193" marker-end="url(#qip-overview-arrow)" />
-<rect class="d-wasm-box" x="210" y="144" width="420" height="98" rx="10" />
-<text class="d-title d-on-white" x="420" y="170" text-anchor="middle">component.wasm</text>
-<text class="d-small d-on-white" x="420" y="196" text-anchor="middle">host calls render()</text>
-<text class="d-accent d-on-white" x="420" y="222" text-anchor="middle">bounded memory and fully deterministic</text>
-<line class="d-flow" x1="630" y1="193" x2="696" y2="193" marker-end="url(#qip-overview-arrow)" />
-<text class="d-label" x="762" y="198" text-anchor="middle">output bytes</text>
-<line class="d-flow" x1="762" y1="180" x2="762" y2="86" marker-end="url(#qip-overview-arrow)" />
-<text class="d-small" x="752" y="136" text-anchor="end">host reads</text>
+<rect class="d-wasm-box" x="12" y="144" width="816" height="128" rx="10" />
+<rect class="d-io-box" x="28" y="160" width="96" height="96" rx="7" />
+<text class="d-label" x="76" y="204" text-anchor="middle">input</text>
+<text class="d-label" x="76" y="224" text-anchor="middle">bytes</text>
+<line class="d-flow" x1="76" y1="84" x2="76" y2="158" marker-end="url(#qip-overview-arrow)" />
+<text class="d-small" x="86" y="120">host writes</text>
+<line class="d-flow" x1="124" y1="208" x2="322" y2="208" marker-end="url(#qip-overview-arrow)" />
+<text class="d-title d-on-white" x="420" y="182" text-anchor="middle">component.wasm</text>
+<text class="d-small d-on-white" x="420" y="213" text-anchor="middle">host calls render()</text>
+<text class="d-accent d-on-white" x="420" y="246" text-anchor="middle">fixed memory and fully deterministic</text>
+<line class="d-flow" x1="518" y1="208" x2="714" y2="208" marker-end="url(#qip-overview-arrow)" />
+<rect class="d-io-box" x="716" y="160" width="96" height="96" rx="7" />
+<text class="d-label" x="764" y="204" text-anchor="middle">output</text>
+<text class="d-label" x="764" y="224" text-anchor="middle">bytes</text>
+<line class="d-flow" x1="764" y1="160" x2="764" y2="86" marker-end="url(#qip-overview-arrow)" />
+<text class="d-small" x="754" y="120" text-anchor="end">host reads</text>
 </svg>
-<svg class="qip-diagram-tall" viewBox="0 0 328 468" role="img" aria-labelledby="qip-overview-title-m qip-overview-desc-m">
+<svg class="qip-diagram-tall" viewBox="0 0 328 474" role="img" aria-labelledby="qip-overview-title-m qip-overview-desc-m">
 <title id="qip-overview-title-m">A QIP component at a glance</title>
-<desc id="qip-overview-desc-m">The host (browser, server, CLI, CI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. The host provides the input bytes, render() runs deterministically in fixed memory, and the output bytes are returned to the host. The component declares its input and output MIME types.</desc>
+<desc id="qip-overview-desc-m">The host (browser, server, CLI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. Inside the component box are two square boxes, input bytes and output bytes: the host writes the input bytes, calls render(), and reads the output bytes. The component has bounded memory and is fully deterministic.</desc>
 <defs>
 <marker id="qip-overview-m-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
 <path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
@@ -324,42 +328,44 @@ qip-edit source { display: none }
 </defs>
 <text class="d-small" x="164" y="18" text-anchor="middle">the host can access</text>
 <text class="d-small" x="164" y="38" text-anchor="middle">files, network, clock, env,</text>
-<text class="d-small" x="164" y="58" text-anchor="middle">secrets, syscalls</text>
+<text class="d-small" x="164" y="58" text-anchor="middle">syscalls</text>
 <rect class="d-host-box" x="4" y="68" width="320" height="56" rx="8" />
 <text class="d-label d-on-white" x="164" y="91" text-anchor="middle">HOST</text>
-<text class="d-small d-on-white" x="164" y="113" text-anchor="middle">browser/server/native/CLI/CI</text>
-<path class="d-flow" d="M22,124 L22,239 L100,239" marker-end="url(#qip-overview-m-arrow)" />
-<text class="d-small" x="32" y="148">host writes</text>
-<text class="d-small" x="296" y="148" text-anchor="end">host reads</text>
-<rect class="d-wall-band" x="69" y="162" width="190" height="52" rx="6" />
-<text class="d-wall-text" x="164" y="184" text-anchor="middle">zero imports:</text>
-<text class="d-wall-text" x="164" y="204" text-anchor="middle">no host access</text>
-<text class="d-label" x="164" y="244" text-anchor="middle">input bytes</text>
-<line class="d-flow" x1="164" y1="252" x2="164" y2="274" marker-end="url(#qip-overview-m-arrow)" />
-<rect class="d-wasm-box" x="40" y="276" width="248" height="136" rx="10" />
-<text class="d-title d-on-white" x="164" y="302" text-anchor="middle">component.wasm</text>
-<text class="d-small d-on-white" x="164" y="328" text-anchor="middle">render() · fixed memory</text>
-<text class="d-small d-on-white" x="164" y="348" text-anchor="middle">deterministic</text>
-<text class="d-accent d-on-white" x="164" y="376" text-anchor="middle">declares its input and</text>
-<text class="d-accent d-on-white" x="164" y="396" text-anchor="middle">output MIME types</text>
-<line class="d-flow" x1="164" y1="412" x2="164" y2="436" marker-end="url(#qip-overview-m-arrow)" />
-<text class="d-label" x="164" y="456" text-anchor="middle">output bytes</text>
-<path class="d-flow" d="M230,451 L306,451 L306,126" marker-end="url(#qip-overview-m-arrow)" />
+<text class="d-small d-on-white" x="164" y="113" text-anchor="middle">browser/server/native/cli</text>
+<text class="d-small" x="74" y="146">host</text>
+<text class="d-small" x="74" y="166">writes</text>
+<text class="d-small" x="254" y="146" text-anchor="end">host</text>
+<text class="d-small" x="254" y="166" text-anchor="end">reads</text>
+<rect class="d-wall-band" x="84" y="176" width="160" height="52" rx="6" />
+<text class="d-wall-text" x="164" y="198" text-anchor="middle">zero imports:</text>
+<text class="d-wall-text" x="164" y="218" text-anchor="middle">no host access</text>
+<rect class="d-wasm-box" x="4" y="242" width="320" height="224" rx="10" />
+<rect class="d-io-box" x="16" y="254" width="96" height="96" rx="7" />
+<text class="d-label" x="64" y="298" text-anchor="middle">input</text>
+<text class="d-label" x="64" y="318" text-anchor="middle">bytes</text>
+<line class="d-flow" x1="64" y1="124" x2="64" y2="252" marker-end="url(#qip-overview-m-arrow)" />
+<line class="d-flow" x1="112" y1="302" x2="214" y2="302" marker-end="url(#qip-overview-m-arrow)" />
+<rect class="d-io-box" x="216" y="254" width="96" height="96" rx="7" />
+<text class="d-label" x="264" y="298" text-anchor="middle">output</text>
+<text class="d-label" x="264" y="318" text-anchor="middle">bytes</text>
+<line class="d-flow" x1="264" y1="254" x2="264" y2="126" marker-end="url(#qip-overview-m-arrow)" />
+<text class="d-title d-on-white" x="164" y="378" text-anchor="middle">component.wasm</text>
+<text class="d-small d-on-white" x="164" y="404" text-anchor="middle">host calls render()</text>
+<text class="d-accent d-on-white" x="164" y="430" text-anchor="middle">bounded memory and</text>
+<text class="d-accent d-on-white" x="164" y="450" text-anchor="middle">fully deterministic</text>
 </svg>
 </figure>
 
-- No SDK required.
-- Core WebAssembly without trampolines or bridges.
-- Export a handful of functions: `render`, `input_ptr`, `input_bytes_cap`.
+- No SDK required: Core WebAssembly without trampolines or bridges.
 - Components have zero network or file-system access.
 - Fast & lightweight sandboxing.
-- Static memory allocation.
-- WebAssembly that runs identically on every platform.
+- Fixed-size memory.
+- Export a handful of functions: `render`, `input_ptr`, `input_bytes_cap`.
 - Fast for coding agents to create.
-- Optimized payloads for users to download.
-- Create cross-platform pipelines.
+- Small downloads for users.
+- Cross-platform pipelines that run identically everywhere.
 
-**Your agents should make stricter components than humans.**
+## Coding agents should write stricter code than humans
 
 Human programmers work together in teams with multiple stakeholders, importing code written by colleagues or people they have never met who shared libraries on the internet.
 
