@@ -745,7 +745,7 @@ bar.hidden = false;
 select(tabs[0]);
 </script>
 
-That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python and Rust only need [Wasmtime](https://wasmtime.dev), and Kotlin only needs [Chicory](https://chicory.dev). See [Running QIP in JavaScript](/docs/running-in-javascript), [Python](/docs/running-in-python), [Rust](/docs/running-in-rust), or [Java and Kotlin](/docs/running-in-java) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
+That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python and Rust only need [Wasmtime](https://wasmtime.dev), and Kotlin only needs [Chicory](https://chicory.dev). See [Running QIP in JavaScript](/docs/running-in-javascript), [Python](/docs/running-in-python), [Rust](/docs/running-in-rust), or [Kotlin](/docs/running-in-kotlin) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
 
 Your components can render Markdown into HTML, URLs into QR codes, SVG into bitmap images, SQLite databases into CSV, or WARC archives into deployable websites. Missing something? Prompt a small component and add it to your collection.
 

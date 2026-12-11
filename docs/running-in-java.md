@@ -35,7 +35,8 @@ The example uses Java 17 or later and Maven. Create `pom.xml`; the Chicory
 ```
 
 With Gradle, add `implementation("com.dylibso.chicory:runtime:1.7.5")`
-instead. Chicory works the same way from Kotlin and other JVM languages.
+instead. Chicory works the same way from Kotlin and other JVM languages; see
+[Running QIP in Kotlin](/docs/running-in-kotlin) for idiomatic Kotlin and Android.
 
 Download the component into the project root, or build it from this repository
 with `make text/markdown/gfm-commonmark.0.31.2.wasm`:

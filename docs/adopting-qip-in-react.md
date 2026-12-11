@@ -304,6 +304,7 @@ loading, failure, and instance ownership:
 | JavaScript | [Running In JavaScript](/docs/running-in-javascript) |
 | Swift | [Running In Swift](/docs/running-in-swift) |
 | Java | [Running In Java](/docs/running-in-java) |
+| Kotlin | [Running In Kotlin](/docs/running-in-kotlin) |
 | Python | [Running In Python](/docs/running-in-python) |
 | Rust | [Running In Rust](/docs/running-in-rust) |
 | Go | [Running In Go](/docs/running-in-go) |
