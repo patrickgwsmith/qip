@@ -270,79 +270,62 @@ qip-edit source { display: none }
 **Deterministic sandboxes you can sprinkle anywhere.**
 
 <figure class="qip-boundary-figure" id="component-overview">
-<svg class="qip-diagram-wide" viewBox="0 0 840 292" role="img" aria-labelledby="qip-overview-title qip-overview-desc">
+<svg class="qip-diagram-wide" viewBox="0 0 840 210" role="img" aria-labelledby="qip-overview-title qip-overview-desc">
 <title id="qip-overview-title">A QIP component at a glance</title>
-<desc id="qip-overview-desc">System capabilities (files, network, clock, environment variables, secrets, and syscalls) are available to the host (browser, server, CLI, CI, or native app). The host runs component.wasm across a zero-import barrier. The host provides the input bytes, render() runs deterministically in fixed memory inside the isolated sandbox, and the output bytes are returned to the host. The input and output MIME types are constants declared by the component.</desc>
+<desc id="qip-overview-desc">The host (browser, server, CLI, CI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. The host provides the input bytes, render() runs deterministically in fixed memory, and the output bytes are returned to the host. The component declares its input and output MIME types.</desc>
 <defs>
 <marker id="qip-overview-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
 <path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
 </marker>
 </defs>
-<rect class="d-sys-box" x="230" y="4" width="380" height="40" rx="6" />
-<text class="d-label" x="420" y="19" text-anchor="middle">host can access</text>
-<text class="d-small" x="420" y="35" text-anchor="middle">files · network · clock · env · secrets · syscalls</text>
-<rect class="d-host-box" x="12" y="50" width="816" height="46" rx="8" />
-<text class="d-label" x="420" y="69" text-anchor="middle">HOST</text>
-<text class="d-muted" x="420" y="87" text-anchor="middle">browser · server · CLI · CI · native app</text>
-<rect class="d-wall-band" x="230" y="108" width="380" height="24" rx="6" />
-<path class="d-wall-x" d="M252,116 L260,124 M260,116 L252,124 M580,116 L588,124 M588,116 L580,124" />
-<text class="d-wall-text" x="420" y="124" text-anchor="middle">zero imports · zero host access</text>
-<rect class="d-io-box" x="12" y="160" width="152" height="60" rx="7" />
-<text class="d-label" x="88" y="185" text-anchor="middle">input bytes</text>
-<text class="d-small" x="88" y="204" text-anchor="middle">provided by the host</text>
-<line class="d-flow" x1="164" y1="190" x2="228" y2="190" marker-end="url(#qip-overview-arrow)" />
-<rect class="d-wasm-box" x="230" y="144" width="380" height="138" rx="10" />
-<text class="d-title" x="246" y="166">component.wasm</text>
-<text class="d-small" x="594" y="166" text-anchor="end">isolated sandbox</text>
-<rect class="d-render-box" x="246" y="176" width="348" height="46" rx="7" />
-<text class="d-label" x="420" y="196" text-anchor="middle">render()</text>
-<text class="d-small" x="420" y="213" text-anchor="middle">fixed memory · deterministic</text>
-<rect class="d-buf-box" x="246" y="230" width="348" height="40" rx="5" />
-<text class="d-small" x="258" y="245">constants</text>
-<text class="d-small" x="582" y="245" text-anchor="end">declared by the component</text>
-<text class="d-accent" x="258" y="262">input MIME type</text>
-<text class="d-accent" x="582" y="262" text-anchor="end">output MIME type</text>
-<line class="d-flow" x1="610" y1="190" x2="674" y2="190" marker-end="url(#qip-overview-arrow)" />
-<rect class="d-io-box" x="676" y="160" width="152" height="60" rx="7" />
-<text class="d-label" x="752" y="185" text-anchor="middle">output bytes</text>
-<text class="d-small" x="752" y="204" text-anchor="middle">returned to the host</text>
+<text class="d-small" x="420" y="13" text-anchor="middle">the host can access files, network, clock, env, secrets, syscalls</text>
+<rect class="d-host-box" x="12" y="22" width="816" height="46" rx="8" />
+<text class="d-label" x="420" y="41" text-anchor="middle">HOST</text>
+<text class="d-muted" x="420" y="59" text-anchor="middle">browser/server/native/CLI/CI</text>
+<rect class="d-wall-band" x="230" y="80" width="380" height="24" rx="6" />
+<path class="d-wall-x" d="M252,88 L260,96 M260,88 L252,96 M580,88 L588,96 M588,88 L580,96" />
+<text class="d-wall-text" x="420" y="96" text-anchor="middle">zero imports · zero host access</text>
+<line class="d-flow" x1="88" y1="68" x2="88" y2="144" marker-end="url(#qip-overview-arrow)" />
+<text class="d-small" x="96" y="110">host writes</text>
+<text class="d-label" x="88" y="162" text-anchor="middle">input bytes</text>
+<line class="d-flow" x1="168" y1="158" x2="228" y2="158" marker-end="url(#qip-overview-arrow)" />
+<rect class="d-wasm-box" x="230" y="116" width="380" height="84" rx="10" />
+<text class="d-title" x="420" y="140" text-anchor="middle">component.wasm</text>
+<text class="d-small" x="420" y="160" text-anchor="middle">render() · fixed memory · deterministic</text>
+<text class="d-accent" x="420" y="184" text-anchor="middle">declares its input and output MIME types</text>
+<line class="d-flow" x1="610" y1="158" x2="670" y2="158" marker-end="url(#qip-overview-arrow)" />
+<text class="d-label" x="752" y="162" text-anchor="middle">output bytes</text>
+<line class="d-flow" x1="752" y1="146" x2="752" y2="70" marker-end="url(#qip-overview-arrow)" />
+<text class="d-small" x="744" y="110" text-anchor="end">host reads</text>
 </svg>
-<svg class="qip-diagram-tall" viewBox="0 0 360 442" role="img" aria-labelledby="qip-overview-title-m qip-overview-desc-m">
+<svg class="qip-diagram-tall" viewBox="0 0 360 322" role="img" aria-labelledby="qip-overview-title-m qip-overview-desc-m">
 <title id="qip-overview-title-m">A QIP component at a glance</title>
-<desc id="qip-overview-desc-m">System capabilities (files, network, clock, environment variables, secrets, and syscalls) are available to the host (browser, server, CLI, CI, or native app). The host runs component.wasm across a zero-import barrier. The host provides the input bytes, render() runs deterministically in fixed memory inside the isolated sandbox, and the output bytes are returned to the host. The input and output MIME types are constants declared by the component.</desc>
+<desc id="qip-overview-desc-m">The host (browser, server, CLI, CI, or native app) can access files, network, clock, environment variables, secrets, and syscalls. A zero-import barrier separates it from component.wasm, which cannot. The host provides the input bytes, render() runs deterministically in fixed memory, and the output bytes are returned to the host. The component declares its input and output MIME types.</desc>
 <defs>
 <marker id="qip-overview-m-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
 <path d="M0,1 L7,4 L0,7 Z" fill="var(--link)" />
 </marker>
 </defs>
-<rect class="d-sys-box" x="12" y="4" width="336" height="40" rx="6" />
-<text class="d-label" x="180" y="19" text-anchor="middle">host can access</text>
-<text class="d-small" x="180" y="35" text-anchor="middle">files · network · clock · env · secrets · syscalls</text>
-<rect class="d-host-box" x="6" y="50" width="348" height="44" rx="8" />
-<text class="d-label" x="180" y="68" text-anchor="middle">HOST</text>
-<text class="d-small" x="180" y="85" text-anchor="middle">browser · server · CLI · CI · native app</text>
-<rect class="d-wall-band" x="12" y="100" width="336" height="24" rx="6" />
-<path class="d-wall-x" d="M28,108 L36,116 M36,108 L28,116 M324,108 L332,116 M332,108 L324,116" />
-<text class="d-wall-text" x="180" y="116" text-anchor="middle">zero imports · zero host access</text>
-<rect class="d-io-box" x="72" y="138" width="216" height="50" rx="7" />
-<text class="d-label" x="180" y="159" text-anchor="middle">input bytes</text>
-<text class="d-small" x="180" y="177" text-anchor="middle">provided by the host</text>
-<line class="d-flow" x1="180" y1="188" x2="180" y2="214" marker-end="url(#qip-overview-m-arrow)" />
-<rect class="d-wasm-box" x="20" y="216" width="320" height="138" rx="10" />
-<text class="d-title" x="34" y="238">component.wasm</text>
-<text class="d-small" x="326" y="238" text-anchor="end">isolated sandbox</text>
-<rect class="d-render-box" x="34" y="248" width="292" height="46" rx="7" />
-<text class="d-label" x="180" y="268" text-anchor="middle">render()</text>
-<text class="d-small" x="180" y="285" text-anchor="middle">fixed memory · deterministic</text>
-<rect class="d-buf-box" x="34" y="302" width="292" height="40" rx="5" />
-<text class="d-small" x="44" y="317">constants</text>
-<text class="d-small" x="316" y="317" text-anchor="end">declared by the component</text>
-<text class="d-accent" x="44" y="334">input MIME type</text>
-<text class="d-accent" x="316" y="334" text-anchor="end">output MIME type</text>
-<line class="d-flow" x1="180" y1="354" x2="180" y2="380" marker-end="url(#qip-overview-m-arrow)" />
-<rect class="d-io-box" x="72" y="382" width="216" height="50" rx="7" />
-<text class="d-label" x="180" y="403" text-anchor="middle">output bytes</text>
-<text class="d-small" x="180" y="421" text-anchor="middle">returned to the host</text>
+<text class="d-small" x="180" y="12" text-anchor="middle">the host can access</text>
+<text class="d-small" x="180" y="27" text-anchor="middle">files, network, clock, env, secrets, syscalls</text>
+<rect class="d-host-box" x="6" y="36" width="348" height="44" rx="8" />
+<text class="d-label" x="180" y="54" text-anchor="middle">HOST</text>
+<text class="d-small" x="180" y="71" text-anchor="middle">browser/server/native/CLI/CI</text>
+<rect class="d-wall-band" x="50" y="90" width="282" height="24" rx="6" />
+<path class="d-wall-x" d="M58,98 L66,106 M66,98 L58,106 M316,98 L324,106 M324,98 L316,106" />
+<text class="d-wall-text" x="191" y="106" text-anchor="middle">zero imports · zero host access</text>
+<path class="d-flow" d="M34,80 L34,140 L128,140" marker-end="url(#qip-overview-m-arrow)" />
+<text class="d-small" x="42" y="132">host writes</text>
+<text class="d-label" x="180" y="144" text-anchor="middle">input bytes</text>
+<line class="d-flow" x1="180" y1="152" x2="180" y2="182" marker-end="url(#qip-overview-m-arrow)" />
+<rect class="d-wasm-box" x="28" y="184" width="304" height="84" rx="10" />
+<text class="d-title" x="180" y="208" text-anchor="middle">component.wasm</text>
+<text class="d-small" x="180" y="228" text-anchor="middle">render() · fixed memory · deterministic</text>
+<text class="d-accent" x="180" y="252" text-anchor="middle">declares its input and output MIME types</text>
+<line class="d-flow" x1="180" y1="268" x2="180" y2="290" marker-end="url(#qip-overview-m-arrow)" />
+<text class="d-label" x="180" y="310" text-anchor="middle">output bytes</text>
+<path class="d-flow" d="M232,306 L346,306 L346,82" marker-end="url(#qip-overview-m-arrow)" />
+<text class="d-small" x="338" y="132" text-anchor="end">host reads</text>
 </svg>
 </figure>
 
@@ -350,6 +333,7 @@ qip-edit source { display: none }
 - Core WebAssembly without trampolines or bridges.
 - Export a handful of functions: `render`, `input_ptr`, `input_bytes_cap`.
 - Components have zero network or file-system access.
+- Fast & lightweight sandboxing.
 - Static memory allocation.
 - WebAssembly that runs identically on every platform.
 - Fast for coding agents to create.
@@ -404,16 +388,17 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 </defs>
 <rect class="d-sys-box" x="200" y="4" width="440" height="40" rx="6" />
 <text class="d-label" x="420" y="19" text-anchor="middle">host can access</text>
-<text class="d-muted" x="420" y="35" text-anchor="middle">files · network · clock · env · secrets · syscalls</text>
+<text class="d-muted" x="420" y="35" text-anchor="middle">files, network, clock, env, secrets, syscalls</text>
 <rect class="d-host-box" x="12" y="50" width="816" height="46" rx="8" />
 <text class="d-label" x="420" y="69" text-anchor="middle">HOST</text>
-<text class="d-muted" x="420" y="87" text-anchor="middle">browser · server · CLI · CI · native app</text>
+<text class="d-muted" x="420" y="87" text-anchor="middle">browser/server/native/CLI/CI</text>
 <rect class="d-wall-band" x="200" y="108" width="440" height="24" rx="6" />
 <path class="d-wall-x" d="M244,116 L252,124 M252,116 L244,124 M588,116 L596,124 M596,116 L588,124" />
 <text class="d-wall-text" x="420" y="124" text-anchor="middle">zero imports with zero host access</text>
 <rect class="d-io-box" x="12" y="189" width="144" height="76" rx="7" />
-<text class="d-label" x="84" y="223" text-anchor="middle">input bytes</text>
-<text class="d-small" x="84" y="241" text-anchor="middle">provided by the host</text>
+<text class="d-label" x="84" y="231" text-anchor="middle">input bytes</text>
+<line class="d-flow" x1="84" y1="96" x2="84" y2="187" marker-end="url(#qip-arrow-accent)" />
+<text class="d-small" x="92" y="146">host writes</text>
 <rect class="d-opt-box" x="12" y="277" width="144" height="52" rx="7" />
 <text class="d-label" x="84" y="299" text-anchor="middle">uniforms</text>
 <text class="d-small" x="84" y="317" text-anchor="middle">optional settings</text>
@@ -454,14 +439,15 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <text class="d-small" x="662" y="295" text-anchor="middle">reject</text>
 <circle class="d-badge" cx="662" cy="276" r="7.5" /><text class="d-badge-num" x="662" y="279.5" text-anchor="middle">3</text>
 <rect class="d-io-box" x="684" y="189" width="144" height="76" rx="7" />
-<text class="d-label" x="756" y="223" text-anchor="middle">output bytes</text>
-<text class="d-small" x="756" y="241" text-anchor="middle">returned to the host</text>
+<text class="d-label" x="756" y="231" text-anchor="middle">output bytes</text>
+<line class="d-flow" x1="756" y1="189" x2="756" y2="98" marker-end="url(#qip-arrow-accent)" />
+<text class="d-small" x="748" y="146" text-anchor="end">host reads</text>
 <rect class="d-opt-box" x="684" y="277" width="144" height="52" rx="7" />
 <text class="d-label" x="756" y="299" text-anchor="middle">or rejection</text>
 <text class="d-small" x="756" y="317" text-anchor="middle">invalid input</text>
 <text class="d-footer" x="420" y="431" text-anchor="middle">deterministic (same input → same output) · bounded memory · zero dependencies</text>
 </svg>
-<svg class="qip-diagram-tall" viewBox="0 0 360 628" role="img" aria-labelledby="qip-boundary-title-m qip-boundary-desc-m">
+<svg class="qip-diagram-tall" viewBox="-24 0 384 642" role="img" aria-labelledby="qip-boundary-title-m qip-boundary-desc-m">
 <title id="qip-boundary-title-m">How a QIP component boundary works</title>
 <desc id="qip-boundary-desc-m">System capabilities (files, network, clock, environment variables, secrets, and syscalls) are available to the host (browser, server, CLI, CI, or native app). The host runs component.wasm across a zero-import barrier. The host provides the input bytes and writes them into linear memory, optionally sets numeric uniforms, calls render(input_size), and reads the returned output slice or receives a recoverable rejection. The input and output MIME types, such as text/markdown and text/html, are constants declared by the component, not supplied by the host. Execution is deterministic with bounded memory and zero runtime dependencies.</desc>
 <defs>
@@ -472,18 +458,22 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <path d="M0,1 L7,4 L0,7 Z" fill="var(--muted)" />
 </marker>
 </defs>
-<rect class="d-sys-box" x="12" y="4" width="336" height="40" rx="6" />
-<text class="d-label" x="180" y="19" text-anchor="middle">host can access</text>
-<text class="d-small" x="180" y="35" text-anchor="middle">files · network · clock · env · secrets · syscalls</text>
-<rect class="d-host-box" x="6" y="50" width="348" height="44" rx="8" />
-<text class="d-label" x="180" y="68" text-anchor="middle">HOST</text>
-<text class="d-small" x="180" y="85" text-anchor="middle">browser · server · CLI · CI · native app</text>
-<rect class="d-wall-band" x="12" y="100" width="336" height="24" rx="6" />
-<path class="d-wall-x" d="M32,108 L40,116 M40,108 L32,116 M320,108 L328,116 M328,108 L320,116" />
-<text class="d-wall-text" x="180" y="116" text-anchor="middle">zero imports with zero host access</text>
+<rect class="d-sys-box" x="0" y="4" width="336" height="40" rx="6" />
+<text class="d-label" x="168" y="19" text-anchor="middle">host can access</text>
+<text class="d-small" x="168" y="35" text-anchor="middle">files, network, clock, env, secrets, syscalls</text>
+<rect class="d-host-box" x="-18" y="50" width="372" height="44" rx="8" />
+<text class="d-label" x="168" y="68" text-anchor="middle">HOST</text>
+<text class="d-small" x="168" y="85" text-anchor="middle">browser/server/native/CLI/CI</text>
+<rect class="d-wall-band" x="50" y="100" width="300" height="24" rx="6" />
+<path class="d-wall-x" d="M58,108 L66,116 M66,108 L58,116 M334,108 L342,116 M342,108 L334,116" />
+<text class="d-wall-text" x="200" y="116" text-anchor="middle">zero imports with zero host access</text>
+<line class="d-flow" x1="28" y1="94" x2="28" y2="150" marker-end="url(#qip-m-arrow-accent)" />
+<text class="d-small" x="36" y="142">host writes</text>
+<path class="d-flow" d="M6,565 L-6,565 L-6,96" marker-end="url(#qip-m-arrow-accent)" />
+<text class="d-small" transform="translate(-12,330) rotate(-90)" text-anchor="middle">host reads</text>
+<g transform="translate(0,14)">
 <rect class="d-io-box" x="6" y="138" width="204" height="62" rx="7" />
-<text class="d-label" x="108" y="164" text-anchor="middle">input bytes</text>
-<text class="d-small" x="108" y="182" text-anchor="middle">provided by the host</text>
+<text class="d-label" x="108" y="173" text-anchor="middle">input bytes</text>
 <rect class="d-opt-box" x="220" y="138" width="134" height="62" rx="7" />
 <text class="d-label" x="287" y="164" text-anchor="middle">uniforms</text>
 <text class="d-small" x="287" y="182" text-anchor="middle">optional settings</text>
@@ -520,13 +510,13 @@ Just like the web is `request -> response`, QIP components are `input -> output`
 <circle class="d-badge" cx="291" cy="506" r="7.5" /><text class="d-badge-num" x="291" y="509.5" text-anchor="middle">3</text>
 <text class="d-small" x="303" y="510">reject</text>
 <rect class="d-io-box" x="6" y="520" width="204" height="62" rx="7" />
-<text class="d-label" x="108" y="546" text-anchor="middle">output bytes</text>
-<text class="d-small" x="108" y="564" text-anchor="middle">returned to the host</text>
+<text class="d-label" x="108" y="555" text-anchor="middle">output bytes</text>
 <rect class="d-opt-box" x="220" y="520" width="134" height="62" rx="7" />
 <text class="d-label" x="287" y="546" text-anchor="middle">or rejection</text>
 <text class="d-small" x="287" y="564" text-anchor="middle">invalid input</text>
 <text class="d-footer" x="180" y="604" text-anchor="middle">deterministic (same input → same output)</text>
 <text class="d-footer" x="180" y="620" text-anchor="middle">bounded memory · zero dependencies</text>
+</g>
 </svg>
 </figure>
 
