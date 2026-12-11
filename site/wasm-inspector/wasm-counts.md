@@ -16,12 +16,12 @@ The output has one integer measurement per row:
 
 ```csv
 metric,value
-module_bytes,304
+module_bytes,635
 functions_defined,5
 functions_imported,0
-instructions,75
+instructions,237
 loops,1
-branches,5
+branches,24
 simd_instructions,0
 ```
 
