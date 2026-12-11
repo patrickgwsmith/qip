@@ -19,6 +19,7 @@ qip favors explicit contracts and simple pipelines. QIP components are sandboxed
 - [Compliance Oracles](/docs/comply.md): Compliance oracle bridge, reusable executable oracles, and ABI verification guidance.
 - [Running in JavaScript](/docs/running-in-javascript.md): Direct `.wasm` imports with allocation-free UTF-8 encoding into QIP component memory.
 - [Running QIP in Python](/docs/running-in-python.md): Load a QIP WebAssembly Core module from disk and call its UTF-8 content contract with Wasmtime.
+- [Running QIP in Rust](/docs/running-in-rust.md): Load a QIP WebAssembly Core module with the Wasmtime crate and call its UTF-8 content contract.
 - [qip CLI](/docs/qip-cli.md): Commands, runtime guardrails, and CLI-specific host behavior.
 
 ## Router & Site Building

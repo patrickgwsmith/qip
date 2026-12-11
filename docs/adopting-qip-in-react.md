@@ -305,6 +305,7 @@ loading, failure, and instance ownership:
 | Swift | [Running In Swift](/docs/running-in-swift) |
 | Java | [Running In Java](/docs/running-in-java) |
 | Python | [Running In Python](/docs/running-in-python) |
+| Rust | [Running In Rust](/docs/running-in-rust) |
 | Go | [Running In Go](/docs/running-in-go) |
 | .NET | [Running In .NET](/docs/running-in-dotnet) |
 | Ruby | [Running In Ruby](/docs/running-in-ruby) |

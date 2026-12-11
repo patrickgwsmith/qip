@@ -557,6 +557,7 @@ No SDK required: the ABI is light enough to call by hand. Load the `.wasm` direc
 <div class="code-tabs-bar" role="tablist" aria-label="Language" hidden>
 <button type="button" role="tab" id="no-sdk-tab-js" aria-controls="no-sdk-panel-js" aria-selected="true">JavaScript</button>
 <button type="button" role="tab" id="no-sdk-tab-python" aria-controls="no-sdk-panel-python" aria-selected="false" tabindex="-1">Python</button>
+<button type="button" role="tab" id="no-sdk-tab-rust" aria-controls="no-sdk-panel-rust" aria-selected="false" tabindex="-1">Rust</button>
 </div>
 <div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-js" aria-labelledby="no-sdk-tab-js">
 
@@ -629,6 +630,51 @@ markdown_to_html("# No SDK _required_")
 ```
 
 </div>
+<div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-rust" aria-labelledby="no-sdk-tab-rust">
+
+```rust
+use wasmtime::{bail, Engine, Instance, Module, Result, Store};
+
+fn main() -> Result<()> {
+    let engine = Engine::default();
+    let module = Module::from_file(&engine, "gfm-commonmark.0.31.2.wasm")?;
+    let mut store = Store::new(&engine, ());
+    let instance = Instance::new(&mut store, &module, &[])?;
+    let memory = instance.get_memory(&mut store, "memory").unwrap();
+    let input_ptr = instance.get_typed_func::<(), u32>(&mut store, "input_ptr")?;
+    let input_utf8_cap = instance.get_typed_func::<(), u32>(&mut store, "input_utf8_cap")?;
+    let render = instance.get_typed_func::<u32, u64>(&mut store, "render")?;
+
+    let mut markdown_to_html = |markdown: &str| -> Result<String> {
+        // ① write: input bytes → input buffer (input_ptr · cap)
+        let source = markdown.as_bytes();
+        if source.len() > input_utf8_cap.call(&mut store, ())? as usize {
+            bail!("Markdown too large");
+        }
+        let input = input_ptr.call(&mut store, ())? as usize;
+        memory.write(&mut store, input, source)?;
+
+        // ② render(input_size)
+        let result = render.call(&mut store, source.len() as u32)?;
+
+        // ③ reject: the top bit flags invalid input
+        if result >> 63 != 0 {
+            bail!("rejected input");
+        }
+
+        // ④ read: output buffer (ptr, size) → output bytes
+        let ptr = (result >> 32 & 0x7FFF_FFFF) as usize;
+        let size = (result & 0xFFFF_FFFF) as usize;
+        Ok(std::str::from_utf8(&memory.data(&store)[ptr..ptr + size])?.to_owned())
+    };
+
+    println!("{}", markdown_to_html("# No SDK _required_")?);
+    // <h1>No SDK <em>required</em></h1>
+    Ok(())
+}
+```
+
+</div>
 </div>
 
 <script type="module">
@@ -659,7 +705,7 @@ bar.hidden = false;
 select(tabs[0]);
 </script>
 
-That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python only needs [Wasmtime](https://github.com/bytecodealliance/wasmtime-py). See [Running QIP in JavaScript](/docs/running-in-javascript) or [Python](/docs/running-in-python) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [Java](/docs/running-in-java), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
+That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python and Rust only need [Wasmtime](https://wasmtime.dev). See [Running QIP in JavaScript](/docs/running-in-javascript), [Python](/docs/running-in-python), or [Rust](/docs/running-in-rust) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [Java](/docs/running-in-java), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
 
 Your components can render Markdown into HTML, URLs into QR codes, SVG into bitmap images, SQLite databases into CSV, or WARC archives into deployable websites. Missing something? Prompt a small component and add it to your collection.
 

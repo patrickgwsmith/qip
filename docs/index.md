@@ -550,6 +550,7 @@ Server Component and Client Component example.
 <li><a href="/docs/running-in-swift">Running In Swift</a></li>
 <li><a href="/docs/running-in-java">Running In Java</a></li>
 <li><a href="/docs/running-in-python">Running In Python</a></li>
+<li><a href="/docs/running-in-rust">Running In Rust</a></li>
 <li><a href="/docs/running-in-go">Running In Go</a></li>
 <li><a href="/docs/running-in-dotnet">Running In .NET</a></li>
 <li><a href="/docs/running-in-ruby">Running In Ruby</a></li>
