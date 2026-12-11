@@ -592,6 +592,19 @@ fn isOperatorByte(byte: u8) bool {
     return std.mem.indexOfScalar(u8, "=+-*/%<>!&|^~?", byte) != null;
 }
 
+/// Length of the operator character at `start`, treating the HTML entities
+/// `&lt;`, `&gt;` and `&amp;` as single characters so they are never split.
+/// Returns 0 when `start` is not an operator.
+fn operatorLenAt(code: []const u8, start: usize) usize {
+    if (code[start] == '&') {
+        const rest = code[start..];
+        if (std.mem.startsWith(u8, rest, "&lt;") or std.mem.startsWith(u8, rest, "&gt;")) return 4;
+        if (std.mem.startsWith(u8, rest, "&amp;")) return 5;
+        return 0;
+    }
+    return if (isOperatorByte(code[start])) 1 else 0;
+}
+
 fn writeHighlightedSwift(code: []const u8, writer: *Writer) void {
     writeHighlightedSwiftInternal(code, writer, false);
 }
@@ -670,9 +683,14 @@ fn writeHighlightedSwiftInternal(code: []const u8, writer: *Writer, in_parameter
             cursor += 5;
             continue;
         }
-        if (isOperatorByte(code[cursor])) {
-            var end = cursor + 1;
-            while (end < code.len and isOperatorByte(code[end])) : (end += 1) {}
+        const op_len = operatorLenAt(code, cursor);
+        if (op_len != 0) {
+            var end = cursor + op_len;
+            while (end < code.len) {
+                const len = operatorLenAt(code, end);
+                if (len == 0) break;
+                end += len;
+            }
             writer.writeSpan("hljs-operator", code[cursor..end]);
             cursor = end;
             continue;
@@ -828,4 +846,10 @@ test "skips highlighted and non-Swift blocks" {
     try std.testing.expectEqualStrings(highlighted, runForTest(highlighted));
     const java = "<code class=\"language-java\">class App {}</code>";
     try std.testing.expectEqualStrings(java, runForTest(java));
+}
+
+test "keeps HTML-escaped operators intact" {
+    const input = "<code class=\"language-swift\">a &lt;= b &amp;&amp; c &gt;= d; x &lt;&lt;= 1; f() -&gt; T</code>";
+    const expected = "<code class=\"language-swift hljs\">a <span class=\"hljs-operator\">&lt;=</span> b <span class=\"hljs-operator\">&amp;&amp;</span> c <span class=\"hljs-operator\">&gt;=</span> d; x <span class=\"hljs-operator\">&lt;&lt;=</span> <span class=\"hljs-number\">1</span>; f() -&gt; T</code>";
+    try std.testing.expectEqualStrings(expected, runForTest(input));
 }
