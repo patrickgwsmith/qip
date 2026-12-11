@@ -558,6 +558,7 @@ No SDK required: the ABI is light enough to call by hand. Load the `.wasm` direc
 <button type="button" role="tab" id="no-sdk-tab-js" aria-controls="no-sdk-panel-js" aria-selected="true">JavaScript</button>
 <button type="button" role="tab" id="no-sdk-tab-python" aria-controls="no-sdk-panel-python" aria-selected="false" tabindex="-1">Python</button>
 <button type="button" role="tab" id="no-sdk-tab-rust" aria-controls="no-sdk-panel-rust" aria-selected="false" tabindex="-1">Rust</button>
+<button type="button" role="tab" id="no-sdk-tab-kotlin" aria-controls="no-sdk-panel-kotlin" aria-selected="false" tabindex="-1">Kotlin</button>
 </div>
 <div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-js" aria-labelledby="no-sdk-tab-js">
 
@@ -675,6 +676,45 @@ fn main() -> Result<()> {
 ```
 
 </div>
+<div class="code-tabs-panel" role="tabpanel" id="no-sdk-panel-kotlin" aria-labelledby="no-sdk-tab-kotlin">
+
+```kotlin
+import com.dylibso.chicory.runtime.Instance
+import com.dylibso.chicory.wasm.Parser
+import java.io.File
+
+val module = Parser.parse(File("gfm-commonmark.0.31.2.wasm"))
+val instance = Instance.builder(module).build()
+val memory = instance.memory()
+val inputPtr = instance.export("input_ptr")
+val inputUtf8Cap = instance.export("input_utf8_cap")
+val render = instance.export("render")
+
+fun markdownToHtml(markdown: String): String {
+    // ① write: input bytes → input buffer (input_ptr · cap)
+    val source = markdown.encodeToByteArray()
+    require(source.size <= inputUtf8Cap.apply()[0]) { "Markdown too large" }
+    memory.write(inputPtr.apply()[0].toInt(), source)
+
+    // ② render(input_size)
+    val result = render.apply(source.size.toLong())[0]
+
+    // ③ reject: the top bit flags invalid input
+    require(result ushr 63 == 0L) { "rejected input" }
+
+    // ④ read: output buffer (ptr, size) → output bytes
+    val ptr = (result ushr 32 and 0x7FFF_FFFF).toInt()
+    val size = (result and 0xFFFF_FFFF).toInt()
+    return memory.readBytes(ptr, size).decodeToString()
+}
+
+fun main() {
+    println(markdownToHtml("# No SDK _required_"))
+    // <h1>No SDK <em>required</em></h1>
+}
+```
+
+</div>
 </div>
 
 <script type="module">
@@ -705,7 +745,7 @@ bar.hidden = false;
 select(tabs[0]);
 </script>
 
-That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python and Rust only need [Wasmtime](https://wasmtime.dev). See [Running QIP in JavaScript](/docs/running-in-javascript), [Python](/docs/running-in-python), or [Rust](/docs/running-in-rust) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [Java](/docs/running-in-java), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
+That function is the whole integration: four exports, no generated glue, no QIP SDK, and nothing for the module to import. Browsers and Node have a WebAssembly runtime built in; Python and Rust only need [Wasmtime](https://wasmtime.dev), and Kotlin only needs [Chicory](https://chicory.dev). See [Running QIP in JavaScript](/docs/running-in-javascript), [Python](/docs/running-in-python), [Rust](/docs/running-in-rust), or [Java and Kotlin](/docs/running-in-java) for more, or the same few lines in [Go](/docs/running-in-go), [Swift](/docs/running-in-swift), [.NET](/docs/running-in-dotnet), and [Ruby](/docs/running-in-ruby).
 
 Your components can render Markdown into HTML, URLs into QR codes, SVG into bitmap images, SQLite databases into CSV, or WARC archives into deployable websites. Missing something? Prompt a small component and add it to your collection.
 
