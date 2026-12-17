@@ -1693,6 +1693,7 @@ test-node: qip components $(NDJSON_ODIN_TARGETS) recipes/application/warc/25-add
 	node --test test/sqlite-modules.mjs
 	node --test test/pdf-extract-images.mjs
 	node --test test/pdf-extract-text.mjs
+	node --test test/jpeg-to-pdf.mjs
 	node --test test/ttf-svg-paths.mjs
 	node --test test/text-to-og-image-font8x8.mjs
 	node --test test/text-to-og-image-svg.mjs

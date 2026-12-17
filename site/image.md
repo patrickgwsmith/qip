@@ -9,8 +9,9 @@ These components accept an `image/*` MIME type. Common web and camera formats co
 - [`jpeg-strip-gps-exif.wasm`](/image/jpeg/jpeg-strip-gps-exif.wasm) removes GPS coordinates from EXIF metadata without decoding the image.
 - [`jpeg-to-bmp-b8g8r8a8-srgb.wasm`](/image/jpeg/jpeg-to-bmp-b8g8r8a8-srgb.wasm) decodes JPEG to an 8-bit sRGB BMP image.
 - [`jpeg-to-ktx2-r8g8b8a8-srgb.wasm`](/image/jpeg/jpeg-to-ktx2-r8g8b8a8-srgb.wasm) decodes JPEG to an 8-bit sRGB KTX2 image.
+- [`jpeg-to-pdf.wasm`](/image/jpeg/jpeg-to-pdf.wasm) wraps a JPEG in a one-page PDF without decoding or re-encoding it. It sizes the page from the JFIF density and applies the EXIF orientation.
 
-Related tool: [strip JPEG location](/image/jpeg-location-stripper).
+Related tools: [strip JPEG location](/image/jpeg-location-stripper) and [convert JPEG to PDF](/image/jpeg-to-pdf).
 
 ## PNG (`image/png`)
 
@@ -178,6 +179,7 @@ Looking for other components? See [text](/text), [audio](/audio), [TUI](/tui), a
 <li><a href="/image/color-palette">Extract color palette</a></li>
 <li><a href="/image/color-blind">Color blindness simulator</a></li>
 <li><a href="/image/jpeg-location-stripper">Strip JPEG location</a></li>
+<li><a href="/image/jpeg-to-pdf">Convert JPEG to PDF</a></li>
 <li><a href="/image/webp-to-png">Convert WebP to PNG</a></li>
 <li><a href="/image/svg-rasterize">Compare SVG rasterizers</a></li>
 <li><a href="/image/svg-data-uri">Encode SVG as data URI</a></li>
