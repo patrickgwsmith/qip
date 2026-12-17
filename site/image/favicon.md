@@ -52,13 +52,12 @@ const fileInput = document.getElementById("favicon-input");
 const downloadButton = document.getElementById("favicon-download");
 const status = document.getElementById("favicon-status");
 const preview = document.getElementById("favicon-preview");
-const bytes = contentTypeBytes();
 const [pngToBmpModule, bmpToIcoModule] = await Promise.all([
   WebAssembly.compileStreaming(fetch("/image/png/png-to-bmp-b8g8r8a8-srgb.wasm")),
   WebAssembly.compileStreaming(fetch("/image/bmp/bmp-to-ico.wasm")),
 ]);
-const pngToBmpComponent = contentComponent(bytes, pngToBmpModule, bytes);
-const bmpToIcoComponent = contentComponent(bytes, bmpToIcoModule, bytes);
+const pngToBmpComponent = contentComponent(contentTypeBytes("image/png"), pngToBmpModule, contentTypeBytes("image/bmp"));
+const bmpToIcoComponent = contentComponent(contentTypeBytes("image/bmp"), bmpToIcoModule, contentTypeBytes("image/x-icon"));
 let currentUrl = "";
 
 function isPNG(data) {

@@ -64,7 +64,7 @@ const output = document.getElementById("css-output");
 const minifyButton = document.getElementById("css-minify");
 const copyButton = document.getElementById("css-copy");
 const status = document.getElementById("css-status");
-const text = contentTypeUTF8();
+const text = contentTypeUTF8("text/css");
 const componentModule = await WebAssembly.compileStreaming(fetch("/text/css/css-minify.wasm"));
 const minifyCSSComponent = contentComponent(text, componentModule, text);
 

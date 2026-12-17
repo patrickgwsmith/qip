@@ -60,7 +60,7 @@ const output = document.getElementById("json-output");
 const formatButton = document.getElementById("json-format");
 const copyButton = document.getElementById("json-copy");
 const status = document.getElementById("json-status");
-const text = contentTypeUTF8();
+const text = contentTypeUTF8("application/json");
 const componentModule = await WebAssembly.compileStreaming(fetch("/application/json/json-prettify.wasm"));
 const formatJSONComponent = contentComponent(text, componentModule, text);
 

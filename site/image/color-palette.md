@@ -50,8 +50,8 @@ import { contentComponent, contentTypeBytes, contentTypeUTF8 } from "/qip-runner
 const fileInput = document.getElementById("palette-input");
 const status = document.getElementById("palette-status");
 const output = document.getElementById("palette-output");
-const bytes = contentTypeBytes();
-const text = contentTypeUTF8();
+const bytes = contentTypeBytes("image/bmp");
+const text = contentTypeUTF8("application/design-tokens+json");
 const componentModule = await WebAssembly.compileStreaming(fetch("/image/bmp/bmp-color-palette.wasm"));
 const extractPaletteComponent = contentComponent(bytes, componentModule, text);
 
